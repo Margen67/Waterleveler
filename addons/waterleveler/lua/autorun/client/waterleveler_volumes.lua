@@ -712,6 +712,8 @@ end
 -- is hidden by whatever is in front of it.
 -- `ghost`: also a copy at half the opacity that shows through whatever hides the outline.
 local ghostColor = Color(0, 0, 0);
+-- (writeZ is false throughout: with true the engine draws the lines opaque, ignoring alpha;
+-- depth testing is still on unless IgnoreZ is set.)
 local function drawOutline(bx, c, over, ghost)
     if ghost and not over then
         -- The outline marks the stencil where it is drawn; the faint copy is drawn (ignoring
@@ -725,7 +727,7 @@ local function drawOutline(bx, c, over, ghost)
         render.SetStencilZFailOperation(STENCIL_KEEP);
         render.SetStencilCompareFunction(STENCIL_ALWAYS);
         render.SetStencilPassOperation(STENCIL_REPLACE);
-        render.DrawWireframeBox(vector_origin, angle_zero, bx.mins, bx.maxs, c, true);
+        render.DrawWireframeBox(vector_origin, angle_zero, bx.mins, bx.maxs, c, false);
         render.SetStencilCompareFunction(STENCIL_NOTEQUAL);
         render.SetStencilPassOperation(STENCIL_KEEP);
         ghostColor.r, ghostColor.g, ghostColor.b, ghostColor.a = c.r, c.g, c.b, c.a * 0.5;
@@ -743,7 +745,7 @@ local function drawOutline(bx, c, over, ghost)
         return;
     end
 
-    render.DrawWireframeBox(vector_origin, angle_zero, bx.mins, bx.maxs, c, true);
+    render.DrawWireframeBox(vector_origin, angle_zero, bx.mins, bx.maxs, c, false);
 end
 
 local drawFill;
