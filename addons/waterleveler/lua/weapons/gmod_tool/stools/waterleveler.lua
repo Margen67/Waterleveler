@@ -515,7 +515,7 @@ if CLIENT then
         end
 
         -- The guide outline uses the outline color picker's color: hidden by whatever is in front of
-        -- it, with a fainter copy (half the opacity) showing through everything.
+        -- it, with a fainter copy (a quarter of the opacity) showing through everything.
         previewOutline.r, previewOutline.g, previewOutline.b, previewOutline.a = convar("waterleveler_outline_r", 90), convar("waterleveler_outline_g", 190), convar("waterleveler_outline_b", 255), convar("waterleveler_outline_a", 255);
         if WLWater.DrawOutline then WLWater.DrawOutline(mins, maxs, previewOutline); end
     end);

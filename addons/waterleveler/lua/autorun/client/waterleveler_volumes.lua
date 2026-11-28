@@ -775,7 +775,7 @@ local function drawLines(bx, c, ignoreZ, slot)
 end
 
 -- `over`: drawn over everything else (the debug option), otherwise it is hidden by whatever
--- is in front of it. `ghost`: also a copy at half the opacity that shows through whatever
+-- is in front of it. `ghost`: also a copy at a quarter of the opacity that shows through whatever
 -- hides the outline.
 local ghostColor = Color(0, 0, 0);
 local function drawOutline(bx, c, over, ghost)
@@ -796,7 +796,7 @@ local function drawOutline(bx, c, over, ghost)
         drawLines(bx, c, false, "main");
         render.SetStencilCompareFunction(STENCIL_NOTEQUAL);
         render.SetStencilPassOperation(STENCIL_KEEP);
-        ghostColor.r, ghostColor.g, ghostColor.b, ghostColor.a = c.r, c.g, c.b, c.a * 0.5;
+        ghostColor.r, ghostColor.g, ghostColor.b, ghostColor.a = c.r, c.g, c.b, c.a * 0.25;
         drawLines(bx, ghostColor, true, "ghost");
         render.SetStencilEnable(false);
     else
