@@ -6,7 +6,7 @@
 //! the 64-bit Windows server and client and on the 64-bit Linux server and client.
 //!
 //! The server module registers the global table `waterlevelercore` (the `waterleveler` Lua
-//! library in `addon/waterleveler/lua/includes/modules` wraps it and adds helpers) and methods
+//! library in `addons/waterleveler/lua/includes/modules` wraps it and adds helpers) and methods
 //! on the Entity metatable:
 //!
 //! ```lua

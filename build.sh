@@ -6,14 +6,14 @@
 set -e
 
 # Binary modules are only loaded from garrysmod/lua/bin (not from an addon's lua/bin),
-# so the DLL goes there and the Lua addon (addon/waterleveler) goes to garrysmod/addons
+# so the DLL goes there and the Lua addon (addons/waterleveler) goes to garrysmod/addons
 # (an existing copy is deleted first).
 # Override the garrysmod folder with GMOD_DIR. The default is the dedicated server's
 # (GarrysModDS).
 GMOD_DIR_DEFAULT="${HOME}/.local/share/Steam/steamapps/common/GarrysModDS/garrysmod"
 # Used when the dedicated server's folder (GarrysModDS) does not exist.
 GMOD_DIR_FALLBACK="${HOME}/.local/share/Steam/steamapps/common/GarrysMod/garrysmod"
-ADDON="addon/waterleveler"
+ADDON="addons/waterleveler"
 
 if [ "$(uname -s)" != "Linux" ]; then
     echo "build.sh is for Linux; use build.ps1 on Windows" >&2

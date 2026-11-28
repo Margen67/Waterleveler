@@ -27,7 +27,7 @@ Details of how each one works are in [NOTES.md](NOTES.md).
 
 1. Download the build (CI artifact) or build it yourself (see below).
 2. Copy the module files into `garrysmod/lua/bin/`. Garry's Mod does not load binary modules from an addon's `lua/bin`.
-3. Copy the `addon/waterleveler` folder into `garrysmod/addons/`.
+3. Copy the `addons/waterleveler` folder into `garrysmod/addons/`.
 4. Every player who should see volumes correctly needs the **client** module too, because the server cannot send binary modules. Without it players see prediction errors and miss the effects their client makes.
 
 | Platform | Realm  | File name                           |
@@ -161,7 +161,7 @@ Tests need the game's binaries, which are not in the repo. Each environment vari
 SERVER_DLL_X64=/path/to/server.dll cargo test --release
 ```
 
-Lua is linted and formatted with [GLuaFixer](https://github.com/FPtje/GLuaFixer) (`glualint --pretty-print-files addon` formats) and type-checked with [LuaLS](https://github.com/LuaLS/lua-language-server).
+Lua is linted and formatted with [GLuaFixer](https://github.com/FPtje/GLuaFixer) (`glualint --pretty-print-files addons` formats) and type-checked with [LuaLS](https://github.com/LuaLS/lua-language-server).
 
 ## More
 

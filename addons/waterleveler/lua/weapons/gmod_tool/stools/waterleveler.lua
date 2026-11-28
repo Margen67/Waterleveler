@@ -263,9 +263,8 @@ if CLIENT then
             sliders[#sliders + 1] = sl;
         end
 
-        offset = numSlider("Offset", "waterleveler_offset", -maxSize, maxSize, 0);
-        panel:ControlHelp("Moves the volume up (or down) from where it would rest. The limit is the biggest size above.");
-        panel:ControlHelp("The muffled underwater explosion sound needs the blast to be more than 128 units below the surface. The client looks up to 512 units.");
+        offset = numSlider("Offset (Z)", "waterleveler_offset", -maxSize, maxSize, 0);
+        panel:ControlHelp("The muffled underwater explosion sound needs the blast to be more than 128 units below the surface.\nThe client looks up to 512 units.");
         updateOffsetRange();
         panel:CheckBox("Buoyancy (props float)", "waterleveler_fluid");
         local function buoyant()
@@ -276,9 +275,9 @@ if CLIENT then
         showWhen(numSlider("Torque factor", "waterleveler_fluid_torque", 0, maxFluid, 3), buoyant);
         showWhen(numSlider("Viscosity factor", "waterleveler_fluid_viscosity", 0, maxFluid, 3), buoyant);
         showWhen(panel:CheckBox("Aerodynamic drag", "waterleveler_fluid_aero"), buoyant);
-        showWhen(numSlider("Current X", "waterleveler_fluid_currentx", -maxCurrent, maxCurrent, 0), buoyant);
-        showWhen(numSlider("Current Y", "waterleveler_fluid_currenty", -maxCurrent, maxCurrent, 0), buoyant);
-        showWhen(numSlider("Current Z", "waterleveler_fluid_currentz", -maxCurrent, maxCurrent, 0), buoyant);
+        showWhen(numSlider("Current (X)", "waterleveler_fluid_currentx", -maxCurrent, maxCurrent, 0), buoyant);
+        showWhen(numSlider("Current (Y)", "waterleveler_fluid_currenty", -maxCurrent, maxCurrent, 0), buoyant);
+        showWhen(numSlider("Current (Z)", "waterleveler_fluid_currentz", -maxCurrent, maxCurrent, 0), buoyant);
         -- A full row (not the form's label and control pair, which sizes the control itself).
         local liquidRow = vgui.Create("DPanel");
         liquidRow:SetPaintBackground(false);
