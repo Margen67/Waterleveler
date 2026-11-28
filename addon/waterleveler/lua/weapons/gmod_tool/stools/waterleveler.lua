@@ -429,10 +429,23 @@ if CLIENT then
     end
 
     -- Preview: the volume drawn with the selected materials, plus an outline, where the player is looking.
+    -- Handles are looked up once; a missing ConVar is retried on the next draw.
+    local handles = {};
+    local function handle(name)
+        local cv = handles[name];
+        if not cv then
+            cv = GetConVar(name);
+            handles[name] = cv or nil;
+        end
+        return cv;
+    end
+
     local function convar(name, default)
-        local cv = GetConVar(name);
+        local cv = handle(name);
         return cv and cv:GetFloat() or default;
     end
+
+    local previewFill, previewOutline = Color(0, 0, 0), Color(0, 0, 0); -- reused each draw
 
     -- The preview is hidden while the toolgun is being drawn or holstered, and while a prop is held.
     local function toolgunBusy(ply)
@@ -467,10 +480,11 @@ if CLIENT then
         local mins, maxs = WLWater.Placement(tr, size, readOffset(function(name) return convar("waterleveler_" .. name, 0); end, size));
         if WLWater.DrawVolume then
             local function str(name, default)
-                local cv = GetConVar(name);
+                local cv = handle(name);
                 return cv and cv:GetString() or default;
             end
 
+            previewFill.r, previewFill.g, previewFill.b, previewFill.a = convar("waterleveler_color_r", 90), convar("waterleveler_color_g", 190), convar("waterleveler_color_b", 255), convar("waterleveler_color_a", 110);
             local material = str("waterleveler_material", "");
             local solid = isSolid(material);
             WLWater.DrawVolume({
@@ -479,14 +493,14 @@ if CLIENT then
                 material = solid and "" or material,
                 beneath = convar("waterleveler_beneath", 0) ~= 0,
                 solid = solid,
-                color = Color(convar("waterleveler_color_r", 90), convar("waterleveler_color_g", 190), convar("waterleveler_color_b", 255), convar("waterleveler_color_a", 110)),
+                color = previewFill,
             });
         end
 
         -- The guide outline uses the outline color picker's color and is drawn over everything else.
-        local r, g, b, a = convar("waterleveler_outline_r", 90), convar("waterleveler_outline_g", 190), convar("waterleveler_outline_b", 255), convar("waterleveler_outline_a", 255);
+        previewOutline.r, previewOutline.g, previewOutline.b, previewOutline.a = convar("waterleveler_outline_r", 90), convar("waterleveler_outline_g", 190), convar("waterleveler_outline_b", 255), convar("waterleveler_outline_a", 255);
         cam.IgnoreZ(true);
-        render.DrawWireframeBox(vector_origin, angle_zero, mins, maxs, Color(r, g, b, a), false);
+        render.DrawWireframeBox(vector_origin, angle_zero, mins, maxs, previewOutline, false);
         cam.IgnoreZ(false);
     end);
 end
