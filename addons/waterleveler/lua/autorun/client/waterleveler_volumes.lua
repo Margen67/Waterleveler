@@ -897,7 +897,6 @@ WLWater.DrawOutline = function(mins, maxs, c)
     drawOutline(guideBox, c, false, true);
 end;
 
-
 scripted_ents.Register({
     Type = "anim",
     Base = "base_anim",
