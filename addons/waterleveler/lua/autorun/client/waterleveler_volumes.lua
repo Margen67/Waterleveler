@@ -710,7 +710,32 @@ end
 
 -- The edges of a volume. `over`: drawn over everything else (the debug option), otherwise it
 -- is hidden by whatever is in front of it.
-local function drawOutline(bx, c, over)
+-- `ghost`: also a copy at half the opacity that shows through whatever hides the outline.
+local ghostColor = Color(0, 0, 0);
+local function drawOutline(bx, c, over, ghost)
+    if ghost and not over then
+        -- The outline marks the stencil where it is drawn; the faint copy is drawn (ignoring
+        -- depth) only where it is not, so visible edges keep the exact color.
+        render.ClearStencil();
+        render.SetStencilEnable(true);
+        render.SetStencilWriteMask(255);
+        render.SetStencilTestMask(255);
+        render.SetStencilReferenceValue(1);
+        render.SetStencilFailOperation(STENCIL_KEEP);
+        render.SetStencilZFailOperation(STENCIL_KEEP);
+        render.SetStencilCompareFunction(STENCIL_ALWAYS);
+        render.SetStencilPassOperation(STENCIL_REPLACE);
+        render.DrawWireframeBox(vector_origin, angle_zero, bx.mins, bx.maxs, c, true);
+        render.SetStencilCompareFunction(STENCIL_NOTEQUAL);
+        render.SetStencilPassOperation(STENCIL_KEEP);
+        ghostColor.r, ghostColor.g, ghostColor.b, ghostColor.a = c.r, c.g, c.b, c.a * 0.5;
+        cam.IgnoreZ(true);
+        render.DrawWireframeBox(vector_origin, angle_zero, bx.mins, bx.maxs, ghostColor, false);
+        cam.IgnoreZ(false);
+        render.SetStencilEnable(false);
+        return;
+    end
+
     if over then
         cam.IgnoreZ(true);
         render.DrawWireframeBox(vector_origin, angle_zero, bx.mins, bx.maxs, c, false);
@@ -729,7 +754,7 @@ local function drawVolume(bx)
     if fill or bx.material and bx.material ~= "" then drawFill(bx, fill); end
     if bx.persist then
         if debugOn.outline then
-            drawOutline(bx, debugColor(bx.liquid, 255), debugOn.top);
+            drawOutline(bx, debugColor(bx.liquid, 255), debugOn.top, true);
         elseif bx.outline then
             drawOutline(bx, bx.outlineColor, false);
         end
@@ -861,6 +886,8 @@ end;
 
 -- Also used by the Water Volume tool for its preview.
 WLWater.DrawVolume = drawVolume;
+-- The tool's guide outline: depth-tested, with the faint see-through copy.
+WLWater.DrawOutline = function(mins, maxs, c) drawOutline({mins = mins, maxs = maxs}, c, false, true); end;
 scripted_ents.Register({
     Type = "anim",
     Base = "base_anim",

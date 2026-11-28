@@ -444,7 +444,7 @@ if CLIENT then
         return cv and cv:GetFloat() or default;
     end
 
-    local previewFill, previewOutline, previewGhost = Color(0, 0, 0), Color(0, 0, 0), Color(0, 0, 0); -- reused each draw
+    local previewFill, previewOutline = Color(0, 0, 0), Color(0, 0, 0); -- reused each draw
     -- The preview is hidden while the toolgun is being drawn or holstered, and while a prop is held.
     local function toolgunBusy(ply)
         local vm = ply:GetViewModel(0);
@@ -496,12 +496,8 @@ if CLIENT then
         end
 
         -- The guide outline uses the outline color picker's color: hidden by whatever is in front of
-        -- it, plus a fainter copy (half the opacity) that shows through everything.
+        -- it, with a fainter copy (half the opacity) showing through everything.
         previewOutline.r, previewOutline.g, previewOutline.b, previewOutline.a = convar("waterleveler_outline_r", 90), convar("waterleveler_outline_g", 190), convar("waterleveler_outline_b", 255), convar("waterleveler_outline_a", 255);
-        previewGhost.r, previewGhost.g, previewGhost.b, previewGhost.a = previewOutline.r, previewOutline.g, previewOutline.b, previewOutline.a * 0.5;
-        cam.IgnoreZ(true);
-        render.DrawWireframeBox(vector_origin, angle_zero, mins, maxs, previewGhost, false);
-        cam.IgnoreZ(false);
-        render.DrawWireframeBox(vector_origin, angle_zero, mins, maxs, previewOutline, true);
+        if WLWater.DrawOutline then WLWater.DrawOutline(mins, maxs, previewOutline); end
     end);
 end
