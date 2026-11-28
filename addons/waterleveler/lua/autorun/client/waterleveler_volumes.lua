@@ -632,7 +632,10 @@ end
 
 local function destroyBuilt(bx)
     if bx.lines then
-        if bx.lines.mesh and bx.lines.mesh.Destroy then bx.lines.mesh:Destroy(); end
+        for _, lines in pairs(bx.lines) do
+            if lines.mesh and lines.mesh.Destroy then lines.mesh:Destroy(); end
+        end
+
         bx.lines = nil;
     end
 
@@ -716,20 +719,15 @@ end
 -- The edges of a volume, as a static line mesh from the box's low corner (rebuilt when the size
 -- changes). render.DrawWireframeBox cannot be used: with its writeZ argument true it tests depth
 -- but draws opaque (alpha ignored), with false it ignores depth.
-local outlineMaterial = CreateMaterial("wl_outline_lines", "UnlitGeneric", {
-    ["$basetexture"] = "color/white",
-    ["$translucent"] = 1,
-    ["$nocull"] = 1,
-});
-
 local outlineMatrix = Matrix();
-local function buildOutlineMesh(dx, dy, dz)
-    local m = Mesh(outlineMaterial);
+-- The color and alpha travel in the vertices (the plain material ignores modulation and blend).
+local function buildOutlineMesh(dx, dy, dz, r, g, b, a)
+    local m = Mesh(solidMaterial);
     mesh.Begin(m, MATERIAL_LINES, 12);
     for _, e in ipairs({{0, 0, 0, 1, 0, 0}, {0, 1, 0, 1, 1, 0}, {0, 0, 1, 1, 0, 1}, {0, 1, 1, 1, 1, 1}, {0, 0, 0, 0, 1, 0}, {1, 0, 0, 1, 1, 0}, {0, 0, 1, 0, 1, 1}, {1, 0, 1, 1, 1, 1}, {0, 0, 0, 0, 0, 1}, {1, 0, 0, 1, 0, 1}, {0, 1, 0, 0, 1, 1}, {1, 1, 0, 1, 1, 1},}) do
         for k = 0, 1 do
             mesh.Position(Vector(e[1 + k * 3] * dx, e[2 + k * 3] * dy, e[3 + k * 3] * dz));
-            mesh.Color(255, 255, 255, 255);
+            mesh.Color(r, g, b, a);
             mesh.AdvanceVertex();
         end
     end
@@ -738,32 +736,41 @@ local function buildOutlineMesh(dx, dy, dz)
     return m;
 end
 
-local function drawLines(bx, c, ignoreZ)
+local function drawLines(bx, c, ignoreZ, slot)
     local dx, dy, dz = bx.maxs.x - bx.mins.x, bx.maxs.y - bx.mins.y, bx.maxs.z - bx.mins.z;
     local kx, ky, kz = math.floor(dx * 100 + 0.5), math.floor(dy * 100 + 0.5), math.floor(dz * 100 + 0.5);
-    local lines = bx.lines;
-    if not lines or lines.kx ~= kx or lines.ky ~= ky or lines.kz ~= kz then
+    local r, g, b, a = math.floor(c.r + 0.5), math.floor(c.g + 0.5), math.floor(c.b + 0.5), math.floor(c.a + 0.5);
+    local sets = bx.lines;
+    if not sets then
+        sets = {};
+        bx.lines = sets;
+    end
+
+    local lines = sets[slot];
+    if not lines or lines.kx ~= kx or lines.ky ~= ky or lines.kz ~= kz or lines.r ~= r or lines.g ~= g or lines.b ~= b or lines.a ~= a then
         if lines and lines.mesh and lines.mesh.Destroy then lines.mesh:Destroy(); end
         lines = {
             kx = kx,
             ky = ky,
             kz = kz,
-            mesh = buildOutlineMesh(dx, dy, dz)
+            r = r,
+            g = g,
+            b = b,
+            a = a,
+            mesh = buildOutlineMesh(dx, dy, dz, r, g, b, a)
         };
 
-        bx.lines = lines;
+        sets[slot] = lines;
     end
 
     outlineMatrix:SetTranslation(bx.mins);
     cam.PushModelMatrix(outlineMatrix);
-    render.SetMaterial(outlineMaterial);
-    render.SetColorModulation(c.r / 255, c.g / 255, c.b / 255);
-    render.SetBlend(c.a / 255);
+    render.SetMaterial(solidMaterial);
+    render.SetColorModulation(1, 1, 1);
+    render.SetBlend(1);
     cam.IgnoreZ(ignoreZ);
     lines.mesh:Draw();
     cam.IgnoreZ(false);
-    render.SetBlend(1);
-    render.SetColorModulation(1, 1, 1);
     cam.PopModelMatrix();
 end
 
@@ -773,7 +780,7 @@ end
 local ghostColor = Color(0, 0, 0);
 local function drawOutline(bx, c, over, ghost)
     if over then
-        drawLines(bx, c, true);
+        drawLines(bx, c, true, "main");
     elseif ghost then
         -- The outline marks the stencil where it is drawn; the faint copy is drawn (ignoring
         -- depth) only where it is not, so visible edges keep the exact color.
@@ -786,14 +793,14 @@ local function drawOutline(bx, c, over, ghost)
         render.SetStencilZFailOperation(STENCIL_KEEP);
         render.SetStencilCompareFunction(STENCIL_ALWAYS);
         render.SetStencilPassOperation(STENCIL_REPLACE);
-        drawLines(bx, c, false);
+        drawLines(bx, c, false, "main");
         render.SetStencilCompareFunction(STENCIL_NOTEQUAL);
         render.SetStencilPassOperation(STENCIL_KEEP);
         ghostColor.r, ghostColor.g, ghostColor.b, ghostColor.a = c.r, c.g, c.b, c.a * 0.5;
-        drawLines(bx, ghostColor, true);
+        drawLines(bx, ghostColor, true, "ghost");
         render.SetStencilEnable(false);
     else
-        drawLines(bx, c, false);
+        drawLines(bx, c, false, "main");
     end
 end
 
