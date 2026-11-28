@@ -887,7 +887,17 @@ end;
 -- Also used by the Water Volume tool for its preview.
 WLWater.DrawVolume = drawVolume;
 -- The tool's guide outline: depth-tested, with the faint see-through copy.
-WLWater.DrawOutline = function(mins, maxs, c) drawOutline({mins = mins, maxs = maxs}, c, false, true); end;
+local guideBox = {
+    mins = vector_origin,
+    maxs = vector_origin
+};
+
+WLWater.DrawOutline = function(mins, maxs, c)
+    guideBox.mins, guideBox.maxs = mins, maxs;
+    drawOutline(guideBox, c, false, true);
+end;
+
+
 scripted_ents.Register({
     Type = "anim",
     Base = "base_anim",
