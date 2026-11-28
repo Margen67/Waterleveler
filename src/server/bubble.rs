@@ -75,9 +75,6 @@ pub(crate) fn clip_bubble_trail(vols: &[Volume], from: [f32; 3], to: [f32; 3]) -
     let Some((mut a, mut b)) = best else {
         return BubbleClip::Keep; // not in a volume: the engine's own rules apply
     };
-    if a <= 0.0 && b >= 1.0 {
-        return BubbleClip::Keep; // entirely inside
-    }
     // Keep the new end points a hair inside so the engine's own depth
     // probe there still sees water.
     let eps = 0.5 / len;

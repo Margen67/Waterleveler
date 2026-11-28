@@ -645,6 +645,7 @@ end
 -- like any other translucent thing (origin = the box centre).
 local preview = {}; -- the tool's preview volume: the mesh of its current size, around the origin
 local previewMatrix = Matrix(); -- reused: only its translation changes
+local noLights = {}; -- reused: SetLocalModelLights only reads it
 -- The Debug section of the tool menu (client-only settings). The debug colours are fixed:
 -- they ignore the colours a volume was made with.
 local debugFill = CreateClientConVar("waterleveler_debug_fill", "0", true, false, "Draw every water volume as a solid colour (blue water, green slime)", 0, 1);
@@ -665,14 +666,18 @@ for key, convar in pairs({
     cvars.AddChangeCallback(convar, function(_, _, value) debugOn[key] = tobool(value); end, "waterleveler_debug_cache");
 end
 
-local debugColors = {};
+local debugColors = {
+    water = {},
+    slime = {}
+};
+
 local function debugColor(liquid, alpha)
-    local key = (liquid == "slime" and "slime" or "water") .. alpha;
-    local c = debugColors[key];
+    local byAlpha = debugColors[liquid == "slime" and "slime" or "water"];
+    local c = byAlpha[alpha];
     if not c then
         local r, g, b = WLWater.LiquidColor(liquid);
         c = Color(r, g, b, alpha);
-        debugColors[key] = c;
+        byAlpha[alpha] = c;
     end
     return c;
 end
@@ -753,7 +758,7 @@ drawFill = function(bx, fill)
         render.ResetModelLighting(0.45, 0.45, 0.45);
         -- Local lights are left over from whichever model was drawn last (they change with
         -- the view); only the ambient light set here should count.
-        render.SetLocalModelLights({});
+        render.SetLocalModelLights(noLights);
         render.SetModelLighting(BOX_TOP, 1, 1, 1);
         render.SetModelLighting(BOX_BOTTOM, 0.2, 0.2, 0.2);
     else
@@ -789,7 +794,13 @@ drawFill = function(bx, fill)
     -- changed: compared as plain numbers, so a frame allocates nothing for the check.
     -- Rounded to 0.01: the preview's size is a difference of positions that move with the
     -- aim point, and float noise must not rebuild its meshes every frame.
-    local sizeX, sizeY, sizeZ = math.floor((owner.maxs.x - owner.mins.x) * 100 + 0.5), math.floor((owner.maxs.y - owner.mins.y) * 100 + 0.5), math.floor((owner.maxs.z - owner.mins.z) * 100 + 0.5);
+    -- A persistent volume never changes size (an update replaces it), so its key is made once.
+    local sizeX, sizeY, sizeZ = owner.sizeX, owner.sizeY, owner.sizeZ;
+    if not sizeX or not owner.persist then
+        sizeX, sizeY, sizeZ = math.floor((owner.maxs.x - owner.mins.x) * 100 + 0.5), math.floor((owner.maxs.y - owner.mins.y) * 100 + 0.5), math.floor((owner.maxs.z - owner.mins.z) * 100 + 0.5);
+        owner.sizeX, owner.sizeY, owner.sizeZ = sizeX, sizeY, sizeZ;
+    end
+
     local material, beneath = owner.material or "", owner.beneath ~= false;
     if fill then material = ""; end
     local built = owner.built;
