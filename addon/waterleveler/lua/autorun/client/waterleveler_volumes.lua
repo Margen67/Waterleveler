@@ -24,10 +24,13 @@ local byId = {};
 local syncVolumeEntities, addVolumeEntity, removeVolumeEntity; -- defined with the drawing code below
 local modeReset, modeAdd, modeRemove = 0, 1, 2;
 local function readBox()
+    local id = net.ReadUInt(32);
+    local mins = Vector(net.ReadFloat(), net.ReadFloat(), net.ReadFloat());
+    local maxs = Vector(net.ReadFloat(), net.ReadFloat(), net.ReadFloat());
     local b = {
-        id = net.ReadUInt(32),
-        mins = net.ReadVector(),
-        maxs = net.ReadVector(),
+        id = id,
+        mins = mins,
+        maxs = maxs,
         material = net.ReadString(),
         liquid = net.ReadString(),
         beneath = net.ReadBool(),
