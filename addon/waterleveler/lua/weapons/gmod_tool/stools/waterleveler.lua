@@ -446,7 +446,6 @@ if CLIENT then
     end
 
     local previewFill, previewOutline = Color(0, 0, 0), Color(0, 0, 0); -- reused each draw
-
     -- The preview is hidden while the toolgun is being drawn or holstered, and while a prop is held.
     local function toolgunBusy(ply)
         local vm = ply:GetViewModel(0);
