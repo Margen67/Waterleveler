@@ -407,7 +407,7 @@ if CLIENT then
 
         debugForm:CheckBox("Draw every volume as a solid color", "waterleveler_debug_fill");
         debugForm:CheckBox("Draw an outline around every volume", "waterleveler_debug_outline");
-        debugForm:CheckBox("The outline draws over everything else", "waterleveler_debug_outline_top");
+        local overBox = debugForm:CheckBox("The outline draws over everything else", "waterleveler_debug_outline_top");
         panel:AddItem(debugForm);
         local reset = panel:Button("Reset to defaults");
         ---@diagnostic disable-next-line: inject-field
@@ -443,7 +443,18 @@ if CLIENT then
             if IsValid(row) then row:DockPadding(10, 8, 10, 0); end
         end
 
-        refresh();
+        -- The "over everything else" option only means something while the debug outline is on.
+        local function syncOverBox()
+            if not IsValid(debugForm) then return; end
+            local row = overBox:GetParent();
+            local target = IsValid(row) and row ~= debugForm and row or overBox;
+            target:SetVisible(flag("debug_outline"));
+            debugForm:InvalidateLayout(true);
+            refresh();
+        end
+
+        cvars.AddChangeCallback("waterleveler_debug_outline", function() timer.Simple(0, syncOverBox); end, "waterleveler_panel_debug_outline");
+        syncOverBox();
     end
 
     -- Preview: the volume drawn with the selected materials, plus an outline, where the player is looking.
