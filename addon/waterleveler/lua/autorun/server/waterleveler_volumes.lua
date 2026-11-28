@@ -98,8 +98,13 @@ end
 
 local function writeBox(id, b)
     net.WriteUInt(id, 32);
-    net.WriteVector(b.mins);
-    net.WriteVector(b.maxs);
+    -- Floats, not vectors: net.WriteVector drops the high bits outside +-16384.
+    net.WriteFloat(b.mins.x);
+    net.WriteFloat(b.mins.y);
+    net.WriteFloat(b.mins.z);
+    net.WriteFloat(b.maxs.x);
+    net.WriteFloat(b.maxs.y);
+    net.WriteFloat(b.maxs.z);
     net.WriteString(b.material or ""); -- "" = none: the client draws nothing
     net.WriteString(b.liquid or "water");
     net.WriteBool(b.beneath ~= false);
