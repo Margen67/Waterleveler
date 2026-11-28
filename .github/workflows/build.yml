@@ -28,8 +28,8 @@ jobs:
 
       - name: Check formatting
         run: |-
-          ./glualint --pretty-print-files addon
-          find addon -name '*.lua' -exec sed -i '1s/^\xEF\xBB\xBF//' {} +
+          ./glualint --pretty-print-files addons
+          find addons -name '*.lua' -exec sed -i '1s/^\xEF\xBB\xBF//' {} +
           git diff --exit-code
 
   shellcheck:
@@ -299,7 +299,7 @@ jobs:
 
       - name: Assemble the garrysmod folder
         run: |-
-          Copy-Item -Recurse -Force addon/waterleveler/* package/garrysmod/addons/waterleveler/
+          Copy-Item -Recurse -Force addons/waterleveler/* package/garrysmod/addons/waterleveler/
           Copy-Item LICENSE package/garrysmod/addons/waterleveler/LICENSE
           Get-ChildItem package -Recurse -File | Sort-Object FullName | ForEach-Object FullName
 
@@ -363,7 +363,7 @@ jobs:
 
       - name: Assemble the garrysmod folder
         run: |-
-          cp -r addon/waterleveler/. package/garrysmod/addons/waterleveler/
+          cp -r addons/waterleveler/. package/garrysmod/addons/waterleveler/
           cp LICENSE package/garrysmod/addons/waterleveler/LICENSE
           find package -type f | sort
 

@@ -4,7 +4,7 @@
 # For Linux use build.sh.
 #
 # Binary modules are only loaded from garrysmod/lua/bin (not from an addon's lua/bin),
-# so the DLL goes there and the Lua addon (addon/waterleveler) goes to garrysmod/addons
+# so the DLL goes there and the Lua addon (addons/waterleveler) goes to garrysmod/addons
 # (an existing copy is deleted first).
 # Override the garrysmod folder with -GmodDir or the GMOD_DIR environment variable.
 param(
@@ -16,7 +16,7 @@ $ErrorActionPreference = 'Stop'
 if (!$GmodDir) {
     $GmodDir = "${env:ProgramFiles(x86)}\Steam\steamapps\common\GarrysMod\garrysmod"
 }
-$Addon = 'addon\waterleveler'
+$Addon = 'addons\waterleveler'
 
 Set-Location -LiteralPath $PSScriptRoot
 New-Item -ItemType Directory -Force -Path out | Out-Null

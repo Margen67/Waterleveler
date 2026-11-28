@@ -59,7 +59,7 @@ and server-side player movement.
 
 Limits (read these):
 - **No real water surface.** Rendering water needs map data compiled into the
-  BSP; this cannot create it. `addon/waterleveler/lua/autorun/client/waterleveler_volumes.lua` draws a translucent
+  BSP; this cannot create it. `addons/waterleveler/lua/autorun/client/waterleveler_volumes.lua` draws a translucent
   box client-side as a placeholder.
 - **Player prediction.** The client predicts swimming with its own trace object. With the client module it knows the volumes too (see below); without it a player inside one may see prediction corrections (stutter).
 - **Buoyancy.** Props float only if a vphysics
@@ -110,14 +110,14 @@ Limits (read these):
   splashes, but the ripples need the client module (`gmcl_waterlevelercore_win64.dll`, or `gmcl_waterlevelercore_linux64.dll` on Linux), which
   hooks the client's trace so the engine makes them itself. Without it there are no ripples.
 
-Lua is linted and formatted with [GLuaFixer](https://github.com/FPtje/GLuaFixer) (`glualint.json`; CI checks both; `glualint --pretty-print-files addon` formats).
+Lua is linted and formatted with [GLuaFixer](https://github.com/FPtje/GLuaFixer) (`glualint.json`; CI checks both; `glualint --pretty-print-files addons` formats).
 Lua is also type-checked with [LuaLS](https://github.com/LuaLS/lua-language-server) (`.luarc.json`, with the Garry's Mod annotations through the CFC reusable workflow; every check is on except the few that contradict GLuaFixer's style or Garry's Mod's globals, each explained in the config).
 
 Scripts (all loaded automatically as part of the addon), one file per realm so each side only gets the code it needs:
 `autorun/waterleveler_volumes.lua` (shared: the `WLWater` table and placement),
 `autorun/server/waterleveler_volumes.lua` (volume entities, undo and cleanup, networking) and
 `autorun/client/waterleveler_volumes.lua` (materials and drawing), plus
-`autorun/client/waterleveler.lua` (the client module loader and the spawnmenu option), all under `addon/waterleveler/lua/`.
+`autorun/client/waterleveler.lua` (the client module loader and the spawnmenu option), all under `addons/waterleveler/lua/`.
 Tool: **Water Volume** under Tools > Construction (size per axis, vertical offset up to the
 biggest size, buoyancy and material; an outline previews the volume where you
 are looking).
