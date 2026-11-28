@@ -378,7 +378,7 @@ if CLIENT then
         end
 
         showWhen(colorMixer("color"), solid);
-        showWhen(panel:CheckBox("Inside shows the material's _beneath texture", "waterleveler_beneath"), function() return not solid(); end);
+        showWhen(panel:CheckBox("Inside shows the material's _beneath texture", "waterleveler_beneath"), function() return not solid() and string.Trim(GetConVar("waterleveler_material"):GetString()) ~= ""; end);
         local outline = panel:CheckBox("Outline", "waterleveler_outline");
         showWhen(colorMixer("outline"), function() return flag("outline"); end);
         local warp = panel:CheckBox("Underwater screen warp", "waterleveler_underwater_warp");
