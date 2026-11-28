@@ -385,7 +385,30 @@ if CLIENT then
         -- colors (blue water, green slime) that ignore the colors above.
         local debugForm = vgui.Create("DForm", panel);
         debugForm:SetLabel("Debug");
-        debugForm:SetExpanded(false);
+        local function debugActive()
+            for _, name in ipairs({"debug_fill", "debug_outline", "debug_outline_top"}) do
+                if GetConVar("waterleveler_" .. name):GetBool() then return true; end
+            end
+            return false;
+        end
+
+        -- The section stays open while any of its options is on, so none is forgotten.
+        debugForm:SetExpanded(debugActive());
+        local baseToggle = debugForm.Toggle;
+        ---@diagnostic disable-next-line: inject-field
+        debugForm.Toggle = function(self)
+            if self:GetExpanded() and debugActive() then return; end
+            baseToggle(self);
+        end;
+
+        for _, name in ipairs({"debug_fill", "debug_outline", "debug_outline_top"}) do
+            cvars.AddChangeCallback("waterleveler_" .. name, function()
+                timer.Simple(0, function()
+                    if IsValid(debugForm) and debugActive() then debugForm:SetExpanded(true); end
+                end);
+            end, "waterleveler_debug_panel_" .. name);
+        end
+
         debugForm:CheckBox("Draw every volume as a solid color", "waterleveler_debug_fill");
         debugForm:CheckBox("Draw an outline around every volume", "waterleveler_debug_outline");
         debugForm:CheckBox("The outline draws over everything else", "waterleveler_debug_outline_top");

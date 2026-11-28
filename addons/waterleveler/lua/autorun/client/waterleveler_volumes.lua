@@ -631,6 +631,11 @@ local function boxFaces(bx, top, body)
 end
 
 local function destroyBuilt(bx)
+    if bx.lines then
+        if bx.lines.mesh and bx.lines.mesh.Destroy then bx.lines.mesh:Destroy(); end
+        bx.lines = nil;
+    end
+
     if bx.built then
         for _, f in ipairs(bx.built.list) do
             if f.mesh and f.mesh.Destroy then f.mesh:Destroy(); end
@@ -708,14 +713,72 @@ local function solidEntry(c)
     return entry, key;
 end
 
--- The edges of a volume. `over`: drawn over everything else (the debug option), otherwise it
--- is hidden by whatever is in front of it.
--- `ghost`: also a copy at half the opacity that shows through whatever hides the outline.
+-- The edges of a volume, as a static line mesh from the box's low corner (rebuilt when the size
+-- changes). render.DrawWireframeBox cannot be used: with its writeZ argument true it tests depth
+-- but draws opaque (alpha ignored), with false it ignores depth.
+local outlineMaterial = CreateMaterial("wl_outline_lines", "UnlitGeneric", {
+    ["$basetexture"] = "color/white",
+    ["$translucent"] = 1,
+    ["$nocull"] = 1,
+});
+
+local outlineMatrix = Matrix();
+local function buildOutlineMesh(dx, dy, dz)
+    local m = Mesh(outlineMaterial);
+    mesh.Begin(m, MATERIAL_LINES, 12);
+    for _, e in ipairs({
+        {0, 0, 0, 1, 0, 0}, {0, 1, 0, 1, 1, 0}, {0, 0, 1, 1, 0, 1}, {0, 1, 1, 1, 1, 1},
+        {0, 0, 0, 0, 1, 0}, {1, 0, 0, 1, 1, 0}, {0, 0, 1, 0, 1, 1}, {1, 0, 1, 1, 1, 1},
+        {0, 0, 0, 0, 0, 1}, {1, 0, 0, 1, 0, 1}, {0, 1, 0, 0, 1, 1}, {1, 1, 0, 1, 1, 1},
+    }) do
+        for k = 0, 1 do
+            mesh.Position(Vector(e[1 + k * 3] * dx, e[2 + k * 3] * dy, e[3 + k * 3] * dz));
+            mesh.Color(255, 255, 255, 255);
+            mesh.AdvanceVertex();
+        end
+    end
+
+    mesh.End();
+    return m;
+end
+
+local function drawLines(bx, c, ignoreZ)
+    local dx, dy, dz = bx.maxs.x - bx.mins.x, bx.maxs.y - bx.mins.y, bx.maxs.z - bx.mins.z;
+    local kx, ky, kz = math.floor(dx * 100 + 0.5), math.floor(dy * 100 + 0.5), math.floor(dz * 100 + 0.5);
+    local lines = bx.lines;
+    if not lines or lines.kx ~= kx or lines.ky ~= ky or lines.kz ~= kz then
+        if lines and lines.mesh and lines.mesh.Destroy then lines.mesh:Destroy(); end
+        lines = {
+            kx = kx,
+            ky = ky,
+            kz = kz,
+            mesh = buildOutlineMesh(dx, dy, dz)
+        };
+
+        bx.lines = lines;
+    end
+
+    outlineMatrix:SetTranslation(bx.mins);
+    cam.PushModelMatrix(outlineMatrix);
+    render.SetMaterial(outlineMaterial);
+    render.SetColorModulation(c.r / 255, c.g / 255, c.b / 255);
+    render.SetBlend(c.a / 255);
+    cam.IgnoreZ(ignoreZ);
+    lines.mesh:Draw();
+    cam.IgnoreZ(false);
+    render.SetBlend(1);
+    render.SetColorModulation(1, 1, 1);
+    cam.PopModelMatrix();
+end
+
+-- `over`: drawn over everything else (the debug option), otherwise it is hidden by whatever
+-- is in front of it. `ghost`: also a copy at half the opacity that shows through whatever
+-- hides the outline.
 local ghostColor = Color(0, 0, 0);
--- (writeZ is false throughout: with true the engine draws the lines opaque, ignoring alpha;
--- depth testing is still on unless IgnoreZ is set.)
 local function drawOutline(bx, c, over, ghost)
-    if ghost and not over then
+    if over then
+        drawLines(bx, c, true);
+    elseif ghost then
         -- The outline marks the stencil where it is drawn; the faint copy is drawn (ignoring
         -- depth) only where it is not, so visible edges keep the exact color.
         render.ClearStencil();
@@ -727,25 +790,15 @@ local function drawOutline(bx, c, over, ghost)
         render.SetStencilZFailOperation(STENCIL_KEEP);
         render.SetStencilCompareFunction(STENCIL_ALWAYS);
         render.SetStencilPassOperation(STENCIL_REPLACE);
-        render.DrawWireframeBox(vector_origin, angle_zero, bx.mins, bx.maxs, c, false);
+        drawLines(bx, c, false);
         render.SetStencilCompareFunction(STENCIL_NOTEQUAL);
         render.SetStencilPassOperation(STENCIL_KEEP);
         ghostColor.r, ghostColor.g, ghostColor.b, ghostColor.a = c.r, c.g, c.b, c.a * 0.5;
-        cam.IgnoreZ(true);
-        render.DrawWireframeBox(vector_origin, angle_zero, bx.mins, bx.maxs, ghostColor, false);
-        cam.IgnoreZ(false);
+        drawLines(bx, ghostColor, true);
         render.SetStencilEnable(false);
-        return;
+    else
+        drawLines(bx, c, false);
     end
-
-    if over then
-        cam.IgnoreZ(true);
-        render.DrawWireframeBox(vector_origin, angle_zero, bx.mins, bx.maxs, c, false);
-        cam.IgnoreZ(false);
-        return;
-    end
-
-    render.DrawWireframeBox(vector_origin, angle_zero, bx.mins, bx.maxs, c, false);
 end
 
 local drawFill;
