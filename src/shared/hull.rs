@@ -55,7 +55,7 @@ fn reach(plane: &[f32; 4], ext: [f32; 3]) -> f32 {
 impl Hull {
     /// The hull of `points`, with the box around them. Fails for fewer than four points,
     /// non-finite or flat input, and for more than `MAX_HULL_FACES` faces.
-    #[cfg_attr(not(test), allow(dead_code))] // the Lua API builds hulls in the next stage
+    #[allow(dead_code)] // the Lua API builds hulls in the next stage
     pub(crate) fn from_points(
         points: &[[f32; 3]],
     ) -> Result<(Self, [f32; 3], [f32; 3]), &'static str> {
@@ -155,7 +155,7 @@ impl Hull {
 
     /// The most upward-facing plane of a group of hulls: one connected body of water has
     /// one surface plane.
-    #[cfg_attr(not(test), allow(dead_code))] // used with groups in a later stage
+    #[allow(dead_code)] // used with groups in a later stage
     pub(crate) fn group_surface<'a>(hulls: impl IntoIterator<Item = &'a Self>) -> Option<[f32; 4]> {
         let planes: Vec<[f32; 4]> = hulls.into_iter().map(|h| h.surface).collect();
         Self::surface_of(&planes)
