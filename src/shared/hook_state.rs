@@ -67,7 +67,7 @@ pub(crate) unsafe fn install_contents() -> Result<String, &'static str> {
         let ray_note = match server_ray_swept_offset(base) {
             Ok(off) => {
                 RAY_SWEPT_OFFSET.store(off, std::sync::atomic::Ordering::SeqCst);
-                format!(" (Ray_t m_IsSwept at +{off:#x})")
+                format!(", Ray_t m_IsSwept at +{off:#x}")
             }
             Err(why) => {
                 RAY_SWEPT_OFFSET.store(RAY_SWEPT_OFFSET_OLD, std::sync::atomic::Ordering::SeqCst);
@@ -390,7 +390,7 @@ pub(crate) unsafe fn install_client_contents() -> Result<String, &'static str> {
                 ) {
                     Ok((entry, orig)) => {
                         hooks.push((entry, orig, trace_hook));
-                        format!("GetPointContents + TraceRay (Ray_t m_IsSwept at +{off:#x})")
+                        format!("GetPointContents + TraceRay, Ray_t m_IsSwept at +{off:#x}")
                     }
                     Err(why) => format!("GetPointContents only (TraceRay hook failed: {why})"),
                 }
