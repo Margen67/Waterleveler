@@ -46,7 +46,7 @@ impl Volume {
 
     /// Height of the volume's surface above `p`: the top of the box, or where the hull's
     /// surface plane passes over `p`.
-    #[cfg(feature = "server")]
+    #[cfg(any(feature = "server", test))]
     pub(crate) fn surface_height(&self, p: [f32; 3]) -> f32 {
         match self.hull.as_deref() {
             Some(h) if h.surface[2] > 1e-6 => {
