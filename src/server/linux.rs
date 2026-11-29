@@ -101,7 +101,7 @@ pub(crate) unsafe fn is_te_explosion(this: *const u8) -> bool {
 /// recognises the object by its name instead ([`is_te_explosion`]). The returned `1` is
 /// only the "armed" marker stored in [`TE_EXPLOSION_VTABLE`].
 #[allow(clippy::unnecessary_wraps)] // same signature as the Windows lookup, which can fail
-pub(crate) const unsafe fn te_explosion_vtable(_base: *const u8) -> Result<usize, &'static str> {
+pub(crate) const fn te_explosion_vtable(_base: *const u8) -> Result<usize, &'static str> {
     Ok(1)
 }
 

@@ -213,7 +213,7 @@ pub(crate) unsafe fn l_remove_volume(l: State) -> i32 {
 
 /// `waterleveler.ClearVolumes()`
 #[gmod::lua_function]
-pub(crate) unsafe fn l_clear_volumes(_l: State) {
+pub(crate) fn l_clear_volumes(_l: State) {
     volumes().clear();
 }
 

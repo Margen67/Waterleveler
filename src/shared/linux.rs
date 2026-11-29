@@ -264,7 +264,7 @@ pub(crate) mod lin {
     /// already loaded by identity, whatever it is opened as, and hands back the loaded library.
     /// The working directory is always put back (the game's other threads use it) and the
     /// temporary folder removed.
-    pub(crate) unsafe fn with_lua_shared_visible<T>(
+    pub(crate) fn with_lua_shared_visible<T>(
         loaded: &[u8],
         load: impl FnOnce() -> T + std::panic::UnwindSafe,
     ) -> Result<T, String> {

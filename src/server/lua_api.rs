@@ -128,7 +128,7 @@ pub(crate) unsafe fn l_clear(l: State) -> i32 {
 
 /// `waterleveler.ClearAll()`
 #[gmod::lua_function]
-pub(crate) unsafe fn l_clear_all(_l: State) {
+pub(crate) fn l_clear_all(_l: State) {
     override_clear();
 }
 

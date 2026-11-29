@@ -22,7 +22,7 @@ pub(crate) unsafe fn install() -> Result<usize, &'static str> {
 }
 
 #[cfg(feature = "server")]
-pub(crate) unsafe fn uninstall() {
+pub(crate) fn uninstall() {
     let taken = WATER_LEVEL_DETOUR.lock_unpoisoned().take();
     // Dropping the detour restores the function's original bytes.
     drop(taken);
