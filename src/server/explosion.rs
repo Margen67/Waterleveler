@@ -104,7 +104,7 @@ pub(crate) static EXPLOSIONS_REDIRECTED: AtomicU64 = AtomicU64::new(0);
 
 /// Fills a `CEffectData` the way the engine does for the water explosion
 /// (flags 0x428, scale 128, magnitude 50; byte at +0x88 set).
-#[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
+#[cfg(all(test, target_os = "linux"))]
 pub(crate) fn water_explosion_effect_data(origin: [f32; 3]) -> [u8; 0xa0] {
     water_explosion_effect_data_with(origin, 0x428, 128.0, 50.0)
 }

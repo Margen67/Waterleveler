@@ -108,8 +108,7 @@ pub(crate) fn override_entries() -> Vec<(i32, u8)> {
 
 pub(crate) fn save_key() -> Option<CString> {
     let key = SAVE_KEY
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .lock_unpoisoned()
         .clone()
         .unwrap_or_else(|| DEFAULT_SAVE_KEY.to_string());
     if key.is_empty() {

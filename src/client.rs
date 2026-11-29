@@ -18,11 +18,7 @@ use gmod::lua::State;
 
 /// True when this DLL is the client module. With both features built in that is decided
 /// from the file name (gmcl_*); a build with only one feature has no choice to make.
-#[cfg(all(
-    any(windows, target_os = "linux"),
-    target_arch = "x86_64",
-    feature = "client"
-))]
+#[cfg(all(any(windows, target_os = "linux"), feature = "client"))]
 #[cfg_attr(not(feature = "server"), allow(clippy::missing_const_for_fn))] // only const without the name check
 pub(crate) unsafe fn running_as_client() -> bool {
     #[cfg(feature = "server")]
@@ -36,11 +32,7 @@ pub(crate) unsafe fn running_as_client() -> bool {
 /// Loaded as `gmcl_waterlevelercore`: the client's water. The Lua side gives it the
 /// volumes (`AddVolume` etc.); its engine trace is
 /// patched so the client sees and hears them like the server does.
-#[cfg(all(
-    any(windows, target_os = "linux"),
-    target_arch = "x86_64",
-    feature = "client"
-))]
+#[cfg(all(any(windows, target_os = "linux"), feature = "client"))]
 pub(crate) unsafe fn open_client(l: State) -> i32 {
     unsafe {
         let base = l.get_top();
@@ -52,9 +44,7 @@ pub(crate) unsafe fn open_client(l: State) -> i32 {
             let status = format!("client: {}", report.text);
             // Errors and warnings always print; the all-good status only with `developer` above 0.
             log(l, report.level, &format!("[waterleveler] {status}"));
-            *HOOK_STATUS
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner) = status;
+            *HOOK_STATUS.lock_unpoisoned() = status;
             l.create_table(0, 8);
             let t = base + 1;
             set_fn(l, t, c"AddVolume", l_add_volume);
@@ -75,16 +65,12 @@ pub(crate) unsafe fn open_client(l: State) -> i32 {
     }
 }
 
-#[cfg(all(
-    any(windows, target_os = "linux"),
-    target_arch = "x86_64",
-    feature = "client"
-))]
+#[cfg(all(any(windows, target_os = "linux"), feature = "client"))]
 pub(crate) unsafe fn close_client(l: State) -> i32 {
     unsafe {
         let base = l.get_top();
         hook_state::uninstall_contents();
-        CLIENT_ENTITY_LIST.store(0, std::sync::atomic::Ordering::SeqCst);
+        CLIENT_ENTITY_LIST.store(0, Ordering::SeqCst);
         volumes().clear();
         l.push_nil();
         l.set_global(c"waterlevelercore".as_ptr());

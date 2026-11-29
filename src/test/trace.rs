@@ -134,9 +134,7 @@ pub(crate) static TEST_LOCK: Mutex<()> = Mutex::new(());
 
 #[test]
 pub(crate) fn rays_starting_inside_behave_like_a_real_water_brush() {
-    let _g = TEST_LOCK
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _g = TEST_LOCK.lock_unpoisoned();
     let vols = cube();
 
     // The engine's water-height probe: starts 256 above a point that is
@@ -192,9 +190,7 @@ pub(crate) fn entity_array_global_is_found_and_agrees() {
 
 #[test]
 pub(crate) fn world_entity_is_entry_zero_of_the_array() {
-    let _g = TEST_LOCK
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _g = TEST_LOCK.lock_unpoisoned();
     let mut array = [0usize; 8]; // entry 0: [?, pEntity, serial, ?]
     array[1] = 0xABCD;
     let global: usize = array.as_ptr() as usize;
@@ -206,9 +202,7 @@ pub(crate) fn world_entity_is_entry_zero_of_the_array() {
 
 #[test]
 pub(crate) fn water_hit_names_the_world_entity_or_is_skipped() {
-    let _g = TEST_LOCK
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _g = TEST_LOCK.lock_unpoisoned();
     let vols = [water(1, [0.0; 3], [100.0; 3])];
     let mut ray = vec![0u8; 0x60];
     let put = |ray: &mut Vec<u8>, o: usize, v: f32| ray[o..o + 4].copy_from_slice(&v.to_le_bytes());
@@ -411,9 +405,7 @@ pub(crate) fn rays_that_miss_the_bounds_never_touch_a_volume() {
 
 #[test]
 pub(crate) fn override_table_tracks_count_and_bounds() {
-    let _g = TEST_LOCK
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _g = TEST_LOCK.lock_unpoisoned();
     override_clear();
     assert_eq!(OVERRIDE_COUNT.load(Ordering::Relaxed), 0);
     assert!(override_set(5, 1));
@@ -631,9 +623,7 @@ pub(crate) unsafe extern "win64" fn fake_trace_ray(
 
 #[test]
 pub(crate) fn trace_hook_through_vtable() {
-    let _g = TEST_LOCK
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _g = TEST_LOCK.lock_unpoisoned();
     unsafe {
         let mut vtable: Vec<usize> = vec![fake_trace_ray as *const () as usize; 8];
         let mut object: [usize; 2] = [vtable.as_mut_ptr() as usize, 0];
@@ -824,9 +814,7 @@ pub(crate) fn trails_that_miss_the_bounds_are_never_clipped() {
 
 #[test]
 pub(crate) fn hooks_read_the_snapshot_published_by_every_edit() {
-    let _g = TEST_LOCK
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _g = TEST_LOCK.lock_unpoisoned();
     volumes().clear();
     assert!(snapshot().is_none());
     volumes().push(water(1, [0.0; 3], [10.0; 3]));
@@ -848,9 +836,7 @@ pub(crate) fn hooks_read_the_snapshot_published_by_every_edit() {
 
 #[test]
 pub(crate) fn contents_hook_adds_water_inside_volumes() {
-    let _g = TEST_LOCK
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _g = TEST_LOCK.lock_unpoisoned();
     unsafe {
         // A fake IEngineTrace: object -> vtable -> [GetPointContents, ...]
         let mut vtable: Vec<usize> = vec![fake_get_point_contents as *const () as usize; 8];

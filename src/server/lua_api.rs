@@ -12,14 +12,7 @@ pub(crate) const HOOK_ID: &CStr = c"gmsv_waterlevel";
 pub(crate) const ORIG_KEY: &CStr = c"__waterlevel_orig";
 
 pub(crate) fn hook_hits() -> u64 {
-    #[cfg(target_arch = "x86_64")]
-    {
-        HITS.load(std::sync::atomic::Ordering::Relaxed)
-    }
-    #[cfg(not(target_arch = "x86_64"))]
-    {
-        0
-    }
+    HITS.load(Ordering::Relaxed)
 }
 
 // ---------------------------------------------------------------------------
@@ -146,9 +139,7 @@ pub(crate) unsafe fn l_set_save_key(l: State) -> i32 {
         let Some(key) = l.get_string(1).map(std::borrow::Cow::into_owned) else {
             return fail(l, "key must be a string");
         };
-        *SAVE_KEY
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(key);
+        *SAVE_KEY.lock_unpoisoned() = Some(key);
         l.push_boolean(true);
         1
     }
@@ -291,10 +282,7 @@ pub(crate) unsafe fn l_fluid_count(l: State) -> i32 {
 #[gmod::lua_function]
 pub(crate) unsafe fn l_bubble_clips(l: State) -> i32 {
     unsafe {
-        #[cfg(target_arch = "x86_64")]
-        let n = BUBBLE_CLIPS.load(std::sync::atomic::Ordering::Relaxed);
-        #[cfg(not(target_arch = "x86_64"))]
-        let n = 0u64;
+        let n = BUBBLE_CLIPS.load(Ordering::Relaxed);
         l.push_number(n as f64);
         1
     }
@@ -304,10 +292,7 @@ pub(crate) unsafe fn l_bubble_clips(l: State) -> i32 {
 #[gmod::lua_function]
 pub(crate) unsafe fn l_explosion_fixes(l: State) -> i32 {
     unsafe {
-        #[cfg(target_arch = "x86_64")]
-        let n = EXPLOSION_FIXES.load(std::sync::atomic::Ordering::Relaxed);
-        #[cfg(not(target_arch = "x86_64"))]
-        let n = 0u64;
+        let n = EXPLOSION_FIXES.load(Ordering::Relaxed);
         l.push_number(n as f64);
         1
     }
@@ -317,10 +302,7 @@ pub(crate) unsafe fn l_explosion_fixes(l: State) -> i32 {
 #[gmod::lua_function]
 pub(crate) unsafe fn l_explosions_redirected(l: State) -> i32 {
     unsafe {
-        #[cfg(target_arch = "x86_64")]
-        let n = EXPLOSIONS_REDIRECTED.load(std::sync::atomic::Ordering::Relaxed);
-        #[cfg(not(target_arch = "x86_64"))]
-        let n = 0u64;
+        let n = EXPLOSIONS_REDIRECTED.load(Ordering::Relaxed);
         l.push_number(n as f64);
         1
     }
@@ -499,9 +481,7 @@ pub(crate) unsafe fn open_server(l: State) -> i32 {
         let report = water_level.join(&contents);
         let status = report.text;
         log(l, report.level, &format!("[waterleveler] {status}"));
-        *HOOK_STATUS
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = status;
+        *HOOK_STATUS.lock_unpoisoned() = status;
 
         l.set_top(base);
         0

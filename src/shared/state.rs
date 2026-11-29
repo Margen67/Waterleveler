@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 Margen67
 
+use crate::LockExt;
 use std::ffi::c_int;
 use std::sync::{Arc, Mutex};
 
@@ -246,7 +247,7 @@ impl VolumeList {
     }
 
     /// Replaces every volume.
-    #[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
+    #[cfg(all(test, target_os = "linux"))]
     pub(crate) fn set(&mut self, volumes: Vec<Volume>) {
         self.list = volumes;
         self.refresh_bounds();
@@ -403,9 +404,7 @@ impl Drop for VolumesGuard {
 
 pub(crate) fn volumes() -> VolumesGuard {
     VolumesGuard {
-        guard: VOLUMES
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner),
+        guard: VOLUMES.lock_unpoisoned(),
         changed: false,
     }
 }

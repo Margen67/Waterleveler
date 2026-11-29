@@ -16,29 +16,21 @@ pub(crate) unsafe fn install() -> Result<usize, &'static str> {
         let target = scan_image(base)?;
         learn_water_level_layout(target)?;
         let detour = install_detour(target, hook_set_water_level as *const (), &TRAMPOLINE)?;
-        *WATER_LEVEL_DETOUR
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(detour);
+        *WATER_LEVEL_DETOUR.lock_unpoisoned() = Some(detour);
         Ok(target as usize - base as usize)
     }
 }
 
 #[cfg(feature = "server")]
 pub(crate) unsafe fn uninstall() {
-    let taken = WATER_LEVEL_DETOUR
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .take();
+    let taken = WATER_LEVEL_DETOUR.lock_unpoisoned().take();
     // Dropping the detour restores the function's original bytes.
     drop(taken);
 }
 
 #[cfg(feature = "server")]
 pub(crate) fn active() -> bool {
-    WATER_LEVEL_DETOUR
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .is_some()
+    WATER_LEVEL_DETOUR.lock_unpoisoned().is_some()
 }
 
 /// (vtable slot address, original function pointer)
@@ -66,11 +58,11 @@ pub(crate) unsafe fn install_contents() -> Result<Report, &'static str> {
         // Ray_t layout: where this build keeps m_IsSwept.
         let ray_note = match server_ray_swept_offset(base) {
             Ok(off) => {
-                RAY_SWEPT_OFFSET.store(off, std::sync::atomic::Ordering::SeqCst);
+                RAY_SWEPT_OFFSET.store(off, Ordering::SeqCst);
                 Report::success(format!(" (Ray_t m_IsSwept at +{off:#x})"))
             }
             Err(why) => {
-                RAY_SWEPT_OFFSET.store(RAY_SWEPT_OFFSET_OLD, std::sync::atomic::Ordering::SeqCst);
+                RAY_SWEPT_OFFSET.store(RAY_SWEPT_OFFSET_OLD, Ordering::SeqCst);
                 Report::warning(format!(" (Ray_t layout assumed old: {why})"))
             }
         };
@@ -92,18 +84,14 @@ pub(crate) unsafe fn install_contents() -> Result<Report, &'static str> {
                 "GetPointContents only (TraceRay hook failed: {why})"
             )),
         };
-        *CONTENTS
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = hooks;
+        *CONTENTS.lock_unpoisoned() = hooks;
 
         // Third hook: bubble trails are clipped to the volume they are in.
         let bubble = match scan_sig(base, BUBBLE_TRAIL_SIG)
             .and_then(|t| install_detour(t, hook_bubble_trail as *const (), &BUBBLE_TRAMPOLINE))
         {
             Ok(detour) => {
-                *BUBBLE
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(detour);
+                *BUBBLE.lock_unpoisoned() = Some(detour);
                 Report::success(" + UTIL_BubbleTrail")
             }
             Err(why) => Report::warning(format!(" (bubble-trail clipping inactive: {why})")),
@@ -118,9 +106,7 @@ pub(crate) unsafe fn install_contents() -> Result<Report, &'static str> {
             )
         }) {
             Ok(detour) => {
-                *FLUID_END_TOUCH
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(detour);
+                *FLUID_END_TOUCH.lock_unpoisoned() = Some(detour);
                 Report::success(" + FluidEndTouch")
             }
             Err(why) => Report::warning(format!(
@@ -128,21 +114,19 @@ pub(crate) unsafe fn install_contents() -> Result<Report, &'static str> {
             )),
         };
         if let Ok(t) = scan_sig(base, DISPATCH_EFFECT_SIG) {
-            DISPATCH_EFFECT_ADDR.store(t as usize, std::sync::atomic::Ordering::SeqCst);
+            DISPATCH_EFFECT_ADDR.store(t as usize, Ordering::SeqCst);
         }
 
         // Explosion events in a volume become the water explosion effect.
         let te_note = (|| -> Result<(), &'static str> {
-            if DISPATCH_EFFECT_ADDR.load(std::sync::atomic::Ordering::SeqCst) == 0 {
+            if DISPATCH_EFFECT_ADDR.load(Ordering::SeqCst) == 0 {
                 return Err("DispatchEffect not found");
             }
             let vtable = te_explosion_vtable(base)?;
-            TE_EXPLOSION_VTABLE.store(vtable, std::sync::atomic::Ordering::SeqCst);
+            TE_EXPLOSION_VTABLE.store(vtable, Ordering::SeqCst);
             let create = scan_sig(base, TE_CREATE_SIG)?;
             let detour = install_detour(create, hook_te_create as *const (), &ORIGINAL_TE_CREATE)?;
-            *TE_HOOK
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(detour);
+            *TE_HOOK.lock_unpoisoned() = Some(detour);
             Ok(())
         })();
         let te_note = match te_note {
@@ -155,7 +139,7 @@ pub(crate) unsafe fn install_contents() -> Result<Report, &'static str> {
         // skipped rather than reported without one.
         let world_note = match entity_array_global(base) {
             Ok(g) => {
-                ENTITY_ARRAY_GLOBAL.store(g, std::sync::atomic::Ordering::SeqCst);
+                ENTITY_ARRAY_GLOBAL.store(g, Ordering::SeqCst);
                 Report::success("")
             }
             Err(why) => Report::warning(format!(" (world entity unknown: {why})")),
@@ -184,9 +168,7 @@ pub(crate) unsafe fn install_contents() -> Result<Report, &'static str> {
                 EXPLOSION_TARGETS.len()
             ))
         };
-        *EXPLOSIONS
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = patches;
+        *EXPLOSIONS.lock_unpoisoned() = patches;
         Ok(summary
             .join(&bubble)
             .join(&end_touch)
@@ -255,10 +237,9 @@ pub(crate) unsafe fn fluid_attach(
         if controller.is_null() {
             return Err("the engine refused to create a fluid controller (object has no physics?)");
         }
-        let id = NEXT_FLUID.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+        let id = NEXT_FLUID.fetch_add(1, Ordering::Relaxed) + 1;
         FLUIDS
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .lock_unpoisoned()
             .push((id, controller as usize, fluid.contents.bits()));
         fluid_born(controller as usize);
         Ok(id)
@@ -269,9 +250,7 @@ pub(crate) unsafe fn fluid_attach(
 pub(crate) unsafe fn fluid_detach(id: u32) -> bool {
     unsafe {
         let taken = {
-            let mut list = FLUIDS
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut list = FLUIDS.lock_unpoisoned();
             list.iter().position(|f| f.0 == id).map(|i| list.remove(i))
         };
         let Some((_, fluid, contents)) = taken else {
@@ -289,12 +268,7 @@ pub(crate) unsafe fn fluid_detach(id: u32) -> bool {
 #[cfg(feature = "server")]
 pub(crate) unsafe fn fluid_detach_all() {
     unsafe {
-        let ids: Vec<u32> = FLUIDS
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .iter()
-            .map(|f| f.0)
-            .collect();
+        let ids: Vec<u32> = FLUIDS.lock_unpoisoned().iter().map(|f| f.0).collect();
         for id in ids {
             fluid_detach(id);
         }
@@ -303,48 +277,24 @@ pub(crate) unsafe fn fluid_detach_all() {
 
 #[cfg(feature = "server")]
 pub(crate) fn fluid_count() -> usize {
-    FLUIDS
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .len()
+    FLUIDS.lock_unpoisoned().len()
 }
 
 pub(crate) unsafe fn uninstall_contents() {
     unsafe {
-        RAY_SWEPT_OFFSET.store(RAY_SWEPT_OFFSET_OLD, std::sync::atomic::Ordering::SeqCst);
+        RAY_SWEPT_OFFSET.store(RAY_SWEPT_OFFSET_OLD, Ordering::SeqCst);
         #[cfg(feature = "server")]
         {
-            DISPATCH_EFFECT_ADDR.store(0, std::sync::atomic::Ordering::SeqCst);
-            let te_patch = TE_HOOK
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .take();
-            drop(te_patch);
-            TE_EXPLOSION_VTABLE.store(0, std::sync::atomic::Ordering::SeqCst);
-            let explosion_patches = std::mem::take(
-                &mut *EXPLOSIONS
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner),
-            );
-            drop(explosion_patches);
-            let patch = FLUID_END_TOUCH
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .take();
-            drop(patch);
+            DISPATCH_EFFECT_ADDR.store(0, Ordering::SeqCst);
+            drop(TE_HOOK.lock_unpoisoned().take());
+            TE_EXPLOSION_VTABLE.store(0, Ordering::SeqCst);
+            drop(std::mem::take(&mut *EXPLOSIONS.lock_unpoisoned()));
+            drop(FLUID_END_TOUCH.lock_unpoisoned().take());
             forget_dead_fluids();
             // Bubble detour first: it calls through the trampoline, not the slots.
-            let patch = BUBBLE
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .take();
-            drop(patch);
+            drop(BUBBLE.lock_unpoisoned().take());
         }
-        let taken = std::mem::take(
-            &mut *CONTENTS
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner),
-        );
+        let taken = std::mem::take(&mut *CONTENTS.lock_unpoisoned());
         for (entry, original, hook) in taken.into_iter().rev() {
             uninstall_slot_hook(entry, hook, original, &PLATFORM);
         }
@@ -352,10 +302,7 @@ pub(crate) unsafe fn uninstall_contents() {
 }
 
 pub(crate) fn contents_active() -> bool {
-    !CONTENTS
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .is_empty()
+    !CONTENTS.lock_unpoisoned().is_empty()
 }
 
 #[cfg(all(feature = "client", any(windows, target_os = "linux")))]
@@ -383,8 +330,8 @@ pub(crate) unsafe fn install_client_contents() -> Result<Report, &'static str> {
         let ray = client_ray_swept_offset(base);
         let note = match (ray, entities) {
             (Ok(off), e) if e != 0 => {
-                RAY_SWEPT_OFFSET.store(off, std::sync::atomic::Ordering::SeqCst);
-                CLIENT_ENTITY_LIST.store(e, std::sync::atomic::Ordering::SeqCst);
+                RAY_SWEPT_OFFSET.store(off, Ordering::SeqCst);
+                CLIENT_ENTITY_LIST.store(e, Ordering::SeqCst);
                 let trace_hook = hook_trace_ray as *const () as usize;
                 match install_slot_hook(
                     trace,
@@ -409,9 +356,7 @@ pub(crate) unsafe fn install_client_contents() -> Result<Report, &'static str> {
             }
             _ => Report::warning("GetPointContents only (no VClientEntityList003)"),
         };
-        *CONTENTS
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = hooks;
+        *CONTENTS.lock_unpoisoned() = hooks;
         Ok(note)
     }
 }

@@ -31,9 +31,7 @@ pub(crate) unsafe extern "win64" fn fake_on_entity_event(
 
 #[test]
 pub(crate) fn end_touch_with_a_destroyed_fluid_skips_the_splash_code() {
-    let _g = TEST_LOCK
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _g = TEST_LOCK.lock_unpoisoned();
     FLUID_END_TOUCH_TRAMPOLINE.store(fake_end_touch as *const () as usize, Ordering::SeqCst);
     END_TOUCH_ORIGINAL_CALLS.store(0, Ordering::SeqCst);
     UNTOUCH_EVENTS.store(0, Ordering::SeqCst);
@@ -223,9 +221,7 @@ pub(crate) fn fluid_defaults_match_a_map_water_brush() {
 
 #[test]
 pub(crate) fn fluid_object_gets_callback_flag_via_slots_0xb0_0xb8() {
-    let _g = TEST_LOCK
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _g = TEST_LOCK.lock_unpoisoned();
     unsafe {
         let mut vtable = [0usize; 32];
         vtable[OBJ_GET_CALLBACK_FLAGS_SLOT] = fake_get_flags as *const () as usize;
@@ -239,9 +235,7 @@ pub(crate) fn fluid_object_gets_callback_flag_via_slots_0xb0_0xb8() {
 
 #[test]
 pub(crate) fn fluid_calls_use_vtable_slots_11_and_12() {
-    let _g = TEST_LOCK
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _g = TEST_LOCK.lock_unpoisoned();
     unsafe {
         let mut vtable = [0usize; 16];
         vtable[CREATE_FLUID_SLOT] = fake_create as *const () as usize;

@@ -38,8 +38,7 @@ pub(crate) unsafe fn create_fluid(
     params: &FluidParams,
 ) -> *mut c_void {
     unsafe {
-        let vtable = (env as *const *const usize).read();
-        let f: CreateFluidFn = std::mem::transmute(vtable.add(CREATE_FLUID_SLOT).read());
+        let f: CreateFluidFn = vfn(env, CREATE_FLUID_SLOT);
         f(env, object, params)
     }
 }
@@ -55,9 +54,8 @@ pub(crate) type SetFlagsFn = engine_fn!((*mut c_void, u16));
 /// Mirrors the engine's setup of a water object. Returns the old flags.
 pub(crate) unsafe fn add_fluid_callback_flag(object: *mut c_void) -> u16 {
     unsafe {
-        let vtable = (object as *const *const usize).read();
-        let get: GetFlagsFn = std::mem::transmute(vtable.add(OBJ_GET_CALLBACK_FLAGS_SLOT).read());
-        let set: SetFlagsFn = std::mem::transmute(vtable.add(OBJ_SET_CALLBACK_FLAGS_SLOT).read());
+        let get: GetFlagsFn = vfn(object, OBJ_GET_CALLBACK_FLAGS_SLOT);
+        let set: SetFlagsFn = vfn(object, OBJ_SET_CALLBACK_FLAGS_SLOT);
         let old = get(object);
         set(object, old | FLUID_OBJECT_CALLBACK_FLAG);
         old
@@ -66,8 +64,7 @@ pub(crate) unsafe fn add_fluid_callback_flag(object: *mut c_void) -> u16 {
 
 pub(crate) unsafe fn destroy_fluid(env: *mut c_void, fluid: *mut c_void) {
     unsafe {
-        let vtable = (env as *const *const usize).read();
-        let f: DestroyFluidFn = std::mem::transmute(vtable.add(DESTROY_FLUID_SLOT).read());
+        let f: DestroyFluidFn = vfn(env, DESTROY_FLUID_SLOT);
         f(env, fluid);
     }
 }
@@ -91,9 +88,7 @@ pub(crate) static DEAD_FLUIDS: Mutex<Vec<(usize, c_int)>> = Mutex::new(Vec::new(
 pub(crate) const DEAD_FLUIDS_MAX: usize = 256;
 
 pub(crate) fn fluid_died(controller: usize, contents: c_int) {
-    let mut dead = DEAD_FLUIDS
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut dead = DEAD_FLUIDS.lock_unpoisoned();
     dead.retain(|d| d.0 != controller);
     if dead.len() >= DEAD_FLUIDS_MAX {
         dead.remove(0);
@@ -103,17 +98,11 @@ pub(crate) fn fluid_died(controller: usize, contents: c_int) {
 
 /// A new controller may reuse a dead one's address.
 pub(crate) fn fluid_born(controller: usize) {
-    DEAD_FLUIDS
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .retain(|d| d.0 != controller);
+    DEAD_FLUIDS.lock_unpoisoned().retain(|d| d.0 != controller);
 }
 
 pub(crate) fn forget_dead_fluids() {
-    DEAD_FLUIDS
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .clear();
+    DEAD_FLUIDS.lock_unpoisoned().clear();
 }
 
 engine_abi_item! {
@@ -138,9 +127,7 @@ pub(crate) unsafe fn hook_fluid_end_touch(
             return;
         }
         let get_game_data: engine_fn!((*mut c_void) -> *mut u8) =
-            std::mem::transmute(
-                *(*(object as *const *const usize)).add(OBJ_GET_GAME_DATA_SLOT),
-            );
+            vfn(object, OBJ_GET_GAME_DATA_SLOT);
         let entity = get_game_data(object);
         if entity.is_null() {
             return;
@@ -152,9 +139,7 @@ pub(crate) unsafe fn hook_fluid_end_touch(
                 .bits(),
         );
         let on_event: engine_fn!((*mut u8, c_int, *mut c_void)) =
-            std::mem::transmute(
-                *(*(entity as *const *const usize)).add(EVENT_SLOT.load(Ordering::Relaxed)),
-            );
+            vfn(entity, EVENT_SLOT.load(Ordering::Relaxed));
         on_event(
             entity,
             ENTITY_EVENT_WATER_UNTOUCH,
