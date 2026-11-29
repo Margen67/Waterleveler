@@ -44,13 +44,13 @@ end
 --- Alpha of a solid-colour fill by default, and of the debug view's fill.
 WLWater.FillAlpha = 110;
 --- Where a volume of `size` (Vector) goes for the trace `tr`: it rests against the surface the
---- trace hit (floor, wall or ceiling), then moves `offset` units up (down when negative).
+--- trace hit (floor, wall or ceiling), then moves by `offset` (a Vector, optional).
 --- Returns mins, maxs, center. Shared by the tool's preview (client) and the spawn (server).
 function WLWater.Placement(tr, size, offset)
     local half = size * 0.5;
     local n = tr.HitNormal;
     local center = tr.HitPos + Vector(n.x * half.x, n.y * half.y, n.z * half.z);
-    center.z = center.z + (offset or 0);
+    if offset then center = center + offset; end
     local mins, maxs = center - half, center + half;
     -- A trace stops DIST_EPSILON (1/32) short of the surface it hit, on the open side, and a
     -- bullet's impact point is the same 1/32 off the surface. A box that began exactly at the

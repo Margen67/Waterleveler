@@ -2,7 +2,7 @@
 -- Copyright (C) 2026 Margen67
 -- Water Volume tool (Tools tab > Construction).
 --   Left click: create a water volume where you are looking. It rests against the
---               surface you aim at and can be moved up or down with Offset.
+--               surface you aim at and can be moved along each axis with Offset.
 --   Reload:     remove the water volumes that touch the preview.
 -- Needs the waterleveler addon's autorun script (WLWater) and the binary module.
 cleanup.Register("waterleveler");
@@ -12,7 +12,9 @@ TOOL.ClientConVar = {
     sizex = "128",
     sizey = "128",
     sizez = "128",
-    offset = "0",
+    offsetx = "0",
+    offsety = "0",
+    offsetz = "0",
     liquid = "water", -- "water" or "slime": the contents and the fluid's physics material
     fluid = "1",
     fluid_damping = "0.01",
@@ -52,7 +54,9 @@ if CLIENT then
         sizex = {128, minSize, maxSize},
         sizey = {128, minSize, maxSize},
         sizez = {128, minSize, maxSize},
-        offset = {0, -maxSize, maxSize},
+        offsetx = {0, -maxSize, maxSize},
+        offsety = {0, -maxSize, maxSize},
+        offsetz = {0, -maxSize, maxSize},
         fluid = {1, 0, 1},
         fluid_damping = {0.01, 0, maxFluid},
         fluid_torque = {0, 0, maxFluid},
@@ -81,10 +85,10 @@ local function readSize(get)
     return Vector(math.Clamp(get("sizex"), minSize, maxSize), math.Clamp(get("sizey"), minSize, maxSize), math.Clamp(get("sizez"), minSize, maxSize));
 end
 
--- The offset is limited to the biggest dimension of the volume.
+-- The offset (a Vector) is limited, per axis, to the biggest dimension of the volume.
 local function readOffset(get, size)
     local max = math.max(size.x, size.y, size.z);
-    return math.Clamp(get("offset"), -max, max);
+    return Vector(math.Clamp(get("offsetx"), -max, max), math.Clamp(get("offsety"), -max, max), math.Clamp(get("offsetz"), -max, max));
 end
 
 -- The colour stored in the convars <prefix>_r, _g, _b and _a.
@@ -233,14 +237,17 @@ if CLIENT then
         end
 
         local sliders = {};
-        local offset;
+        local offsets = {};
         local function updateOffsetRange()
-            if not IsValid(offset) then return; end
             local max = math.max(GetConVar("waterleveler_sizex"):GetFloat(), GetConVar("waterleveler_sizey"):GetFloat(), GetConVar("waterleveler_sizez"):GetFloat());
-            offset:SetMin(-max);
-            offset:SetMax(max);
-            local cur = GetConVar("waterleveler_offset"):GetFloat();
-            if math.abs(cur) > max then RunConsoleCommand("waterleveler_offset", tostring(math.Clamp(cur, -max, max))); end
+            for axis, sl in pairs(offsets) do
+                if IsValid(sl) then
+                    sl:SetMin(-max);
+                    sl:SetMax(max);
+                    local cur = GetConVar("waterleveler_offset" .. axis):GetFloat();
+                    if math.abs(cur) > max then RunConsoleCommand("waterleveler_offset" .. axis, tostring(math.Clamp(cur, -max, max))); end
+                end
+            end
         end
 
         -- Sets all three axes at once.
@@ -263,8 +270,11 @@ if CLIENT then
             sliders[#sliders + 1] = sl;
         end
 
-        offset = numSlider("Offset (Z)", "waterleveler_offset", -maxSize, maxSize, 0);
         panel:ControlHelp("The muffled underwater explosion sound needs the blast to be more than 128 units below the surface.\nThe client looks up to 512 units.");
+        for _, axis in ipairs({"x", "y", "z"}) do
+            offsets[axis] = numSlider("Offset (" .. axis:upper() .. ")", "waterleveler_offset" .. axis, -maxSize, maxSize, 0);
+        end
+
         updateOffsetRange();
         panel:CheckBox("Buoyancy (props float)", "waterleveler_fluid");
         local function buoyant()
@@ -417,6 +427,11 @@ if CLIENT then
             end
 
             RunConsoleCommand("waterleveler_underwater_warp", "1");
+            for _, name in ipairs({"debug_fill", "debug_outline", "debug_outline_top"}) do
+                RunConsoleCommand("waterleveler_" .. name, "0");
+            end
+
+            all:SetValue(tonumber(defaults.sizex));
             liquid:ChooseOptionID(1);
         end;
 

@@ -50,7 +50,7 @@ Tools tab > Construction > **Water Volume**.
 |----------------|-----------------------------------------------------------------------|
 | Left click     | Create a volume where you aim; it rests on the surface you aim at     |
 | Reload         | Remove every volume that touches the preview                          |
-| Size, Offset   | Size per axis (or all at once) and a vertical offset                  |
+| Size, Offset   | Size per axis (or all at once) and an offset per axis                       |
 | Liquid         | Water or slime                                                        |
 | Buoyancy       | Props float; damping, torque, viscosity, aerodynamics and currents    |
 | Material       | Any material, a preset, or `Solid color` for one translucent color    |
@@ -87,7 +87,7 @@ WLWater.RemoveBox(id)                       -- remove it everywhere
 WLWater.RemoveInBox(mins, maxs)             -- remove every volume touching a box; returns how many
 ```
 
-`WLWater.Placement(tr, size, offset)` (shared) returns the mins and maxs of a volume resting against what a trace hit.
+`WLWater.Placement(tr, size, offset)` (shared; `offset` is an optional Vector) returns the mins and maxs of a volume resting against what a trace hit.
 
 The engine side only (no entity, no drawing, clients are not told):
 
