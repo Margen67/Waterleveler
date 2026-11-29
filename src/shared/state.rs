@@ -210,22 +210,24 @@ impl VolumeList {
             self.lanes.contents = self.list.iter().map(|v| v.contents.bits()).collect();
         }
         self.tree = Bvh::build(&self.list);
-        self.bounds = self.list.iter().fold(None, |acc, v| {
-            Some(acc.map_or((v.min, v.max), |(lo, hi)| {
-                (
-                    [
-                        lo[0].min(v.min[0]),
-                        lo[1].min(v.min[1]),
-                        lo[2].min(v.min[2]),
-                    ],
-                    [
-                        hi[0].max(v.max[0]),
-                        hi[1].max(v.max[1]),
-                        hi[2].max(v.max[2]),
-                    ],
-                )
-            }))
-        });
+        // The tree's root already holds the bounds of every volume; a short list is scanned.
+        self.bounds = if let Some(root) = self.tree.nodes.first() {
+            Some((root.lo, root.hi))
+        } else if self.list.is_empty() {
+            None
+        } else {
+            let fold = |pick: fn(f32, f32) -> f32, side: fn(&Volume) -> [f32; 3], start: f32| {
+                std::array::from_fn(|axis| {
+                    self.list
+                        .iter()
+                        .fold(start, |acc, v| pick(acc, side(v)[axis]))
+                })
+            };
+            Some((
+                fold(f32::min, |v| v.min, f32::INFINITY),
+                fold(f32::max, |v| v.max, f32::NEG_INFINITY),
+            ))
+        };
     }
 
     pub(crate) fn push(&mut self, volume: Volume) {
