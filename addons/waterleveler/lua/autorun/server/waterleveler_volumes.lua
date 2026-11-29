@@ -414,16 +414,12 @@ end);
 -- (prism: a triangular prism with the point up, diamond: a cube turned 45 degrees about X, slope: a
 -- box with a sloped top).
 local testShapes = {
-    prism = function(h)
-        return {Vector(-h, -h, 0), Vector(h, -h, 0), Vector(-h, h, 0), Vector(h, h, 0), Vector(0, -h, h), Vector(0, h, h)};
-    end,
+    prism = function(h) return {Vector(-h, -h, 0), Vector(h, -h, 0), Vector(-h, h, 0), Vector(h, h, 0), Vector(0, -h, h), Vector(0, h, h)}; end,
     diamond = function(h)
         local r = h * 1.4142;
         return {Vector(-h, -r, 0), Vector(-h, r, 0), Vector(-h, 0, -r), Vector(-h, 0, r), Vector(h, -r, 0), Vector(h, r, 0), Vector(h, 0, -r), Vector(h, 0, r)};
     end,
-    slope = function(h)
-        return {Vector(-h, -h, 0), Vector(h, -h, 0), Vector(-h, h, 0), Vector(h, h, 0), Vector(-h, -h, h), Vector(h, -h, h), Vector(-h, h, 2 * h), Vector(h, h, 2 * h)};
-    end,
+    slope = function(h) return {Vector(-h, -h, 0), Vector(h, -h, 0), Vector(-h, h, 0), Vector(h, h, 0), Vector(-h, -h, h), Vector(h, -h, h), Vector(-h, h, 2 * h), Vector(h, h, 2 * h)}; end,
 };
 
 concommand.Add("waterleveler_testhull", function(caller, _, args)
@@ -434,7 +430,7 @@ concommand.Add("waterleveler_testhull", function(caller, _, args)
     if not shape then return print("[waterleveler] shapes: prism, diamond, slope"); end
     local tr = ply:GetEyeTrace();
     local points = shape(64);
-    local at = tr.HitPos + Vector(0, 0, (args[1] == "diamond") and 91 or 0);
+    local at = tr.HitPos + Vector(0, 0, args[1] == "diamond" and 91 or 0);
     for i, p in ipairs(points) do
         points[i] = p + at;
     end
@@ -444,7 +440,7 @@ concommand.Add("waterleveler_testhull", function(caller, _, args)
         outline = true
     });
 
-    print(id and ("[waterleveler] hull volume #" .. id) or ("[waterleveler] hull failed: " .. tostring(err)));
+    print(id and "[waterleveler] hull volume #" .. id or "[waterleveler] hull failed: " .. tostring(err));
 end);
 
 concommand.Add("waterleveler_explode", function(caller)
