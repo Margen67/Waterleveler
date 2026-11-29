@@ -127,13 +127,9 @@ pub(crate) unsafe fn parse_liquid(l: State, idx: i32) -> Result<Contents, &'stat
     unsafe {
         match l.lua_type(idx) {
             LUA_TNONE | LUA_TNIL => Ok(Contents::WATER),
-            LUA_TSTRING => match l
-                .get_binary_string(idx)
-                .map(<[u8]>::to_ascii_lowercase)
-                .as_deref()
-            {
-                Some(b"water") => Ok(Contents::WATER),
-                Some(b"slime") => Ok(Contents::SLIME),
+            LUA_TSTRING => match l.get_binary_string(idx) {
+                Some(name) if name.eq_ignore_ascii_case(b"water") => Ok(Contents::WATER),
+                Some(name) if name.eq_ignore_ascii_case(b"slime") => Ok(Contents::SLIME),
                 _ => Err(BAD),
             },
             _ => Err(BAD),
