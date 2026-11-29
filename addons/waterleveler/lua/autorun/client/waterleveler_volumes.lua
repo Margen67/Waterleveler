@@ -1030,7 +1030,10 @@ end
 
 local drawFill;
 local function drawVolume(bx)
-    if bx.flat and not bx.faces then return; end -- a hull without the client module
+    if bx.flat and not bx.faces then -- a hull without the client module
+        return;
+    end
+
     -- The tool's preview (not persistent) has its own outline.
     local dbgFill = bx.persist and debugOn.fill;
     local fill = dbgFill and debugColor(bx.liquid, WLWater.FillAlpha) or bx.solid and bx.color or nil;
