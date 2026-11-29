@@ -78,6 +78,7 @@ impl Report {
         Self::new(LogLevel::Error, text)
     }
 
+    #[cfg(feature = "server")]
     /// Appends `part`'s text; the level becomes the worse of the two.
     pub(crate) fn join(mut self, part: &Self) -> Self {
         self.text.push_str(&part.text);
