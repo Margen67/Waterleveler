@@ -48,7 +48,7 @@ pub(crate) static CONTENTS: Mutex<Vec<(usize, usize, usize)>> = Mutex::new(Vec::
 /// Hooks `IEngineTrace::GetPointContents` via the engine object that
 /// `server.dll` itself uses (found through `UpdateWaterState`).
 #[allow(clippy::too_many_lines)]
-pub(crate) unsafe fn install_contents() -> Result<String, &'static str> {
+pub(crate) unsafe fn install_contents() -> Result<Report, &'static str> {
     unsafe {
         let base = os::server_base();
         if base.is_null() {
@@ -67,11 +67,11 @@ pub(crate) unsafe fn install_contents() -> Result<String, &'static str> {
         let ray_note = match server_ray_swept_offset(base) {
             Ok(off) => {
                 RAY_SWEPT_OFFSET.store(off, std::sync::atomic::Ordering::SeqCst);
-                format!(", Ray_t m_IsSwept at +{off:#x}")
+                Report::success(format!(" (Ray_t m_IsSwept at +{off:#x})"))
             }
             Err(why) => {
                 RAY_SWEPT_OFFSET.store(RAY_SWEPT_OFFSET_OLD, std::sync::atomic::Ordering::SeqCst);
-                format!(" (Ray_t layout assumed old: {why})")
+                Report::warning(format!(" (Ray_t layout assumed old: {why})"))
             }
         };
 
@@ -86,9 +86,11 @@ pub(crate) unsafe fn install_contents() -> Result<String, &'static str> {
         ) {
             Ok((entry, orig)) => {
                 hooks.push((entry, orig, trace_hook));
-                format!("GetPointContents + TraceRay{ray_note}")
+                Report::success("GetPointContents + TraceRay").join(&ray_note)
             }
-            Err(why) => format!("GetPointContents only (TraceRay hook failed: {why})"),
+            Err(why) => Report::warning(format!(
+                "GetPointContents only (TraceRay hook failed: {why})"
+            )),
         };
         *CONTENTS
             .lock()
@@ -102,9 +104,9 @@ pub(crate) unsafe fn install_contents() -> Result<String, &'static str> {
                 *BUBBLE
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(detour);
-                " + UTIL_BubbleTrail".to_string()
+                Report::success(" + UTIL_BubbleTrail")
             }
-            Err(why) => format!(" (bubble-trail clipping inactive: {why})"),
+            Err(why) => Report::warning(format!(" (bubble-trail clipping inactive: {why})")),
         };
         // Fluids destroyed while props are in them must not crash FluidEndTouch.
         let end_touch = match scan_sig(base, FLUID_END_TOUCH_SIG).and_then(|t| {
@@ -119,9 +121,11 @@ pub(crate) unsafe fn install_contents() -> Result<String, &'static str> {
                 *FLUID_END_TOUCH
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(detour);
-                " + FluidEndTouch".to_string()
+                Report::success(" + FluidEndTouch")
             }
-            Err(why) => format!(" (removing a volume with props in it may crash: {why})"),
+            Err(why) => Report::warning(format!(
+                " (removing a volume with props in it may crash: {why})"
+            )),
         };
         if let Ok(t) = scan_sig(base, DISPATCH_EFFECT_SIG) {
             DISPATCH_EFFECT_ADDR.store(t as usize, std::sync::atomic::Ordering::SeqCst);
@@ -142,8 +146,8 @@ pub(crate) unsafe fn install_contents() -> Result<String, &'static str> {
             Ok(())
         })();
         let te_note = match te_note {
-            Ok(()) => " + explosion events".to_string(),
-            Err(why) => format!(" (explosion events not hooked: {why})"),
+            Ok(()) => Report::success(" + explosion events"),
+            Err(why) => Report::warning(format!(" (explosion events not hooked: {why})")),
         };
 
         // The world entity, named as the hit entity of every water hit. If it
@@ -152,9 +156,9 @@ pub(crate) unsafe fn install_contents() -> Result<String, &'static str> {
         let world_note = match entity_array_global(base) {
             Ok(g) => {
                 ENTITY_ARRAY_GLOBAL.store(g, std::sync::atomic::Ordering::SeqCst);
-                String::new()
+                Report::success("")
             }
-            Err(why) => format!(" (world entity unknown: {why})"),
+            Err(why) => Report::warning(format!(" (world entity unknown: {why})")),
         };
 
         // Fourth: explosives in a volume take the water explosion.
@@ -171,23 +175,24 @@ pub(crate) unsafe fn install_contents() -> Result<String, &'static str> {
                 patches.push(detour);
             }
         }
-        // A parenthesis marks a part that is not working (`hook_state::install` callers
-        // report those whatever `developer` says).
         let explosion = if patches.len() == EXPLOSION_TARGETS.len() {
-            format!(" + {0}/{0} explosion checks", patches.len())
+            Report::success(format!(" + {0}/{0} explosion checks", patches.len()))
         } else {
-            format!(
+            Report::warning(format!(
                 " (only {}/{} explosion checks hooked)",
                 patches.len(),
                 EXPLOSION_TARGETS.len()
-            )
+            ))
         };
         *EXPLOSIONS
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = patches;
-        Ok(format!(
-            "{summary}{bubble}{end_touch}{explosion}{te_note}{world_note}"
-        ))
+        Ok(summary
+            .join(&bubble)
+            .join(&end_touch)
+            .join(&explosion)
+            .join(&te_note)
+            .join(&world_note))
     }
 }
 
@@ -357,7 +362,7 @@ pub(crate) fn contents_active() -> bool {
 /// Client realm: the same two hooks on the client's own `IEngineTrace`, so what the
 /// client does with water (ripples and splashes, the underwater sound filter,
 /// prediction) sees the volumes the Lua side gave it.
-pub(crate) unsafe fn install_client_contents() -> Result<String, &'static str> {
+pub(crate) unsafe fn install_client_contents() -> Result<Report, &'static str> {
     unsafe {
         let base = os::client_base();
         if base.is_null() {
@@ -390,13 +395,19 @@ pub(crate) unsafe fn install_client_contents() -> Result<String, &'static str> {
                 ) {
                     Ok((entry, orig)) => {
                         hooks.push((entry, orig, trace_hook));
-                        format!("GetPointContents + TraceRay, Ray_t m_IsSwept at +{off:#x}")
+                        Report::success(format!(
+                            "GetPointContents + TraceRay (Ray_t m_IsSwept at +{off:#x})"
+                        ))
                     }
-                    Err(why) => format!("GetPointContents only (TraceRay hook failed: {why})"),
+                    Err(why) => Report::warning(format!(
+                        "GetPointContents only (TraceRay hook failed: {why})"
+                    )),
                 }
             }
-            (Err(why), _) => format!("GetPointContents only (Ray_t layout: {why})"),
-            _ => "GetPointContents only (no VClientEntityList003)".to_string(),
+            (Err(why), _) => {
+                Report::warning(format!("GetPointContents only (Ray_t layout: {why})"))
+            }
+            _ => Report::warning("GetPointContents only (no VClientEntityList003)"),
         };
         *CONTENTS
             .lock()
