@@ -339,11 +339,9 @@ pub(crate) fn a_dedicated_servers_lua_shared_srv_gets_the_expected_path_only_dur
     std::fs::create_dir_all(&dir).unwrap();
     let file = dir.join("lua_shared_srv.so");
     std::fs::write(&file, b"x").unwrap();
-    let seen = unsafe {
-        os::with_lua_shared_visible(file.as_os_str().as_encoded_bytes(), || {
-            std::fs::canonicalize("bin/linux64/lua_shared.so").ok()
-        })
-    }
+    let seen = os::with_lua_shared_visible(file.as_os_str().as_encoded_bytes(), || {
+        std::fs::canonicalize("bin/linux64/lua_shared.so").ok()
+    })
     .unwrap();
     assert_eq!(seen, Some(std::fs::canonicalize(&file).unwrap()));
     assert_eq!(std::env::current_dir().unwrap(), before);
@@ -351,11 +349,9 @@ pub(crate) fn a_dedicated_servers_lua_shared_srv_gets_the_expected_path_only_dur
         .join(format!("waterleveler-{}", std::process::id()))
         .exists());
     // A panic inside the load is an error, and still cleans up.
-    let why = unsafe {
-        os::with_lua_shared_visible(file.as_os_str().as_encoded_bytes(), || -> () {
-            panic!("boom")
-        })
-    }
+    let why = os::with_lua_shared_visible(file.as_os_str().as_encoded_bytes(), || -> () {
+        panic!("boom")
+    })
     .unwrap_err();
     assert!(why.contains("lua_shared_srv.so"), "{why}");
     assert_eq!(std::env::current_dir().unwrap(), before);
