@@ -23,6 +23,16 @@ pub(crate) unsafe fn push_cstr(l: State, s: &CStr) {
     unsafe { l.push_binary_string(s.to_bytes()) }
 }
 
+pub(crate) unsafe fn lua_print(l: State, msg: &str) {
+    unsafe {
+        let base = l.get_top();
+        l.get_global(c"print".as_ptr());
+        l.push_string(msg);
+        let _ = l.pcall(1, 0, 0);
+        l.set_top(base);
+    }
+}
+
 /// `waterleveler.HookStatus()`
 #[gmod::lua_function]
 pub(crate) unsafe fn l_hook_status(l: State) -> i32 {
