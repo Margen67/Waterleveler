@@ -104,8 +104,8 @@ pub(crate) use client::*;
 pub(crate) use server::*;
 pub(crate) use shared::*;
 
-#[cfg(not(any(target_os = "linux", windows)))]
-compile_error!("waterlevelercore supports Linux and Windows only");
+#[cfg(not(all(target_arch = "x86_64", any(target_os = "linux", windows))))]
+compile_error!("waterlevelercore supports x86-64 Windows and x86-64 Linux only");
 
 // ---------------------------------------------------------------------------
 // Engine hook: CBaseEntity::SetWaterLevel(int) (x86-64 only)
