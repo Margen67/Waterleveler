@@ -226,11 +226,7 @@ unsafe fn patches_install(build: &Build, d: &[u8]) {
         let slot = std::sync::atomic::AtomicUsize::new(0);
         let detour = install_detour(text, hook_set_water_level as *const (), &slot)
             .expect("detour SetWaterLevel");
-        assert_ne!(
-            slot.load(std::sync::atomic::Ordering::SeqCst),
-            0,
-            "trampoline recorded"
-        );
+        assert_ne!(slot.load(Ordering::SeqCst), 0, "trampoline recorded");
         assert_ne!(std::slice::from_raw_parts(text, 5), &before[..5]);
         // the page is r-x again
         let perms = std::fs::read_to_string("/proc/self/maps").unwrap();
@@ -327,9 +323,7 @@ pub(crate) fn lua_shared_dir_is_the_folder_holding_bin_linux64() {
 
 #[test]
 pub(crate) fn a_missing_lua_shared_is_an_error_not_a_panic() {
-    let _g = TEST_LOCK
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _g = TEST_LOCK.lock_unpoisoned();
     let before = std::env::current_dir().unwrap();
     // The test process has no lua_shared.so loaded.
     let why = unsafe { load_lua_shared() }.unwrap_err();
@@ -339,9 +333,7 @@ pub(crate) fn a_missing_lua_shared_is_an_error_not_a_panic() {
 
 #[test]
 pub(crate) fn a_dedicated_servers_lua_shared_srv_gets_the_expected_path_only_during_the_load() {
-    let _g = TEST_LOCK
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _g = TEST_LOCK.lock_unpoisoned();
     let before = std::env::current_dir().unwrap();
     let dir = std::env::temp_dir().join(format!("wl-test-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();

@@ -21,6 +21,7 @@ mod trace;
 #[cfg(windows)]
 mod windows;
 
+pub(crate) use abi::vfn;
 #[cfg(any(feature = "server", feature = "client"))]
 pub(crate) use decode::*;
 pub(crate) use image::*;

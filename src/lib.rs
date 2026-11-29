@@ -79,6 +79,19 @@ pub(crate) use std::ffi::{c_char, c_int, c_void, CStr, CString};
 #[allow(unused_imports)]
 pub(crate) use std::sync::{Arc, Mutex};
 
+/// `Mutex::lock` that carries on after a panic in another thread: the data is still usable,
+/// and an engine callback must not panic because of it.
+pub(crate) trait LockExt<T> {
+    fn lock_unpoisoned(&self) -> std::sync::MutexGuard<'_, T>;
+}
+
+impl<T> LockExt<T> for Mutex<T> {
+    fn lock_unpoisoned(&self) -> std::sync::MutexGuard<'_, T> {
+        self.lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}
+
 #[macro_use]
 mod shared;
 #[cfg(feature = "client")]
@@ -128,6 +141,7 @@ unsafe fn load_lua_shared() -> Result<(), String> {
 
 #[cfg(target_os = "linux")]
 use shared::os::load_lua_shared;
+use std::sync::atomic::Ordering;
 
 /// The module's entry point.
 ///
@@ -141,7 +155,7 @@ pub unsafe extern "C-unwind" fn gmod13_open(l: gmod::lua::State) -> i32 {
             eprintln!("[waterleveler] not loaded: {why}");
             return 0;
         }
-        LUA_LOADED.store(true, std::sync::atomic::Ordering::Release);
+        LUA_LOADED.store(true, Ordering::Release);
         gmod::lua::__set_state__internal(l);
         open_realm(l)
     }
@@ -149,11 +163,7 @@ pub unsafe extern "C-unwind" fn gmod13_open(l: gmod::lua::State) -> i32 {
 
 // The body is a separate function: the `gmod` macro cannot parse `cfg` blocks or `c"..."` literals.
 unsafe fn open_realm(l: gmod::lua::State) -> i32 {
-    #[cfg(all(
-        any(windows, target_os = "linux"),
-        target_arch = "x86_64",
-        feature = "client"
-    ))]
+    #[cfg(all(any(windows, target_os = "linux"), feature = "client"))]
     if unsafe { running_as_client() } {
         return unsafe { open_client(l) };
     }
@@ -176,14 +186,10 @@ pub unsafe fn gmod13_close(l: gmod::lua::State) -> i32 {
 
 // The body is a separate function: the `gmod` macro cannot parse `cfg` blocks or `c"..."` literals.
 unsafe fn close_realm(l: gmod::lua::State) -> i32 {
-    if !LUA_LOADED.load(std::sync::atomic::Ordering::Acquire) {
+    if !LUA_LOADED.load(Ordering::Acquire) {
         return 0;
     }
-    #[cfg(all(
-        any(windows, target_os = "linux"),
-        target_arch = "x86_64",
-        feature = "client"
-    ))]
+    #[cfg(all(any(windows, target_os = "linux"), feature = "client"))]
     if unsafe { running_as_client() } {
         return unsafe { close_client(l) };
     }
@@ -207,11 +213,5 @@ unsafe fn close_realm(l: gmod::lua::State) -> i32 {
 //   SERVER_DLL_X64=/path/to/server.dll SERVER_SO_X64=/path/to/server.so cargo test --release
 // ---------------------------------------------------------------------------
 
-#[cfg(all(
-    test,
-    target_os = "linux",
-    target_arch = "x86_64",
-    feature = "server",
-    feature = "client"
-))]
+#[cfg(all(test, target_os = "linux", feature = "server", feature = "client"))]
 mod test;

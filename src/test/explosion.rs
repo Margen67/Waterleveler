@@ -41,9 +41,7 @@ pub(crate) fn water_explosion_effect_data_matches_what_the_engine_builds() {
 
 #[test]
 pub(crate) fn explosion_in_a_volume_is_redirected_outside_is_not() {
-    let _g = TEST_LOCK
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _g = TEST_LOCK.lock_unpoisoned();
     volumes().clear();
     volumes().push(water(1, [0.0; 3], [100.0; 3]));
     static NAMES: Mutex<Vec<String>> = Mutex::new(Vec::new());
@@ -75,9 +73,7 @@ pub(crate) fn explosion_in_a_volume_is_redirected_outside_is_not() {
 
 #[test]
 pub(crate) fn redirected_explosion_carries_the_blast_point_in_the_effect_start() {
-    let _g = TEST_LOCK
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _g = TEST_LOCK.lock_unpoisoned();
     volumes().clear();
     volumes().push(water(1, [0.0; 3], [1000.0; 3]));
     static SEEN: Mutex<Vec<[f32; 6]>> = Mutex::new(Vec::new());
@@ -165,9 +161,7 @@ pub(crate) fn explosion_signatures_are_unique() {
 
 #[test]
 pub(crate) fn explosion_hook_raises_water_level_only_inside_a_volume() {
-    let _g = TEST_LOCK
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _g = TEST_LOCK.lock_unpoisoned();
     let mut ent = vec![0u8; 0x400];
     let set = |ent: &mut Vec<u8>, p: [f32; 3]| {
         for i in 0..3 {

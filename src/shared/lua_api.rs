@@ -110,10 +110,7 @@ pub(crate) unsafe fn lua_print(l: State, msg: &str) {
 /// `waterleveler.HookStatus()`
 #[gmod::lua_function]
 pub(crate) unsafe fn l_hook_status(l: State) -> i32 {
-    let status = HOOK_STATUS
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .clone();
+    let status = HOOK_STATUS.lock_unpoisoned().clone();
     // The short commit hash: shows which build is really loaded.
     let status = format!("{status} [build {}]", env!("WL_BUILD"));
     unsafe { l.push_string(&status) };
@@ -173,7 +170,7 @@ pub(crate) unsafe fn l_add_volume(l: State) -> i32 {
             let id = if vols.len() >= MAX_VOLUMES {
                 None
             } else {
-                let id = NEXT_VOLUME_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+                let id = NEXT_VOLUME_ID.fetch_add(1, Ordering::Relaxed) + 1;
                 vols.push(Volume {
                     id,
                     min,
@@ -258,7 +255,7 @@ pub(crate) unsafe fn l_is_contents_hooked(l: State) -> i32 {
 #[gmod::lua_function]
 pub(crate) unsafe fn l_contents_hits(l: State) -> i32 {
     unsafe {
-        let n = VOLUME_HITS.load(std::sync::atomic::Ordering::Relaxed);
+        let n = VOLUME_HITS.load(Ordering::Relaxed);
         l.push_number(n as f64);
         1
     }
@@ -268,10 +265,7 @@ pub(crate) unsafe fn l_contents_hits(l: State) -> i32 {
 #[gmod::lua_function]
 pub(crate) unsafe fn l_set_debug(l: State) {
     unsafe {
-        #[cfg(target_arch = "x86_64")]
-        DEBUG.store(l.to_number(1) != 0.0, std::sync::atomic::Ordering::Relaxed);
-        #[cfg(not(target_arch = "x86_64"))]
-        let _ = l;
+        DEBUG.store(l.to_number(1) != 0.0, Ordering::Relaxed);
     }
 }
 
@@ -279,10 +273,7 @@ pub(crate) unsafe fn l_set_debug(l: State) {
 #[gmod::lua_function]
 pub(crate) unsafe fn l_take_debug_log(l: State) -> i32 {
     unsafe {
-        #[cfg(target_arch = "x86_64")]
         let text = take_debug_log();
-        #[cfg(not(target_arch = "x86_64"))]
-        let text = String::new();
         l.push_string(&text);
         1
     }
@@ -292,10 +283,7 @@ pub(crate) unsafe fn l_take_debug_log(l: State) -> i32 {
 #[gmod::lua_function]
 pub(crate) unsafe fn l_trace_hits(l: State) -> i32 {
     unsafe {
-        #[cfg(target_arch = "x86_64")]
-        let n = TRACE_HITS.load(std::sync::atomic::Ordering::Relaxed);
-        #[cfg(not(target_arch = "x86_64"))]
-        let n = 0u64;
+        let n = TRACE_HITS.load(Ordering::Relaxed);
         l.push_number(n as f64);
         1
     }

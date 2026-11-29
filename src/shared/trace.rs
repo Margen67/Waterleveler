@@ -111,7 +111,7 @@ pub(crate) unsafe fn install_contents_hook(
     }
 }
 
-#[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
+#[cfg(all(test, target_os = "linux"))]
 pub(crate) unsafe fn uninstall_contents_hook(slot: usize, original: usize, p: &Platform) {
     unsafe {
         let slot = slot as *mut usize;
@@ -160,9 +160,7 @@ pub(crate) fn debug_log(line: String) {
 
 /// The debug log so far, one line per entry; empties it.
 pub(crate) fn take_debug_log() -> String {
-    let mut log = DEBUG_LOG
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut log = DEBUG_LOG.lock_unpoisoned();
     let text = log.join("\n");
     log.clear();
     text
@@ -296,7 +294,7 @@ pub(crate) fn segment_exit_fraction(s: [f32; 3], d: [f32; 3], lo: [f32; 3], hi: 
 
 /// If the ray enters a water volume before `trace` currently ends, rewrites
 /// `trace` as a water-surface hit. Returns true if it did.
-#[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
+#[cfg(all(test, target_os = "linux"))]
 pub(crate) unsafe fn apply_water_to_trace(
     vols: &[Volume],
     ray: *const u8,
@@ -307,7 +305,7 @@ pub(crate) unsafe fn apply_water_to_trace(
 }
 
 /// Same, only for the volumes whose contents `mask` asks for.
-#[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
+#[cfg(all(test, target_os = "linux"))]
 pub(crate) unsafe fn apply_water_to_trace_masked(
     vols: &[Volume],
     ray: *const u8,
@@ -485,7 +483,7 @@ pub(crate) fn plan_trace(
 
 /// Same, with the offset of `Ray_t::m_IsSwept` given explicitly. Only the reads of the
 /// ray and the writes of the trace are here; `plan_trace` decides what to write.
-#[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
+#[cfg(all(test, target_os = "linux"))]
 pub(crate) unsafe fn apply_water_to_trace_at(
     vols: &[Volume],
     ray: *const u8,
@@ -602,7 +600,7 @@ pub(crate) unsafe fn apply_water_to_trace_planned(
 /// True if the ray certainly touches no volume: the box around its segment (grown by
 /// the ray's extents) is separated from the box around every volume. Anything else,
 /// NaN included, is "maybe". Reads the same ray fields as `apply_water_to_trace_at`.
-#[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
+#[cfg(all(test, target_os = "linux"))]
 pub(crate) unsafe fn ray_misses_bounds(
     bounds: Option<([f32; 3], [f32; 3])>,
     ray: *const u8,
@@ -844,9 +842,8 @@ pub(crate) unsafe fn world_entity() -> usize {
             let list = CLIENT_ENTITY_LIST.load(Ordering::Relaxed);
             if list != 0 {
                 // Client realm: entity 0 of the client's entity list.
-                let vtable = (list as *const *const usize).read();
                 let get: engine_fn!((usize, c_int) -> usize) =
-                    std::mem::transmute(vtable.add(CLIENT_GET_ENTITY_SLOT).read());
+                    vfn(list as *const u8, CLIENT_GET_ENTITY_SLOT);
                 return get(list, 0);
             }
         }

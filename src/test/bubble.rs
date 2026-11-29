@@ -97,9 +97,7 @@ pub(crate) unsafe extern "win64" fn fake_bubble_trail(
 
 #[test]
 pub(crate) fn bubble_hook_clips_count_and_releases_the_lock() {
-    let _g = TEST_LOCK
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _g = TEST_LOCK.lock_unpoisoned();
     unsafe {
         BUBBLE_TRAMPOLINE.store(fake_bubble_trail as *const () as usize, Ordering::SeqCst);
         BUBBLE_CALLS.lock().unwrap().clear();

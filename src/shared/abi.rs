@@ -23,3 +23,8 @@ macro_rules! engine_abi_item {
         $(#[$m])* $v unsafe extern "C" fn $name($($args)*) $(-> $ret)? $body
     };
 }
+
+/// The function in slot `slot` of the vtable of the C++ object `object`.
+pub(crate) const unsafe fn vfn<T, F: Copy>(object: *const T, slot: usize) -> F {
+    unsafe { std::mem::transmute_copy(&object.cast::<*const usize>().read().add(slot).read()) }
+}
