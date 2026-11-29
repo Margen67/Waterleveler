@@ -431,7 +431,7 @@ if CLIENT then
                 RunConsoleCommand("waterleveler_" .. name, "0");
             end
 
-            all:SetValue(tonumber(defaults.sizex));
+            all:SetValue(tonumber(defaults.sizex) or 128);
             liquid:ChooseOptionID(1);
         end;
 
