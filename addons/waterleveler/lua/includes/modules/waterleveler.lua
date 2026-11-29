@@ -61,6 +61,22 @@ function lib.CreateVolume(pos, size, anchor, liquid)
     return core.AddVolume(mins.x, mins.y, mins.z, mins.x + size.x, mins.y + size.y, mins.z + size.z, liquid);
 end
 
+--- Add a convex volume from a table of world-space Vectors: the hull of the points (at most 256
+--- points, at most 128 faces, like a Hammer brush). `liquid` is "water" (default) or "slime".
+--- Returns id, nx, ny, nz, dist (the surface plane: the most upward-facing face), or nil, err.
+--- Remove it with waterleveler.RemoveVolume(id).
+function lib.CreateHull(points, liquid)
+    if type(points) ~= "table" then return nil, "CreateHull needs a table of Vectors"; end
+    local flat = {};
+    for _, p in ipairs(points) do
+        if not isvector(p) then return nil, "CreateHull points must be Vectors"; end
+        flat[#flat + 1] = p.x;
+        flat[#flat + 1] = p.y;
+        flat[#flat + 1] = p.z;
+    end
+    return core.AddHull(flat, liquid);
+end
+
 --- Is the world position inside any volume?
 function lib.InWater(pos)
     return core.PointInVolume(pos.x, pos.y, pos.z);

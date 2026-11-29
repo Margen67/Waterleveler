@@ -38,9 +38,39 @@ local function readBox()
         outline = net.ReadBool()
     };
 
+    if net.ReadBool() then
+        -- A hull: its corners (the box above is the box around it).
+        local flat = {};
+        for i = 1, net.ReadUInt(9) * 3 do
+            flat[i] = net.ReadFloat();
+        end
+
+        b.flat = flat;
+    end
+
     b.color = Color(net.ReadUInt(8), net.ReadUInt(8), net.ReadUInt(8), net.ReadUInt(8));
     b.outlineColor = Color(net.ReadUInt(8), net.ReadUInt(8), net.ReadUInt(8), net.ReadUInt(8));
     return b;
+end
+
+-- A hull volume: the client module builds the hull (its own water queries then use it), and
+-- gives back the faces that are drawn. Without the module a hull is not drawn at all.
+local function makeHull(b)
+    if not waterlevelercore then return; end
+    local id, nx, ny, nz, d = waterlevelercore.AddHull(b.flat, b.liquid);
+    if not id then return print("[waterleveler] hull volume refused: " .. tostring(nx)); end
+    b.moduleId = id;
+    b.surface = {nx, ny, nz, d};
+    -- Each face as a list of Vectors, counter-clockwise seen from outside.
+    b.faces = {};
+    for i, flat in ipairs(waterlevelercore.HullFaces(id)) do
+        local corners = {};
+        for k = 1, #flat, 3 do
+            corners[#corners + 1] = Vector(flat[k], flat[k + 1], flat[k + 2]);
+        end
+
+        b.faces[i] = corners;
+    end
 end
 
 -- The client module (gmcl_waterlevelercore) makes the client's own water queries see the
@@ -60,7 +90,12 @@ net.Receive("wl_volumes", function()
             if byId[b.id] then removeVolumeEntity(byId[b.id]); end
             boxes[#boxes + 1] = b;
             byId[b.id] = b;
-            if waterlevelercore then b.moduleId = waterlevelercore.AddVolume(b.mins.x, b.mins.y, b.mins.z, b.maxs.x, b.maxs.y, b.maxs.z, b.liquid); end
+            if b.flat then
+                makeHull(b);
+            elseif waterlevelercore then
+                b.moduleId = waterlevelercore.AddVolume(b.mins.x, b.mins.y, b.mins.z, b.maxs.x, b.maxs.y, b.maxs.z, b.liquid);
+            end
+
             addVolumeEntity(b);
         end
     elseif mode == modeRemove then
@@ -482,6 +517,37 @@ local function emitFace(entry, a, b, c, d, uLen, vLen, outward)
     if outward and not entry.oneSided then emitQuad(a, b, c, d, uLen, vLen, r, g, b2, a2, outward * -1); end
 end
 
+-- One triangle fan for a convex polygon (corners counter-clockwise seen from outside), with the
+-- texture laid out in world units along the face. `reverse` winds it clockwise from outside.
+local function emitFan(corners, s, t, n, cr, cg, cb, ca, reverse)
+    local origin = corners[1];
+    for i = 2, #corners - 1 do
+        local tri = reverse and {origin, corners[i + 1], corners[i]} or {origin, corners[i], corners[i + 1]};
+        for _, p in ipairs(tri) do
+            local rel = p - origin;
+            mesh.Position(p);
+            mesh.Color(cr, cg, cb, ca);
+            mesh.Normal(n);
+            mesh.TangentS(s);
+            mesh.TangentT(t);
+            mesh.UserData(s.x, s.y, s.z, 1);
+            mesh.TexCoord(0, rel:Dot(s) / tile, rel:Dot(t) / tile);
+            mesh.AdvanceVertex();
+        end
+    end
+end
+
+-- A face of a hull, the polygon version of emitFace.
+local function emitPolygon(entry, corners, outward)
+    local r, g, b, a = 255, 255, 255, 255;
+    if entry.vcol then r, g, b, a = entry.color.r, entry.color.g, entry.color.b, entry.color.a; end
+    local s = (corners[2] - corners[1]):GetNormalized();
+    local t = outward:Cross(s);
+    if not entry.cull then return emitFan(corners, s, t, outward, r, g, b, a, false); end
+    emitFan(corners, s, t, outward, r, g, b, a, true);
+    if not entry.oneSided then emitFan(corners, s, t, outward * -1, r, g, b, a, false); end
+end
+
 local function setFaceState(entry)
     render.SetMaterial(entry.mat);
     render.CullMode(entry.cull and MATERIAL_CULLMODE_CCW or MATERIAL_CULLMODE_NONE);
@@ -630,6 +696,65 @@ local function boxFaces(bx, top, body)
     return both;
 end
 
+-- The faces of a hull volume like boxFaces: sides first, the surface (the face the engine treats
+-- as the water's surface) last so it blends over them.
+local function hullFaces(bx, top, body)
+    local sn, sd = Vector(bx.surface[1], bx.surface[2], bx.surface[3]), bx.surface[4];
+    local sides, surface = {}, {};
+    local centre, count = Vector(), 0;
+    for _, corners in ipairs(bx.faces) do
+        local n = (corners[2] - corners[1]):Cross(corners[3] - corners[1]):GetNormalized();
+        local isSurface = n:Dot(sn) > 0.99999 and math.abs(n:Dot(corners[1]) - sd) < 0.05;
+        local list = isSurface and surface or sides;
+        list[#list + 1] = {
+            entry = isSurface and top or body,
+            corners = corners,
+            outward = n
+        };
+
+        for _, p in ipairs(corners) do
+            centre = centre + p;
+            count = count + 1;
+        end
+    end
+
+    centre = centre / count;
+    local faces = table.Add(sides, surface);
+    if not (bx.beneath ~= false and top.sided and top.beneath) then return faces; end
+    -- Single-sided water, as boxFaces: the inside shows the _beneath texture. The inner layer is
+    -- the hull shrunk towards its centre by half a unit, so it does not z-fight with the floor
+    -- or walls the volume rests against.
+    local inradius = math.huge;
+    for _, f in ipairs(faces) do
+        inradius = math.min(inradius, f.outward:Dot(f.corners[1] - centre));
+    end
+
+    local scale = inradius > 1 and 1 - 0.5 / inradius or 1;
+    local under = oneSided(mat(top.beneath));
+    local both = {};
+    for _, f in ipairs(faces) do
+        local inner = {};
+        for i, p in ipairs(f.corners) do
+            inner[i] = centre + (p - centre) * scale;
+        end
+
+        both[#both + 1] = {
+            entry = under,
+            corners = inner,
+            outward = -f.outward
+        };
+    end
+
+    for _, f in ipairs(faces) do
+        both[#both + 1] = {
+            entry = oneSided(f.entry),
+            corners = f.corners,
+            outward = f.outward
+        };
+    end
+    return both;
+end
+
 local function destroyBuilt(bx)
     if bx.lines then
         for _, lines in pairs(bx.lines) do
@@ -736,6 +861,40 @@ local function buildOutlineMesh(dx, dy, dz, r, g, b, a)
     return m;
 end
 
+-- The edges of a hull, from the box's low corner. Edges shared by two faces are drawn once (a
+-- translucent line drawn twice would be twice as opaque).
+local function buildHullOutlineMesh(bx, r, g, b, a)
+    local seen, edges = {}, {};
+    local function key(p)
+        return ("%.2f,%.2f,%.2f"):format(p.x, p.y, p.z);
+    end
+
+    for _, corners in ipairs(bx.faces) do
+        for i, p in ipairs(corners) do
+            local q = corners[i % #corners + 1];
+            local k1, k2 = key(p), key(q);
+            local both = k1 < k2 and k1 .. "|" .. k2 or k2 .. "|" .. k1;
+            if not seen[both] then
+                seen[both] = true;
+                edges[#edges + 1] = {p, q};
+            end
+        end
+    end
+
+    local m = Mesh(solidMaterial);
+    mesh.Begin(m, MATERIAL_LINES, #edges);
+    for _, e in ipairs(edges) do
+        for _, p in ipairs(e) do
+            mesh.Position(p - bx.mins);
+            mesh.Color(r, g, b, a);
+            mesh.AdvanceVertex();
+        end
+    end
+
+    mesh.End();
+    return m;
+end
+
 local function drawLines(bx, c, ignoreZ, slot)
     local dx, dy, dz = bx.maxs.x - bx.mins.x, bx.maxs.y - bx.mins.y, bx.maxs.z - bx.mins.z;
     local kx, ky, kz = math.floor(dx * 100 + 0.5), math.floor(dy * 100 + 0.5), math.floor(dz * 100 + 0.5);
@@ -757,7 +916,7 @@ local function drawLines(bx, c, ignoreZ, slot)
             g = g,
             b = b,
             a = a,
-            mesh = buildOutlineMesh(dx, dy, dz, r, g, b, a)
+            mesh = bx.faces and buildHullOutlineMesh(bx, r, g, b, a) or buildOutlineMesh(dx, dy, dz, r, g, b, a)
         };
 
         sets[slot] = lines;
@@ -804,8 +963,74 @@ local function drawOutline(bx, c, over, ghost)
     end
 end
 
+-- Neighbouring faces that share a material go into one mesh (one draw call). The faces stay in
+-- the same order, so the surface still blends over the sides.
+local function boxMeshes(owner, top, body)
+    local list = {};
+    local run, quads;
+    local function flush()
+        if not run then return; end
+        local m = Mesh(run[1].entry.mat);
+        mesh.Begin(m, MATERIAL_QUADS, quads);
+        for _, f in ipairs(run) do
+            emitFace(f.entry, f.a, f.b, f.c, f.d, f.uLen, f.vLen, f.outward);
+        end
+
+        mesh.End();
+        list[#list + 1] = {
+            entry = run[1].entry,
+            mesh = m
+        };
+
+        run = nil;
+    end
+
+    for _, f in ipairs(boxFaces(owner, top, body)) do
+        if run and run[1].entry ~= f.entry then flush(); end
+        if not run then run, quads = {}, 0; end
+        run[#run + 1] = f;
+        quads = quads + (f.entry.cull and not f.entry.oneSided and 2 or 1);
+    end
+
+    flush();
+    return list;
+end
+
+-- The same for a hull: triangle fans instead of quads.
+local function hullMeshes(owner, top, body)
+    local list = {};
+    local run, triangles;
+    local function flush()
+        if not run then return; end
+        local m = Mesh(run[1].entry.mat);
+        mesh.Begin(m, MATERIAL_TRIANGLES, triangles);
+        for _, f in ipairs(run) do
+            emitPolygon(f.entry, f.corners, f.outward);
+        end
+
+        mesh.End();
+        list[#list + 1] = {
+            entry = run[1].entry,
+            mesh = m
+        };
+
+        run = nil;
+    end
+
+    for _, f in ipairs(hullFaces(owner, top, body)) do
+        if run and run[1].entry ~= f.entry then flush(); end
+        if not run then run, triangles = {}, 0; end
+        run[#run + 1] = f;
+        triangles = triangles + (#f.corners - 2) * (f.entry.cull and not f.entry.oneSided and 2 or 1);
+    end
+
+    flush();
+    return list;
+end
+
 local drawFill;
 local function drawVolume(bx)
+    if bx.flat and not bx.faces then return; end -- a hull without the client module
     -- The tool's preview (not persistent) has its own outline.
     local dbgFill = bx.persist and debugOn.fill;
     local fill = dbgFill and debugColor(bx.liquid, WLWater.FillAlpha) or bx.solid and bx.color or nil;
@@ -889,35 +1114,7 @@ drawFill = function(bx, fill)
     local built = owner.built;
     if not built or built.material ~= material or built.pack ~= pack or built.beneath ~= beneath or built.sizeX ~= sizeX or built.sizeY ~= sizeY or built.sizeZ ~= sizeZ then
         destroyBuilt(owner);
-        -- Neighbouring faces that share a material go into one mesh (one draw call). The
-        -- faces stay in the same order, so the surface still blends over the sides.
-        local list = {};
-        local run, quads;
-        local function flush()
-            if not run then return; end
-            local m = Mesh(run[1].entry.mat);
-            mesh.Begin(m, MATERIAL_QUADS, quads);
-            for _, f in ipairs(run) do
-                emitFace(f.entry, f.a, f.b, f.c, f.d, f.uLen, f.vLen, f.outward);
-            end
-
-            mesh.End();
-            list[#list + 1] = {
-                entry = run[1].entry,
-                mesh = m
-            };
-
-            run = nil;
-        end
-
-        for _, f in ipairs(boxFaces(owner, top, body)) do
-            if run and run[1].entry ~= f.entry then flush(); end
-            if not run then run, quads = {}, 0; end
-            run[#run + 1] = f;
-            quads = quads + (f.entry.cull and not f.entry.oneSided and 2 or 1);
-        end
-
-        flush();
+        local list = owner.faces and hullMeshes(owner, top, body) or boxMeshes(owner, top, body);
         owner.built = {
             material = material,
             pack = pack,

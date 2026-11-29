@@ -2,9 +2,9 @@
 // Copyright (C) 2026 Margen67
 
 use crate::*;
-use gmod::lua::{State, LUA_TNIL, LUA_TNONE, LUA_TNUMBER, LUA_TSTRING, LUA_TUSERDATA};
+use gmod::lua::{State, LUA_TNIL, LUA_TNONE, LUA_TNUMBER, LUA_TSTRING, LUA_TTABLE, LUA_TUSERDATA};
 use std::ffi::CStr;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 pub(crate) static HOOK_STATUS: Mutex<String> = Mutex::new(String::new());
 
@@ -165,31 +165,116 @@ pub(crate) unsafe fn l_add_volume(l: State) -> i32 {
             v[1].max(v[4]) as f32,
             v[2].max(v[5]) as f32,
         ];
-        let id = {
-            let mut vols = volumes();
-            let id = if vols.len() >= MAX_VOLUMES {
-                None
-            } else {
-                let id = NEXT_VOLUME_ID.fetch_add(1, Ordering::Relaxed) + 1;
-                vols.push(Volume {
-                    id,
-                    min,
-                    max,
-                    contents,
-                    hull: None,
-                });
-                Some(id)
-            };
-            drop(vols);
-            id
-        };
-        id.map_or_else(
-            || fail(l, "too many volumes (limit 256)"),
+        insert_volume(min, max, contents, None).map_or_else(
+            || fail(l, TOO_MANY),
             |id| {
                 l.push_number(f64::from(id));
                 1
             },
         )
+    }
+}
+
+const TOO_MANY: &str = "too many volumes (limit 256)";
+
+/// Adds a volume and returns its id, `None` when the list is full.
+fn insert_volume(
+    min: [f32; 3],
+    max: [f32; 3],
+    contents: Contents,
+    hull: Option<Arc<Hull>>,
+) -> Option<u32> {
+    let mut vols = volumes();
+    let id = (vols.len() < MAX_VOLUMES).then(|| {
+        let id = NEXT_VOLUME_ID.fetch_add(1, Ordering::Relaxed) + 1;
+        vols.push(Volume {
+            id,
+            min,
+            max,
+            contents,
+            hull,
+        });
+        id
+    });
+    drop(vols);
+    id
+}
+
+/// waterleveler.AddHull(points [, liquid]) -> id, nx, ny, nz, dist | nil, err
+/// Adds a convex volume: the hull of `points`, a flat table of numbers (x1, y1, z1, x2, ...).
+/// It has at most 128 faces, like a Hammer brush. Returns the id and the surface plane (the
+/// most upward-facing face: normal and distance), which a fluid controller takes.
+#[gmod::lua_function]
+pub(crate) unsafe fn l_add_hull(l: State) -> i32 {
+    unsafe {
+        if l.lua_type(1) != LUA_TTABLE {
+            return fail(l, "AddHull needs a table of numbers: x1, y1, z1, x2, ...");
+        }
+        let count = l.len(1).max(0);
+        if count % 3 != 0 || count > 3 * MAX_HULL_POINTS as i32 {
+            return fail(l, "AddHull needs 3 numbers per point (at most 256 points)");
+        }
+        let mut points = Vec::with_capacity(count as usize / 3);
+        let mut point = [0f32; 3];
+        for i in 0..count {
+            l.raw_geti(1, i + 1);
+            let ok = l.lua_type(-1) == LUA_TNUMBER;
+            point[i as usize % 3] = l.to_number(-1) as f32;
+            l.set_top(-2);
+            if !ok {
+                return fail(l, "AddHull points must be numbers");
+            }
+            if i % 3 == 2 {
+                points.push(point);
+            }
+        }
+        let contents = match parse_liquid(l, 2) {
+            Ok(c) => c,
+            Err(msg) => return fail(l, msg),
+        };
+        let (hull, min, max) = match Hull::from_points(&points) {
+            Ok(built) => built,
+            Err(msg) => return fail(l, msg),
+        };
+        let surface = hull.surface;
+        insert_volume(min, max, contents, Some(Arc::new(hull))).map_or_else(
+            || fail(l, TOO_MANY),
+            |id| {
+                l.push_number(f64::from(id));
+                for c in surface {
+                    l.push_number(f64::from(c));
+                }
+                5
+            },
+        )
+    }
+}
+
+/// waterleveler.HullFaces(id) -> { {x1, y1, z1, x2, ...}, ... } | nil
+/// The faces of a hull volume, each a flat table of its corners, counter-clockwise seen from
+/// outside.
+#[gmod::lua_function]
+pub(crate) unsafe fn l_hull_faces(l: State) -> i32 {
+    unsafe {
+        let id = l.to_number(1) as u32;
+        let hull = volumes()
+            .iter()
+            .find(|v| v.id == id)
+            .and_then(|v| v.hull.clone());
+        let Some(hull) = hull else {
+            l.push_nil();
+            return 1;
+        };
+        l.create_table(hull.faces.len() as i32, 0);
+        for (n, face) in hull.faces.iter().enumerate() {
+            l.create_table(face.len() as i32 * 3, 0);
+            for (i, c) in face.iter().flatten().enumerate() {
+                l.push_number(f64::from(*c));
+                l.raw_seti(-2, i as i32 + 1);
+            }
+            l.raw_seti(-2, n as i32 + 1);
+        }
+        1
     }
 }
 

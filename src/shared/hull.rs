@@ -20,6 +20,8 @@ pub(crate) struct Hull {
     /// The face the engine treats as the water surface: the most upward-facing one
     /// (vbsp's `BuildWaterLeaf`), with a flat plane at the top when no face points up.
     pub(crate) surface: [f32; 4],
+    /// The corners of each face (same order as `planes`), counter-clockwise seen from outside.
+    pub(crate) faces: Vec<Vec<[f32; 3]>>,
 }
 
 /// Where a segment crosses a hull: the fractions at which it enters and leaves (not
@@ -52,10 +54,57 @@ fn reach(plane: &[f32; 4], ext: [f32; 3]) -> f32 {
     )
 }
 
+/// The corners of the face on the plane `normal . p = dist`: the points on it, without
+/// repeats, in counter-clockwise order seen from outside (along `-normal`).
+fn polygon(points: &[[f64; 3]], normal: [f64; 3], dist: f64) -> Vec<[f32; 3]> {
+    let mut corners: Vec<[f64; 3]> = Vec::new();
+    for p in points {
+        let on_plane = (dot(normal, *p) - dist).abs() <= ON_PLANE;
+        let repeat = corners.iter().any(|c| {
+            let gap = sub(*c, *p);
+            dot(gap, gap) < ON_PLANE * ON_PLANE
+        });
+        if on_plane && !repeat {
+            corners.push(*p);
+        }
+    }
+    let count = corners.len() as f64;
+    let centre = corners.iter().fold([0.0; 3], |sum, c| {
+        [
+            sum[0] + c[0] / count,
+            sum[1] + c[1] / count,
+            sum[2] + c[2] / count,
+        ]
+    });
+    // Two axes in the plane, so the corners can be sorted by angle.
+    let helper = if normal[0].abs() < 0.9 {
+        [1.0, 0.0, 0.0]
+    } else {
+        [0.0, 1.0, 0.0]
+    };
+    let across = [
+        normal[1].mul_add(helper[2], -(normal[2] * helper[1])),
+        normal[2].mul_add(helper[0], -(normal[0] * helper[2])),
+        normal[0].mul_add(helper[1], -(normal[1] * helper[0])),
+    ];
+    let len = dot(across, across).sqrt();
+    let u = across.map(|c| c / len);
+    let w = [
+        normal[1].mul_add(u[2], -(normal[2] * u[1])),
+        normal[2].mul_add(u[0], -(normal[0] * u[2])),
+        normal[0].mul_add(u[1], -(normal[1] * u[0])),
+    ];
+    let angle = |c: &[f64; 3]| {
+        let from_centre = sub(*c, centre);
+        dot(from_centre, w).atan2(dot(from_centre, u))
+    };
+    corners.sort_by(|a, b| angle(a).total_cmp(&angle(b)));
+    corners.iter().map(|c| c.map(|v| v as f32)).collect()
+}
+
 impl Hull {
     /// The hull of `points`, with the box around them. Fails for fewer than four points,
     /// non-finite or flat input, and for more than `MAX_HULL_FACES` faces.
-    #[allow(dead_code)] // the Lua API builds hulls in the next stage
     pub(crate) fn from_points(
         points: &[[f32; 3]],
     ) -> Result<(Self, [f32; 3], [f32; 3]), &'static str> {
@@ -121,6 +170,10 @@ impl Hull {
         if planes.len() < 4 {
             return Err("hull points are flat");
         }
+        let faces = planes
+            .iter()
+            .map(|(normal, dist)| polygon(&pts, *normal, *dist))
+            .collect();
         let planes: Vec<[f32; 4]> = planes
             .iter()
             .map(|(n, d)| [n[0] as f32, n[1] as f32, n[2] as f32, *d as f32])
@@ -134,7 +187,15 @@ impl Hull {
             }
         }
         let surface = Self::surface_of(&planes).unwrap_or([0.0, 0.0, 1.0, hi[2]]);
-        Ok((Self { planes, surface }, lo, hi))
+        Ok((
+            Self {
+                planes,
+                surface,
+                faces,
+            },
+            lo,
+            hi,
+        ))
     }
 
     /// The most upward-facing plane (highest `normal.z`, above zero), the higher one on a tie.
