@@ -110,9 +110,9 @@ pub(crate) unsafe fn lua_print(l: State, msg: &str) {
 /// `waterleveler.HookStatus()`
 #[gmod::lua_function]
 pub(crate) unsafe fn l_hook_status(l: State) -> i32 {
-    let status = HOOK_STATUS.lock_unpoisoned().clone();
     // The short commit hash: shows which build is really loaded.
-    let status = format!("{status} [build {}]", env!("WL_BUILD"));
+    let build = env!("WL_BUILD");
+    let status = format!("{} [build {build}]", *HOOK_STATUS.lock_unpoisoned());
     unsafe { l.push_string(&status) };
     1
 }

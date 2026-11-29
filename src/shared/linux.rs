@@ -270,7 +270,7 @@ pub(crate) mod lin {
     ) -> Result<T, String> {
         use std::os::unix::ffi::OsStrExt;
         let target = std::path::Path::new(std::ffi::OsStr::from_bytes(loaded));
-        let mut temporary = None;
+        let mut temporary = false;
         let dir = if let Some(dir) = lua_shared_dir(loaded) {
             dir
         } else {
@@ -278,7 +278,7 @@ pub(crate) mod lin {
             let bin = dir.join("bin/linux64");
             std::fs::create_dir_all(&bin)
                 .map_err(|e| format!("cannot make {}: {e}", bin.display()))?;
-            temporary = Some(dir.clone());
+            temporary = true;
             std::os::unix::fs::symlink(target, bin.join("lua_shared.so"))
                 .map_err(|e| format!("cannot link {}: {e}", target.display()))?;
             dir
@@ -292,8 +292,8 @@ pub(crate) mod lin {
             let _ = std::env::set_current_dir(previous);
             result.map_err(|_| format!("cannot load {}", target.display()))
         })();
-        if let Some(dir) = temporary {
-            let _ = std::fs::remove_dir_all(dir);
+        if temporary {
+            let _ = std::fs::remove_dir_all(&dir);
         }
         result
     }
