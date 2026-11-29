@@ -1,0 +1,410 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 Margen67
+// The tests write vector math and sample loops in plain form.
+#![allow(
+    clippy::many_single_char_names,
+    clippy::similar_names,
+    clippy::suboptimal_flops
+)]
+use super::*;
+
+/// A small deterministic generator (xorshift), so a failure repeats.
+struct Rng(u64);
+
+impl Rng {
+    fn next(&mut self) -> f32 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        (self.0 >> 40) as f32 / (1u64 << 24) as f32
+    }
+
+    fn range(&mut self, lo: f32, hi: f32) -> f32 {
+        self.next().mul_add(hi - lo, lo)
+    }
+
+    fn point(&mut self, lo: f32, hi: f32) -> [f32; 3] {
+        [self.range(lo, hi), self.range(lo, hi), self.range(lo, hi)]
+    }
+}
+
+fn corners(lo: [f32; 3], hi: [f32; 3]) -> Vec<[f32; 3]> {
+    (0..8)
+        .map(|i| {
+            [
+                if i & 1 == 0 { lo[0] } else { hi[0] },
+                if i & 2 == 0 { lo[1] } else { hi[1] },
+                if i & 4 == 0 { lo[2] } else { hi[2] },
+            ]
+        })
+        .collect()
+}
+
+fn hull_volume(id: u32, points: &[[f32; 3]]) -> Volume {
+    let (hull, min, max) = Hull::from_points(points).unwrap();
+    Volume {
+        hull: Some(Arc::new(hull)),
+        ..water(id, min, max)
+    }
+}
+
+fn near(a: [f32; 3], b: [f32; 3], tol: f32) -> bool {
+    (0..3).all(|i| (a[i] - b[i]).abs() <= tol)
+}
+
+fn same_outcome(a: Option<TraceOutcome>, b: Option<TraceOutcome>) -> bool {
+    use TraceOutcome::*;
+    match (a, b) {
+        (None, None) => true,
+        (Some(Inside { origin: a, .. }), Some(Inside { origin: b, .. })) => near(a, b, 1e-3),
+        (Some(Leaves { left_at: a }), Some(Leaves { left_at: b })) => match (a, b) {
+            (Some(a), Some(b)) => (a - b).abs() < 1e-4,
+            (None, None) => true,
+            _ => false,
+        },
+        (
+            Some(Enters {
+                end: e1,
+                fraction: f1,
+                normal: n1,
+                plane_dist: d1,
+                ..
+            }),
+            Some(Enters {
+                end: e2,
+                fraction: f2,
+                normal: n2,
+                plane_dist: d2,
+                ..
+            }),
+        ) => {
+            near(e1, e2, 1e-2)
+                && (f1 - f2).abs() < 1e-4
+                && near(n1, n2, 1e-4)
+                && (d1 - d2).abs() < 1e-2
+        }
+        _ => false,
+    }
+}
+
+#[test]
+fn box_hull_matches_box_path() {
+    let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
+    for round in 0..4000 {
+        let a = rng.point(-300.0, 300.0);
+        let b = rng.point(-300.0, 300.0);
+        let lo = [a[0].min(b[0]), a[1].min(b[1]), a[2].min(b[2])];
+        let hi = [
+            a[0].max(b[0]) + 4.0,
+            a[1].max(b[1]) + 4.0,
+            a[2].max(b[2]) + 4.0,
+        ];
+        let boxed = [water(1, lo, hi)];
+        let hulled = [hull_volume(1, &corners(lo, hi))];
+        let start = rng.point(-500.0, 500.0);
+        let end = rng.point(-500.0, 500.0);
+        let ext = if round % 3 == 0 {
+            [
+                rng.range(0.0, 20.0),
+                rng.range(0.0, 20.0),
+                rng.range(0.0, 20.0),
+            ]
+        } else {
+            [0.0; 3]
+        };
+        let ray = RayFields {
+            start,
+            delta: [end[0] - start[0], end[1] - start[1], end[2] - start[2]],
+            offset: [0.0; 3],
+            extents: ext,
+        };
+        let current = if round % 2 == 0 {
+            1.0
+        } else {
+            rng.range(0.05, 1.0)
+        };
+        assert!(
+            same_outcome(
+                plan_trace(&boxed, &ray, current, Contents::WATER),
+                plan_trace(&hulled, &ray, current, Contents::WATER),
+            ),
+            "round {round}: {ray:?} current {current}"
+        );
+        let p = rng.point(-500.0, 500.0);
+        assert_eq!(boxed[0].contains_point(p), hulled[0].contains_point(p));
+    }
+}
+
+#[test]
+fn box_hull_has_six_faces_and_a_flat_surface() {
+    let (hull, lo, hi) = Hull::from_points(&corners([0.0; 3], [64.0, 32.0, 16.0])).unwrap();
+    assert_eq!(hull.planes.len(), 6);
+    assert_eq!((lo, hi), ([0.0; 3], [64.0, 32.0, 16.0]));
+    assert_eq!(hull.surface, [0.0, 0.0, 1.0, 16.0]);
+}
+
+/// A random hull from `n` points; the points are inside a 100 unit box.
+fn random_hull(rng: &mut Rng, n: usize) -> (Vec<[f32; 3]>, Hull) {
+    loop {
+        let points: Vec<_> = (0..n).map(|_| rng.point(-100.0, 100.0)).collect();
+        if let Ok((hull, _, _)) = Hull::from_points(&points) {
+            return (points, hull);
+        }
+    }
+}
+
+#[test]
+fn random_hulls_hold_their_points_and_every_plane_is_a_face() {
+    let mut rng = Rng(12345);
+    for _ in 0..60 {
+        let n = 4 + (rng.next() * 12.0) as usize;
+        let (points, hull) = random_hull(&mut rng, n);
+        for pl in &hull.planes {
+            let len = (pl[0] * pl[0] + pl[1] * pl[1] + pl[2] * pl[2]).sqrt();
+            assert!((len - 1.0).abs() < 1e-4);
+            let mut on = 0;
+            for p in &points {
+                let s = pl[0] * p[0] + pl[1] * p[1] + pl[2] * p[2] - pl[3];
+                assert!(s <= 0.01, "point outside its own hull");
+                on += usize::from(s.abs() <= 0.01);
+            }
+            assert!(on >= 3, "a face with fewer than 3 points");
+        }
+        for p in &points {
+            assert!(hull.contains(*p, [0.0; 3]) || points.len() > 3);
+        }
+        // The average of the points is inside; a point far away is not.
+        let c = points
+            .iter()
+            .fold([0.0; 3], |a, p| [a[0] + p[0], a[1] + p[1], a[2] + p[2]]);
+        let c = c.map(|v| v / points.len() as f32);
+        assert!(hull.contains(c, [0.0; 3]));
+        assert!(!hull.contains([1000.0, 0.0, 0.0], [0.0; 3]));
+    }
+}
+
+#[test]
+fn segment_clip_agrees_with_point_samples() {
+    let mut rng = Rng(777);
+    for _ in 0..40 {
+        let (_, hull) = random_hull(&mut rng, 10);
+        for _ in 0..50 {
+            let s = rng.point(-200.0, 200.0);
+            let e = rng.point(-200.0, 200.0);
+            let d = [e[0] - s[0], e[1] - s[1], e[2] - s[2]];
+            let ext = if rng.next() < 0.5 {
+                [0.0; 3]
+            } else {
+                [3.0, 3.0, 5.0]
+            };
+            let clip = hull.clip(s, d, ext);
+            for k in 0..=200 {
+                let t = k as f32 / 200.0;
+                let p = [s[0] + d[0] * t, s[1] + d[1] * t, s[2] + d[2] * t];
+                let inside = hull.contains(p, ext);
+                let predicted = clip.is_some_and(|c| t >= c.enter && t <= c.exit);
+                // Samples within a hair of a boundary may land either side.
+                if inside != predicted {
+                    let c = clip.unwrap_or(HullClip {
+                        enter: f32::NAN,
+                        exit: f32::NAN,
+                        normal: [0.0; 3],
+                        dist: 0.0,
+                    });
+                    let edge = (t - c.enter).abs().min((t - c.exit).abs());
+                    assert!(edge < 1e-3, "t {t}: inside {inside}, clip {clip:?}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn clip_reports_the_face_it_enters_through() {
+    let tri = hull_volume(
+        1,
+        &[
+            [0.0, 0.0, 0.0],
+            [64.0, 0.0, 0.0],
+            [0.0, 64.0, 0.0],
+            [0.0, 0.0, 64.0],
+            [64.0, 0.0, 64.0],
+            [0.0, 64.0, 64.0],
+        ],
+    );
+    let h = tri.hull.as_deref().unwrap();
+    // Straight down onto the top.
+    let c = h
+        .clip([10.0, 10.0, 200.0], [0.0, 0.0, -200.0], [0.0; 3])
+        .unwrap();
+    assert_eq!(c.normal, [0.0, 0.0, 1.0]);
+    assert!((c.enter - 136.0 / 200.0).abs() < 1e-5);
+    // Sideways through the slanted face (x + y = 64): normal (1, 1, 0) / sqrt 2.
+    let c = h
+        .clip([100.0, 100.0, 30.0], [-100.0, -100.0, 0.0], [0.0; 3])
+        .unwrap();
+    let r = std::f32::consts::FRAC_1_SQRT_2;
+    assert!(near(c.normal, [r, r, 0.0], 1e-6));
+    assert!((c.dist - 64.0 * r).abs() < 1e-4);
+    // A point just outside the slanted face is not inside, one just inside is.
+    assert!(!tri.contains_point([33.0, 33.0, 10.0]));
+    assert!(tri.contains_point([31.0, 31.0, 10.0]));
+}
+
+#[test]
+fn trace_enters_through_a_tilted_face() {
+    // A 45 degree cube: its top is two faces tilted away from each other.
+    let r = std::f32::consts::FRAC_1_SQRT_2 * 64.0;
+    let diamond = hull_volume(
+        1,
+        &[
+            [0.0, -r, 0.0],
+            [0.0, r, 0.0],
+            [0.0, 0.0, -r],
+            [0.0, 0.0, r],
+            [128.0, -r, 0.0],
+            [128.0, r, 0.0],
+            [128.0, 0.0, -r],
+            [128.0, 0.0, r],
+        ],
+    );
+    let ray = RayFields {
+        start: [64.0, -r - 20.0, 20.0],
+        delta: [0.0, 100.0, 0.0],
+        offset: [0.0; 3],
+        extents: [0.0; 3],
+    };
+    // y runs towards the diamond's upper left face (normal (0, -1, 1) / sqrt 2).
+    let Some(TraceOutcome::Enters {
+        normal,
+        plane_dist,
+        fraction,
+        ..
+    }) = plan_trace(&[diamond], &ray, 1.0, Contents::WATER)
+    else {
+        panic!("no entry");
+    };
+    let n = std::f32::consts::FRAC_1_SQRT_2;
+    assert!(near(normal, [0.0, -n, n], 1e-5), "{normal:?}");
+    assert!((plane_dist - n * r).abs() < 1e-3);
+    assert!(fraction > 0.0 && fraction < 1.0);
+    assert_eq!(plane_class([0.0, -n, n]), (4, 0b010));
+    assert_eq!(plane_class([0.0, 0.0, 1.0]), (2, 0));
+    assert_eq!(plane_class([-1.0, 0.0, 0.0]), (0, 0b001));
+}
+
+#[test]
+fn surface_is_the_most_upward_face_and_groups_share_the_best() {
+    let n = std::f32::consts::FRAC_1_SQRT_2;
+    let r = n * 64.0;
+    let diamond = Hull::from_points(&[
+        [0.0, -r, 0.0],
+        [0.0, r, 0.0],
+        [0.0, 0.0, -r],
+        [0.0, 0.0, r],
+        [128.0, -r, 0.0],
+        [128.0, r, 0.0],
+        [128.0, 0.0, -r],
+        [128.0, 0.0, r],
+    ])
+    .unwrap()
+    .0;
+    // Two top faces with the same slope: the higher plane wins; both are at z = 45.25.
+    assert!((diamond.surface[2] - n).abs() < 1e-5);
+    let flat = Hull::from_points(&corners([0.0; 3], [8.0, 8.0, 8.0]))
+        .unwrap()
+        .0;
+    assert_eq!(Hull::group_surface([&diamond, &flat]), Some(flat.surface));
+    assert_eq!(Hull::group_surface([]), None);
+    // A wedge with no upward face (a pyramid pointing down) gets a flat plane at the top.
+    let cone = Hull::from_points(&[
+        [0.0, 0.0, 0.0],
+        [10.0, 0.0, 20.0],
+        [-10.0, 0.0, 20.0],
+        [0.0, 10.0, 20.0],
+        [0.0, -10.0, 20.0],
+    ])
+    .unwrap()
+    .0;
+    assert_eq!(cone.surface[2], 1.0);
+    assert_eq!(cone.surface[3], 20.0);
+}
+
+#[test]
+fn bad_input_is_rejected() {
+    let flat = [
+        [0.0, 0.0, 0.0],
+        [1.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0],
+        [1.0, 1.0, 0.0],
+    ];
+    assert!(Hull::from_points(&flat).is_err());
+    assert!(Hull::from_points(&flat[..3]).is_err());
+    let line = [[0.0; 3], [1.0, 0.0, 0.0], [2.0, 0.0, 0.0], [3.0, 0.0, 0.0]];
+    assert!(Hull::from_points(&line).is_err());
+    let mut bad = corners([0.0; 3], [1.0; 3]);
+    bad[3][1] = f32::NAN;
+    assert!(Hull::from_points(&bad).is_err());
+    assert!(Hull::from_points(&vec![[0.0; 3]; MAX_HULL_POINTS + 1]).is_err());
+}
+
+#[test]
+fn more_than_128_faces_is_rejected_and_128_or_fewer_is_not() {
+    let mut rng = Rng(99);
+    // Points on a sphere are all vertices: n points make 2n - 4 triangles.
+    let sphere = |rng: &mut Rng, n: usize| -> Vec<[f32; 3]> {
+        (0..n)
+            .map(|_| loop {
+                let p = rng.point(-1.0, 1.0);
+                let len = (p[0] * p[0] + p[1] * p[1] + p[2] * p[2]).sqrt();
+                if len > 0.1 && len < 1.0 {
+                    break p.map(|c| c / len * 100.0);
+                }
+            })
+            .collect()
+    };
+    assert!(Hull::from_points(&sphere(&mut rng, 100)).is_err());
+    let (hull, _, _) = Hull::from_points(&sphere(&mut rng, 60)).unwrap();
+    assert_eq!(hull.planes.len(), 116);
+    // A prism with a 63 sided base has 65 faces.
+    let ring: Vec<[f32; 3]> = (0..63)
+        .flat_map(|i| {
+            let a = i as f32 / 63.0 * std::f32::consts::TAU;
+            let (s, c) = a.sin_cos();
+            [[c * 50.0, s * 50.0, 0.0], [c * 50.0, s * 50.0, 32.0]]
+        })
+        .collect();
+    assert_eq!(Hull::from_points(&ring).unwrap().0.planes.len(), 65);
+}
+
+#[test]
+fn hull_volumes_in_a_list_use_the_hull_for_every_point_query() {
+    let tri = hull_volume(
+        1,
+        &[
+            [0.0, 0.0, 0.0],
+            [64.0, 0.0, 0.0],
+            [0.0, 64.0, 0.0],
+            [0.0, 0.0, 64.0],
+            [64.0, 0.0, 64.0],
+            [0.0, 64.0, 64.0],
+        ],
+    );
+    let mut list = VolumeList::new();
+    list.push(tri);
+    list.push(water(2, [200.0; 3], [264.0; 3]));
+    let outside_hull_inside_box = [50.0, 50.0, 10.0];
+    assert!(!list.contains(outside_hull_inside_box));
+    assert_eq!(list.contents_at(outside_hull_inside_box), Contents::empty());
+    assert!(list.contains([10.0, 10.0, 10.0]));
+    assert_eq!(list.contents_at([210.0; 3]), Contents::WATER);
+    assert_eq!(list.surface_z([10.0, 10.0, 10.0]), Some(64.0));
+    // Past the list length where the tree takes over.
+    for i in 0..20 {
+        let o = 1000.0 + 100.0 * i as f32;
+        list.push(water(10 + i, [o; 3], [o + 10.0; 3]));
+    }
+    assert!(!list.contains(outside_hull_inside_box));
+    assert!(list.contains([10.0, 10.0, 10.0]));
+    assert!(list.contains([1005.0; 3]));
+}

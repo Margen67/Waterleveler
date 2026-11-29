@@ -57,9 +57,19 @@ pub(crate) fn clip_bubble_trail(vols: &[Volume], from: [f32; 3], to: [f32; 3]) -
     let mut best: Option<(f32, f32)> = None;
     let mut starts_inside = false;
     for v in vols {
-        let Some((t0, t1)) = clip_segment_to_box(from, d, v.min, v.max) else {
+        let Some((mut t0, mut t1)) = clip_segment_to_box(from, d, v.min, v.max) else {
             continue;
         };
+        if let Some(h) = v.hull.as_deref() {
+            let Some(c) = h.clip(from, d, [0.0; 3]) else {
+                continue;
+            };
+            t0 = t0.max(c.enter);
+            t1 = t1.min(c.exit);
+            if t0 > t1 {
+                continue;
+            }
+        }
         if t0 <= 0.0 {
             if t1 >= 1.0 {
                 return BubbleClip::Keep; // one box holds the whole trail
