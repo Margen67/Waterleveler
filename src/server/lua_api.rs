@@ -47,27 +47,6 @@ pub(crate) unsafe fn ent_index(l: State, idx: i32) -> Option<i32> {
     }
 }
 
-/// The value of the `developer` convar (0 when it cannot be read).
-pub(crate) unsafe fn developer_level(l: State) -> f64 {
-    unsafe {
-        let base = l.get_top();
-        let mut level = 0.0;
-        l.get_global(c"GetConVar".as_ptr());
-        l.push_string("developer");
-        // The convar object is a userdata; its GetInt is looked up on its metatable.
-        if l.pcall(1, 1, 0) == 0 && l.lua_type(-1) == LUA_TUSERDATA {
-            l.get_field(-1, c"GetInt".as_ptr());
-            l.push_value(-2);
-            if l.pcall(1, 1, 0) == 0 {
-                level = l.to_number(-1);
-            }
-        }
-
-        l.set_top(base);
-        level
-    }
-}
-
 /// Looks the entity up by index and, if still valid, writes the level into its
 /// datamap (when `key` is set). Returns false if the entity no longer exists.
 pub(crate) unsafe fn apply_level(l: State, idx: i32, level: u8, key: Option<&CStr>) -> bool {
@@ -505,24 +484,21 @@ pub(crate) unsafe fn open_server(l: State) -> i32 {
         // Engine hook (best effort; the Lua layers work without it).
         let water_level = hook_state::install();
         let contents = hook_state::install_contents();
-        // A hook or patch that failed to install is always reported (where they exist at all:
-        // the Windows and Linux servers). The all-good status is only printed with `developer` above 0; it is
-        // always available from `waterleveler_status`.
-        // Parts of the volumes that did not install are noted in parentheses.
-        let failed = cfg!(any(windows, target_os = "linux"))
-            && (water_level.is_err() || contents.as_ref().map_or(true, |what| what.contains(" (")));
+        // Errors and warnings always print; the all-good status only with `developer` above 0.
+        // It is always available from `waterleveler_status`.
         let water_level = match water_level {
-            Ok(rva) => format!("hooked CBaseEntity::SetWaterLevel at server module+{rva:#x}"),
-            Err(why) => format!("engine hook inactive: {why}"),
+            Ok(rva) => Report::success(format!(
+                "hooked CBaseEntity::SetWaterLevel at server module+{rva:#x}"
+            )),
+            Err(why) => Report::error(format!("engine hook inactive: {why}")),
         };
         let contents = match contents {
-            Ok(what) => format!("water volumes active via {what}"),
-            Err(why) => format!("water volumes inactive: {why}"),
+            Ok(report) => Report::success("; water volumes active via ").join(&report),
+            Err(why) => Report::error(format!("; water volumes inactive: {why}")),
         };
-        let status = format!("{water_level}; {contents}");
-        if failed || developer_level(l) > 0.0 {
-            lua_print(l, &format!("[waterleveler] {status}"));
-        }
+        let report = water_level.join(&contents);
+        let status = report.text;
+        log(l, report.level, &format!("[waterleveler] {status}"));
         *HOOK_STATUS
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = status;

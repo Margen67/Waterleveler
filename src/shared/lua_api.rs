@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Margen67
 
 use crate::*;
-use gmod::lua::{State, LUA_TNIL, LUA_TNONE, LUA_TNUMBER, LUA_TSTRING};
+use gmod::lua::{State, LUA_TNIL, LUA_TNONE, LUA_TNUMBER, LUA_TSTRING, LUA_TUSERDATA};
 use std::ffi::CStr;
 use std::sync::Mutex;
 
@@ -21,6 +21,79 @@ pub(crate) unsafe fn fail(l: State, msg: &str) -> i32 {
 /// Pushes a C string (the Lua stack takes it by length, so a `CStr` needs no conversion).
 pub(crate) unsafe fn push_cstr(l: State, s: &CStr) {
     unsafe { l.push_binary_string(s.to_bytes()) }
+}
+
+/// The value of the `developer` convar (0 when it cannot be read).
+pub(crate) unsafe fn developer_level(l: State) -> f64 {
+    unsafe {
+        let base = l.get_top();
+        let mut level = 0.0;
+        l.get_global(c"GetConVar".as_ptr());
+        l.push_string("developer");
+        // The convar object is a userdata; its GetInt is looked up on its metatable.
+        if l.pcall(1, 1, 0) == 0 && l.lua_type(-1) == LUA_TUSERDATA {
+            l.get_field(-1, c"GetInt".as_ptr());
+            l.push_value(-2);
+            if l.pcall(1, 1, 0) == 0 {
+                level = l.to_number(-1);
+            }
+        }
+
+        l.set_top(base);
+        level
+    }
+}
+
+/// How serious a message is: only `Success` is held back unless `developer` is above 0.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum LogLevel {
+    Success,
+    Warning,
+    Error,
+}
+
+/// A status text and how serious it is. Joining reports keeps the worst level.
+pub(crate) struct Report {
+    pub text: String,
+    pub level: LogLevel,
+}
+
+impl Report {
+    pub(crate) fn new(level: LogLevel, text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            level,
+        }
+    }
+
+    pub(crate) fn success(text: impl Into<String>) -> Self {
+        Self::new(LogLevel::Success, text)
+    }
+
+    pub(crate) fn warning(text: impl Into<String>) -> Self {
+        Self::new(LogLevel::Warning, text)
+    }
+
+    pub(crate) fn error(text: impl Into<String>) -> Self {
+        Self::new(LogLevel::Error, text)
+    }
+
+    /// Appends `part`'s text; the level becomes the worse of the two.
+    pub(crate) fn join(mut self, part: &Self) -> Self {
+        self.text.push_str(&part.text);
+        self.level = self.level.max(part.level);
+        self
+    }
+}
+
+/// Prints a message to the console: errors and warnings always, a success only when
+/// `developer` is above 0.
+pub(crate) unsafe fn log(l: State, level: LogLevel, msg: &str) {
+    unsafe {
+        if level != LogLevel::Success || developer_level(l) > 0.0 {
+            lua_print(l, msg);
+        }
+    }
 }
 
 pub(crate) unsafe fn lua_print(l: State, msg: &str) {

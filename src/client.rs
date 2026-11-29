@@ -45,18 +45,16 @@ pub(crate) unsafe fn open_client(l: State) -> i32 {
     unsafe {
         let base = l.get_top();
         {
-            let trace = match hook_state::install_client_contents() {
-                Ok(note) => note,
-                Err(why) => format!("trace hook failed: {why}"),
+            let report = match hook_state::install_client_contents() {
+                Ok(report) => report,
+                Err(why) => Report::error(format!("trace hook failed: {why}")),
             };
-            // Like the server: a failed or partly failed install (a parenthesis marks one) is always
-            // reported, whatever `developer` says; the all-good status is in `HookStatus`.
-            if trace.contains(" (") || trace.contains("failed") {
-                lua_print(l, &format!("[waterleveler] client: {trace}"));
-            }
+            let status = format!("client: {}", report.text);
+            // Errors and warnings always print; the all-good status only with `developer` above 0.
+            log(l, report.level, &format!("[waterleveler] {status}"));
             *HOOK_STATUS
                 .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner) = format!("client: {trace}");
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = status;
             l.create_table(0, 8);
             let t = base + 1;
             set_fn(l, t, c"AddVolume", l_add_volume);
