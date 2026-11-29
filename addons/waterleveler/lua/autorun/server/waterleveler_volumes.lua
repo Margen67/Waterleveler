@@ -7,6 +7,8 @@ util.AddNetworkString("wl_volumes");
 -- What the volume's handle entity carries (set in WLWater.Spawn).
 ---@class Entity
 ---@field WLHalf Vector
+---@field WLPoints Vector[]?
+---@field WLSurface number[]?
 ---@field WLLiquid string
 ---@field WLVolumeId integer
 ---@field WLFluidOptions table
@@ -28,7 +30,14 @@ do
         -- Without buoyancy this entity is only the volume's handle (undo, cleanup).
         if not self.WLFluidOptions then return; end
         local h = self.WLHalf;
-        self:PhysicsInitBox(-h, h);
+        if self.WLPoints then
+            -- A hull: the physics object has the hull's shape, so props float where they
+            -- would in a brush of that shape. Points are relative to the entity's position.
+            if not self:PhysicsInitConvex(self.WLPoints) then return print("[waterleveler] fluid: the hull is not a valid physics shape"); end
+        else
+            self:PhysicsInitBox(-h, h);
+        end
+
         local phys = self:GetPhysicsObject();
         if not IsValid(phys) then return print("[waterleveler] fluid: no physics object"); end
         -- The density (and so how high props float) comes from this material:
@@ -40,8 +49,10 @@ do
         self:SetNoDraw(true);
         self:DrawShadow(false);
         self:SetCollisionGroup(COLLISION_GROUP_DEBRIS_TRIGGER);
-        local top = self:GetPos().z + h.z;
-        local id, err = waterleveler.AttachFluid(phys, 0, 0, 1, top, self.WLFluidOptions);
+        -- The surface plane: a box's flat top, or a hull's most upward-facing face.
+        local surface = self.WLSurface or {0, 0, 1, self:GetPos().z + h.z};
+        local top = surface[4];
+        local id, err = waterleveler.AttachFluid(phys, surface[1], surface[2], surface[3], top, self.WLFluidOptions);
         if not id then return print("[waterleveler] AttachFluid failed: " .. tostring(err)); end
         self.WLFluid = id;
         -- Rays (crowbar, bullets, the use key) must pass through: the water
@@ -49,7 +60,7 @@ do
         -- object and keeps working.
         self:AddSolidFlags(FSOLID_NOT_SOLID);
         if GetConVar("developer"):GetInt() > 0 then
-            print(("[waterleveler] fluid controller #%d attached (surface z = %.1f)"):format(id, top));
+            print(("[waterleveler] fluid controller #%d attached (surface plane %.3f %.3f %.3f, %.1f)"):format(id, surface[1], surface[2], surface[3], top));
             -- State of the fluid object right after the engine made it a fluid.
             print(("[waterleveler] fluid object: material=%s collisions=%s motion=%s solid=%d group=%d"):format(tostring(phys:GetMaterial()), tostring(phys:IsCollisionEnabled()), tostring(phys:IsMotionEnabled()), self:GetSolid(), self:GetCollisionGroup()));
         end
@@ -110,6 +121,17 @@ local function writeBox(id, b)
     net.WriteBool(b.beneath ~= false);
     net.WriteBool(b.solid);
     net.WriteBool(b.outline);
+    -- A hull's corners follow (the box above is the box around it).
+    net.WriteBool(b.points ~= nil);
+    if b.points then
+        net.WriteUInt(#b.points, 9);
+        for _, p in ipairs(b.points) do
+            net.WriteFloat(p.x);
+            net.WriteFloat(p.y);
+            net.WriteFloat(p.z);
+        end
+    end
+
     for _, c in ipairs({b.color, b.outlineColor}) do
         net.WriteUInt(c.r, 8);
         net.WriteUInt(c.g, 8);
@@ -118,9 +140,18 @@ local function writeBox(id, b)
     end
 end
 
+-- A batch ends at batchSize volumes or when its hull points (12 bytes each) reach this many,
+-- so it stays well under the 64 KB net message limit.
+local batchPoints = 2000;
 local function sendAdded(ids, ply)
-    for from = 1, #ids, batchSize do
-        local to = math.min(from + batchSize - 1, #ids);
+    local from = 1;
+    while from <= #ids do
+        local to, points = from, #(boxes[ids[from]].points or {});
+        while to < #ids and to - from + 1 < batchSize and points + #(boxes[ids[to + 1]].points or {}) <= batchPoints do
+            to = to + 1;
+            points = points + #(boxes[ids[to]].points or {});
+        end
+
         net.Start("wl_volumes");
         net.WriteUInt(modeAdd, 2);
         net.WriteUInt(to - from + 1, 8);
@@ -129,6 +160,7 @@ local function sendAdded(ids, ply)
         end
 
         send(ply);
+        from = to + 1;
     end
 end
 
@@ -169,6 +201,71 @@ function WLWater.RemoveInBox(mins, maxs)
     return removed;
 end
 
+-- What every kind of volume does once the module has it: the record the clients are sent, the
+-- handle entity (with the buoyancy unless it is switched off) and the undo entry. `box` holds the
+-- bounds, and for a hull its points and surface plane.
+local function finish(ply, id, box, opts)
+    local r, g, b = WLWater.LiquidColor(opts.liquid);
+    local function colorOf(c, a)
+        if not istable(c) then return Color(r, g, b, a); end
+        local function byte(v, d)
+            return math.Clamp(math.floor(tonumber(v) or d), 0, 255);
+        end
+        return Color(byte(c.r, r), byte(c.g, g), byte(c.b, b), byte(c.a, a));
+    end
+
+    box.material = opts.material;
+    box.beneath = opts.beneath ~= false;
+    box.liquid = opts.liquid;
+    box.solid = opts.solid == true;
+    box.color = colorOf(opts.color, WLWater.FillAlpha);
+    box.outline = opts.outline == true;
+    box.outlineColor = colorOf(opts.outlineColor, 255);
+    boxes[id] = box;
+    local mins, maxs = box.mins, box.maxs;
+    -- Every volume has a wl_fluid entity: it is what undo and cleanup remove (the volume
+    -- goes with it), and it carries the buoyancy unless that is switched off.
+    local e = ents.Create("wl_fluid");
+    if not IsValid(e) then
+        waterleveler.RemoveVolume(id);
+        boxes[id] = nil;
+        return nil, "could not create the volume's entity";
+    end
+
+    local centre = (mins + maxs) / 2;
+    e.WLHalf = (maxs - mins) / 2;
+    e.WLLiquid = opts.liquid;
+    e.WLVolumeId = id;
+    if box.points then
+        e.WLPoints = {};
+        for i, p in ipairs(box.points) do
+            e.WLPoints[i] = p - centre;
+        end
+
+        e.WLSurface = box.surface;
+    end
+
+    if opts.fluid ~= false then
+        local fo = table.Copy(opts.fluidOptions or {}); -- empty = a map water brush's values
+        fo.contents = opts.liquid;
+        e.WLFluidOptions = fo;
+    end
+
+    e:SetPos(centre);
+    e:Spawn();
+    sendAdded({id});
+    if IsValid(ply) then
+        local size = maxs - mins;
+        undo.Create("Water Volume");
+        undo.SetPlayer(ply);
+        undo.AddEntity(e);
+        undo.SetCustomUndoText("Undone Water Volume");
+        undo.Finish(("Water Volume (%dx%dx%d)"):format(size.x, size.y, size.z));
+        ply:AddCleanup("waterleveler", e);
+    end
+    return id;
+end
+
 --- Create a volume (engine water + optional buoyancy + undo entry).
 --- `ply` (the player whose undo list and cleanup get it) and `opts` are optional, and so is every
 --- field of `opts`; the defaults are what a map's water brush has:
@@ -193,58 +290,41 @@ function WLWater.Spawn(ply, mins, maxs, opts)
     OrderVectors(mins, maxs);
     local id, err = waterleveler.AddVolume(mins.x, mins.y, mins.z, maxs.x, maxs.y, maxs.z, opts.liquid);
     if not id then return nil, err; end
-    local r, g, b = WLWater.LiquidColor(opts.liquid);
-    local function colorOf(c, a)
-        if not istable(c) then return Color(r, g, b, a); end
-        local function byte(v, d)
-            return math.Clamp(math.floor(tonumber(v) or d), 0, 255);
-        end
-        return Color(byte(c.r, r), byte(c.g, g), byte(c.b, b), byte(c.a, a));
+    return finish(ply, id, {
+        mins = mins,
+        maxs = maxs
+    }, opts);
+end
+
+--- Create a convex volume: the hull of `points` (a table of Vectors, at most 256), which has
+--- at most 128 faces like a Hammer brush. Any shape the Vertex tool can make is a hull. The
+--- surface plane (what the engine treats as the water's surface, and where props'
+--- splashes appear) is the hull's most upward-facing face. `ply` and `opts` as WLWater.Spawn.
+--- Returns the volume id, or nil, err.
+function WLWater.SpawnHull(ply, points, opts)
+    opts = opts or {};
+    opts.liquid = tostring(opts.liquid or ""):lower() == "slime" and "slime" or "water";
+    if not istable(points) then return nil, "SpawnHull needs a table of Vectors"; end
+    local flat, list = {}, {};
+    local mins, maxs;
+    for i, p in ipairs(points) do
+        if not isvector(p) then return nil, "SpawnHull points must be Vectors"; end
+        list[i] = Vector(p);
+        flat[#flat + 1] = p.x;
+        flat[#flat + 1] = p.y;
+        flat[#flat + 1] = p.z;
+        mins = mins and Vector(math.min(mins.x, p.x), math.min(mins.y, p.y), math.min(mins.z, p.z)) or Vector(p);
+        maxs = maxs and Vector(math.max(maxs.x, p.x), math.max(maxs.y, p.y), math.max(maxs.z, p.z)) or Vector(p);
     end
 
-    boxes[id] = {
+    local id, nx, ny, nz, d = waterleveler.AddHull(flat, opts.liquid);
+    if not id then return nil, nx; end
+    return finish(ply, id, {
         mins = mins,
         maxs = maxs,
-        material = opts.material,
-        beneath = opts.beneath ~= false,
-        liquid = opts.liquid,
-        solid = opts.solid == true,
-        color = colorOf(opts.color, WLWater.FillAlpha),
-        outline = opts.outline == true,
-        outlineColor = colorOf(opts.outlineColor, 255)
-    };
-
-    -- Every volume has a wl_fluid entity: it is what undo and cleanup remove (the volume
-    -- goes with it), and it carries the buoyancy unless that is switched off.
-    local e = ents.Create("wl_fluid");
-    if not IsValid(e) then
-        waterleveler.RemoveVolume(id);
-        boxes[id] = nil;
-        return nil, "could not create the volume's entity";
-    end
-
-    e.WLHalf = (maxs - mins) / 2;
-    e.WLLiquid = opts.liquid;
-    e.WLVolumeId = id;
-    if opts.fluid ~= false then
-        local fo = table.Copy(opts.fluidOptions or {}); -- empty = a map water brush's values
-        fo.contents = opts.liquid;
-        e.WLFluidOptions = fo;
-    end
-
-    e:SetPos((mins + maxs) / 2);
-    e:Spawn();
-    sendAdded({id});
-    if IsValid(ply) then
-        local size = maxs - mins;
-        undo.Create("Water Volume");
-        undo.SetPlayer(ply);
-        undo.AddEntity(e);
-        undo.SetCustomUndoText("Undone Water Volume");
-        undo.Finish(("Water Volume (%dx%dx%d)"):format(size.x, size.y, size.z));
-        ply:AddCleanup("waterleveler", e);
-    end
-    return id;
+        points = list,
+        surface = {nx, ny, nz, d}
+    }, opts);
 end
 
 function WLWater.Allowed(ply)
@@ -328,6 +408,43 @@ concommand.Add("waterleveler_probe", function(caller)
         local p = point[2];
         print(("[waterleveler]   %-5s z = %.2f, %.2f below the surface, inside a volume (module): %s, inside this box (script): %s"):format(point[1], p.z, best.maxs.z - p.z, tostring(waterleveler.PointInVolume(p.x, p.y, p.z)), tostring(p:WithinAABox(best.mins, best.maxs))));
     end
+end);
+
+-- A test shape at the aim point until the tool can make them: waterleveler_testhull [prism|diamond|slope]
+-- (prism: a triangular prism with the point up, diamond: a cube turned 45 degrees about X, slope: a
+-- box with a sloped top).
+local testShapes = {
+    prism = function(h)
+        return {Vector(-h, -h, 0), Vector(h, -h, 0), Vector(-h, h, 0), Vector(h, h, 0), Vector(0, -h, h), Vector(0, h, h)};
+    end,
+    diamond = function(h)
+        local r = h * 1.4142;
+        return {Vector(-h, -r, 0), Vector(-h, r, 0), Vector(-h, 0, -r), Vector(-h, 0, r), Vector(h, -r, 0), Vector(h, r, 0), Vector(h, 0, -r), Vector(h, 0, r)};
+    end,
+    slope = function(h)
+        return {Vector(-h, -h, 0), Vector(h, -h, 0), Vector(-h, h, 0), Vector(h, h, 0), Vector(-h, -h, h), Vector(h, -h, h), Vector(-h, h, 2 * h), Vector(h, h, 2 * h)};
+    end,
+};
+
+concommand.Add("waterleveler_testhull", function(caller, _, args)
+    if not allowed(caller) then return; end
+    local ply = resolve(caller);
+    if not IsValid(ply) then return; end
+    local shape = testShapes[args[1] or "prism"];
+    if not shape then return print("[waterleveler] shapes: prism, diamond, slope"); end
+    local tr = ply:GetEyeTrace();
+    local points = shape(64);
+    local at = tr.HitPos + Vector(0, 0, (args[1] == "diamond") and 91 or 0);
+    for i, p in ipairs(points) do
+        points[i] = p + at;
+    end
+
+    local id, err = WLWater.SpawnHull(ply, points, {
+        material = "nature/water_movingplane",
+        outline = true
+    });
+
+    print(id and ("[waterleveler] hull volume #" .. id) or ("[waterleveler] hull failed: " .. tostring(err)));
 end);
 
 concommand.Add("waterleveler_explode", function(caller)

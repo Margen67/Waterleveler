@@ -45,10 +45,12 @@ pub(crate) unsafe fn open_client(l: State) -> i32 {
             // Errors and warnings always print; the all-good status only with `developer` above 0.
             log(l, report.level, &format!("[waterleveler] {status}"));
             *HOOK_STATUS.lock_unpoisoned() = status;
-            l.create_table(0, 8);
+            l.create_table(0, 10);
             let t = base + 1;
             set_fn(l, t, c"AddVolume", l_add_volume);
             set_fn(l, t, c"RemoveVolume", l_remove_volume);
+            set_fn(l, t, c"AddHull", l_add_hull);
+            set_fn(l, t, c"HullFaces", l_hull_faces);
             set_fn(l, t, c"ClearVolumes", l_clear_volumes);
             set_fn(l, t, c"VolumeCount", l_volume_count);
             set_fn(l, t, c"PointInVolume", l_point_in_volume);

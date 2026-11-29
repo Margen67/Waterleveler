@@ -408,3 +408,64 @@ fn hull_volumes_in_a_list_use_the_hull_for_every_point_query() {
     assert!(list.contains([10.0, 10.0, 10.0]));
     assert!(list.contains([1005.0; 3]));
 }
+
+fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+
+/// Twice the area vector of a polygon (its normal times twice its area).
+fn area_vector(face: &[[f32; 3]]) -> [f32; 3] {
+    let mut sum = [0.0; 3];
+    for i in 1..face.len() - 1 {
+        let u = [
+            face[i][0] - face[0][0],
+            face[i][1] - face[0][1],
+            face[i][2] - face[0][2],
+        ];
+        let w = [
+            face[i + 1][0] - face[0][0],
+            face[i + 1][1] - face[0][1],
+            face[i + 1][2] - face[0][2],
+        ];
+        let c = cross(u, w);
+        sum = [sum[0] + c[0], sum[1] + c[1], sum[2] + c[2]];
+    }
+    sum
+}
+
+#[test]
+fn faces_are_counter_clockwise_polygons_on_their_planes() {
+    let (cube, _, _) = Hull::from_points(&corners([0.0; 3], [64.0, 32.0, 16.0])).unwrap();
+    assert!(cube.faces.iter().all(|f| f.len() == 4));
+    let mut rng = Rng(4242);
+    for _ in 0..40 {
+        let n = 4 + (rng.next() * 14.0) as usize;
+        let (_, hull) = random_hull(&mut rng, n);
+        assert_eq!(hull.faces.len(), hull.planes.len());
+        let mut corner_list: Vec<[f32; 3]> = Vec::new();
+        let mut edges = 0;
+        for (face, pl) in hull.faces.iter().zip(&hull.planes) {
+            assert!(face.len() >= 3);
+            edges += face.len();
+            for c in face {
+                let s = pl[0] * c[0] + pl[1] * c[1] + pl[2] * c[2] - pl[3];
+                assert!(s.abs() < 0.01);
+                if !corner_list.iter().any(|o| near(*o, *c, 0.01)) {
+                    corner_list.push(*c);
+                }
+            }
+            // Counter-clockwise from outside: the area vector points the way the plane faces.
+            let a = area_vector(face);
+            assert!(a[0] * pl[0] + a[1] * pl[1] + a[2] * pl[2] > 0.0);
+        }
+        // Euler: corners - edges + faces = 2 (every edge is shared by two faces).
+        assert_eq!(
+            corner_list.len() as i32 - (edges / 2) as i32 + hull.faces.len() as i32,
+            2
+        );
+    }
+}
