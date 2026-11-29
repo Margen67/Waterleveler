@@ -50,7 +50,7 @@ Tools tab > Construction > **Water Volume**.
 |----------------|-----------------------------------------------------------------------|
 | Left click     | Create a volume where you aim; it rests on the surface you aim at     |
 | Reload         | Remove every volume that touches the preview                          |
-| Size, Offset   | Size per axis (or all at once) and an offset per axis                       |
+| Size, Offset   | Size per axis (or all at once) and an offset per axis                 |
 | Liquid         | Water or slime                                                        |
 | Buoyancy       | Props float; damping, torque, viscosity, aerodynamics and currents    |
 | Material       | Any material, a preset, or `Solid color` for one translucent color    |
