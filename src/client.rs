@@ -49,6 +49,11 @@ pub(crate) unsafe fn open_client(l: State) -> i32 {
                 Ok(note) => note,
                 Err(why) => format!("trace hook failed: {why}"),
             };
+            // Like the server: a failed or partly failed install (a parenthesis marks one) is always
+            // reported, whatever `developer` says; the all-good status is in `HookStatus`.
+            if trace.contains(" (") || trace.contains("failed") {
+                lua_print(l, &format!("[waterleveler] client: {trace}"));
+            }
             *HOOK_STATUS
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner) = format!("client: {trace}");

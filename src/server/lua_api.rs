@@ -68,16 +68,6 @@ pub(crate) unsafe fn developer_level(l: State) -> f64 {
     }
 }
 
-pub(crate) unsafe fn lua_print(l: State, msg: &str) {
-    unsafe {
-        let base = l.get_top();
-        l.get_global(c"print".as_ptr());
-        l.push_string(msg);
-        let _ = l.pcall(1, 0, 0);
-        l.set_top(base);
-    }
-}
-
 /// Looks the entity up by index and, if still valid, writes the level into its
 /// datamap (when `key` is set). Returns false if the entity no longer exists.
 pub(crate) unsafe fn apply_level(l: State, idx: i32, level: u8, key: Option<&CStr>) -> bool {
