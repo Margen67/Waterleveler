@@ -7,6 +7,7 @@ mod abi;
 #[cfg(any(feature = "server", feature = "client"))]
 mod decode;
 pub(crate) mod hook_state;
+mod hull;
 mod image;
 mod layout;
 #[cfg(target_os = "linux")]
@@ -24,6 +25,7 @@ mod windows;
 pub(crate) use abi::vfn;
 #[cfg(any(feature = "server", feature = "client"))]
 pub(crate) use decode::*;
+pub(crate) use hull::*;
 pub(crate) use image::*;
 pub(crate) use layout::*;
 #[cfg(target_os = "linux")]

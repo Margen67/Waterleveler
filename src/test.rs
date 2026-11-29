@@ -9,6 +9,7 @@ mod bubble;
 mod decode;
 mod explosion;
 mod fluid;
+mod hull;
 mod layout;
 mod linux;
 mod signatures;
@@ -22,6 +23,7 @@ pub(crate) const fn vol(id: u32, min: [f32; 3], max: [f32; 3], contents: Content
         min,
         max,
         contents,
+        hull: None,
     }
 }
 

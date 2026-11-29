@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 Margen67
 
-use crate::LockExt;
+use crate::{Hull, LockExt};
 use std::ffi::c_int;
 use std::sync::{Arc, Mutex};
 
@@ -25,13 +25,37 @@ bitflags::bitflags! {
 
 pub(crate) const MAX_VOLUMES: usize = 256;
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Volume {
     pub(crate) id: u32,
+    /// The box around the volume (the whole volume when `hull` is `None`).
     pub(crate) min: [f32; 3],
     pub(crate) max: [f32; 3],
     /// What the engine sees inside: `Contents::WATER` or `Contents::SLIME`.
     pub(crate) contents: Contents,
+    /// A convex shape inside the box, for volumes that are not boxes.
+    pub(crate) hull: Option<Arc<Hull>>,
+}
+
+impl Volume {
+    /// True if `p` is inside the volume.
+    pub(crate) fn contains_point(&self, p: [f32; 3]) -> bool {
+        (0..3).all(|i| p[i] >= self.min[i] && p[i] <= self.max[i])
+            && self.hull.as_deref().is_none_or(|h| h.contains(p, [0.0; 3]))
+    }
+
+    /// Height of the volume's surface above `p`: the top of the box, or where the hull's
+    /// surface plane passes over `p`.
+    #[cfg(feature = "server")]
+    pub(crate) fn surface_height(&self, p: [f32; 3]) -> f32 {
+        match self.hull.as_deref() {
+            Some(h) if h.surface[2] > 1e-6 => {
+                let s = h.surface;
+                s[1].mul_add(-p[1], s[0].mul_add(-p[0], s[3])) / s[2]
+            }
+            _ => self.max[2],
+        }
+    }
 }
 
 /// The volumes plus one box around all of them, so a query far from every volume is
@@ -45,6 +69,8 @@ pub(crate) struct VolumeList {
     /// The same boxes as one array per field, so the point test runs over plain slices
     /// the compiler can vectorize.
     pub(crate) lanes: Lanes,
+    /// True if any volume has a hull: point queries then skip the box-only lanes.
+    pub(crate) has_hulls: bool,
     /// A tree over the boxes, for lists too long to scan.
     pub(crate) tree: Bvh,
 }
@@ -85,7 +111,9 @@ impl Bvh {
 
     pub(crate) fn build(vols: &[Volume]) -> Self {
         let mut tree = Self::new();
-        if vols.len() > TREE_MIN_VOLUMES {
+        // Hulls are only tested through the tree (the lanes hold boxes), so any list with one
+        // gets a tree.
+        if vols.len() > TREE_MIN_VOLUMES || vols.iter().any(|v| v.hull.is_some()) {
             tree.order = (0..vols.len() as u32).collect();
             tree.split(vols, 0, vols.len());
         }
@@ -163,7 +191,7 @@ impl Bvh {
             if node.count > 0 {
                 for &i in &self.order[node.a as usize..(node.a + node.count) as usize] {
                     let v = &vols[i as usize];
-                    if (0..3).all(|k| p[k] >= v.min[k] && p[k] <= v.max[k]) && !f(v) {
+                    if v.contains_point(p) && !f(v) {
                         return;
                     }
                 }
@@ -189,6 +217,7 @@ impl VolumeList {
         Self {
             list: Vec::new(),
             bounds: None,
+            has_hulls: false,
             lanes: Lanes {
                 min: [Vec::new(), Vec::new(), Vec::new()],
                 max: [Vec::new(), Vec::new(), Vec::new()],
@@ -201,7 +230,8 @@ impl VolumeList {
     pub(crate) fn refresh_bounds(&mut self) {
         // Point queries use the lanes up to `TREE_MIN_VOLUMES` volumes and the tree above, so
         // only the one in use is built.
-        if self.list.len() > TREE_MIN_VOLUMES {
+        self.has_hulls = self.list.iter().any(|v| v.hull.is_some());
+        if self.list.len() > TREE_MIN_VOLUMES || self.has_hulls {
             self.lanes = Lanes::default();
         } else {
             for axis in 0..3 {
@@ -257,7 +287,7 @@ impl VolumeList {
     /// as `contents_at` on the plain list, computed without a branch per volume.
     #[allow(clippy::needless_bitwise_bool)] // `&` on purpose: no early exit, so the loop vectorizes
     pub(crate) fn contents_at(&self, p: [f32; 3]) -> Contents {
-        if self.list.len() > TREE_MIN_VOLUMES {
+        if self.list.len() > TREE_MIN_VOLUMES || self.has_hulls {
             let mut contents = Contents::empty();
             self.tree.visit(&self.list, p, |v| {
                 contents |= v.contents;
@@ -286,7 +316,7 @@ impl VolumeList {
     /// True if `p` is inside any volume.
     #[allow(clippy::needless_bitwise_bool)] // `&` on purpose: no early exit, so the loop vectorizes
     pub(crate) fn contains(&self, p: [f32; 3]) -> bool {
-        if self.list.len() > TREE_MIN_VOLUMES {
+        if self.list.len() > TREE_MIN_VOLUMES || self.has_hulls {
             let mut inside = false;
             self.tree.visit(&self.list, p, |_| {
                 inside = true;
@@ -316,17 +346,16 @@ impl VolumeList {
         let mut top: Option<f32> = None;
         let mut take = |v: &Volume| {
             if v.contents.contains(Contents::WATER) {
-                top = Some(top.map_or(v.max[2], |t| t.max(v.max[2])));
+                let z = v.surface_height(p);
+                top = Some(top.map_or(z, |t| t.max(z)));
             }
             true
         };
         if self.list.len() > TREE_MIN_VOLUMES {
             self.tree.visit(&self.list, p, take);
         } else {
-            for v in &self.list {
-                if (0..3).all(|i| p[i] >= v.min[i] && p[i] <= v.max[i]) {
-                    take(v);
-                }
+            for v in self.list.iter().filter(|v| v.contains_point(p)) {
+                take(v);
             }
         }
         top
@@ -449,11 +478,8 @@ pub(crate) fn bump(counter: &std::sync::atomic::AtomicU64) {
 #[cfg(all(test, target_os = "linux"))]
 pub(crate) fn surface_z_at(vols: &[Volume], p: [f32; 3]) -> Option<f32> {
     vols.iter()
-        .filter(|v| {
-            v.contents.contains(Contents::WATER)
-                && (0..3).all(|i| p[i] >= v.min[i] && p[i] <= v.max[i])
-        })
-        .map(|v| v.max[2])
+        .filter(|v| v.contents.contains(Contents::WATER) && v.contains_point(p))
+        .map(|v| v.surface_height(p))
         .fold(None, |a, z| Some(a.map_or(z, |a: f32| a.max(z))))
 }
 
@@ -462,12 +488,11 @@ pub(crate) fn surface_z_at(vols: &[Volume], p: [f32; 3]) -> Option<f32> {
 #[cfg(all(test, target_os = "linux"))]
 pub(crate) fn contents_at(vols: &[Volume], p: [f32; 3]) -> Contents {
     vols.iter()
-        .filter(|v| (0..3).all(|i| p[i] >= v.min[i] && p[i] <= v.max[i]))
+        .filter(|v| v.contains_point(p))
         .fold(Contents::empty(), |c, v| c | v.contents)
 }
 
 #[cfg(all(test, target_os = "linux"))]
 pub(crate) fn point_in_volumes(vols: &[Volume], p: [f32; 3]) -> bool {
-    vols.iter()
-        .any(|v| (0..3).all(|i| p[i] >= v.min[i] && p[i] <= v.max[i]))
+    vols.iter().any(|v| v.contains_point(p))
 }

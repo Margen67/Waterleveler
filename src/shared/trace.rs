@@ -292,6 +292,18 @@ pub(crate) fn segment_exit_fraction(s: [f32; 3], d: [f32; 3], lo: [f32; 3], hi: 
     exit
 }
 
+/// The engine's `plane_type` and sign bits for a plane normal: 0 to 2 for a plane facing along
+/// an axis, otherwise 3 to 5 for the axis it is nearest to.
+pub(crate) fn plane_class(n: [f32; 3]) -> (u8, u8) {
+    let signs = (0..3).fold(0u8, |bits, i| bits | (u8::from(n[i] < 0.0) << i));
+    let axis = (0..3).fold(
+        0,
+        |best, i| if n[i].abs() > n[best].abs() { i } else { best },
+    );
+    let axial = (0..3).all(|i| i == axis || n[i] == 0.0);
+    (axis as u8 + if axial { 0 } else { 3 }, signs)
+}
+
 /// If the ray enters a water volume before `trace` currently ends, rewrites
 /// `trace` as a water-surface hit. Returns true if it did.
 #[cfg(all(test, target_os = "linux"))]
@@ -353,8 +365,7 @@ pub(crate) enum TraceOutcome {
         origin: [f32; 3],
         end: [f32; 3],
         fraction: f32,
-        axis: usize,
-        min_face: bool,
+        normal: [f32; 3],
         plane_dist: f32,
         contents: Contents,
     },
@@ -363,11 +374,53 @@ pub(crate) enum TraceOutcome {
 /// The nearest volume a ray enters, with the box it was tested against.
 struct Entry {
     t: f32,
-    axis: usize,
-    min_face: bool,
+    /// The face it entered through.
+    normal: [f32; 3],
+    plane_dist: f32,
+    /// Where it leaves again, in the same units as `t`.
+    exit: f32,
     index: usize,
-    lo: [f32; 3],
-    hi: [f32; 3],
+}
+
+/// Where the ray enters volume `index` from outside before `current`, if it does: the box
+/// (`bounds`, already grown by the ray's extents) is the first test, and a hull moves the
+/// entry in and tilts the face.
+fn entry_into(
+    v: &Volume,
+    index: usize,
+    ray: &RayFields,
+    current: f32,
+    bounds: [[f32; 3]; 2],
+) -> Option<Entry> {
+    let RayFields {
+        start,
+        delta,
+        extents,
+        ..
+    } = *ray;
+    let (t, axis, min_face) = segment_enters_box(start, delta, bounds[0], bounds[1])?;
+    if t >= current {
+        return None;
+    }
+    let Some(hull) = v.hull.as_deref() else {
+        let mut normal = [0.0; 3];
+        normal[axis] = if min_face { -1.0 } else { 1.0 };
+        return Some(Entry {
+            t,
+            normal,
+            plane_dist: if min_face { -v.min[axis] } else { v.max[axis] },
+            exit: segment_exit_fraction(start, delta, bounds[0], bounds[1]),
+            index,
+        });
+    };
+    let clip = hull.clip(start, delta, extents)?;
+    (clip.enter > 0.0 && clip.enter < current).then_some(Entry {
+        t: clip.enter,
+        normal: clip.normal,
+        plane_dist: clip.dist,
+        exit: clip.exit.min(1.0),
+        index,
+    })
 }
 
 /// The water logic, on plain values: what `ray` does to a trace whose fraction is
@@ -406,7 +459,11 @@ pub(crate) fn plan_trace(
     {
         let lo = [v.min[0] - ext[0], v.min[1] - ext[1], v.min[2] - ext[2]];
         let hi = [v.max[0] + ext[0], v.max[1] + ext[1], v.max[2] + ext[2]];
-        let inside = |p: [f32; 3]| (0..3).all(|i| p[i] >= lo[i] && p[i] <= hi[i]);
+        let hull = v.hull.as_deref();
+        let inside = |p: [f32; 3]| {
+            (0..3).all(|i| p[i] >= lo[i] && p[i] <= hi[i])
+                && hull.is_none_or(|h| h.contains(p, ext))
+        };
         if inside(s) {
             started_inside = true;
             let e = [s[0] + d[0], s[1] + d[1], s[2] + d[2]];
@@ -416,20 +473,15 @@ pub(crate) fn plan_trace(
                     contents: v.contents,
                 });
             }
-            left_at = left_at.min(segment_exit_fraction(s, d, lo, hi));
+            left_at = left_at.min(hull.map_or_else(
+                || segment_exit_fraction(s, d, lo, hi),
+                |h| h.clip(s, d, ext).map_or(1.0, |c| c.exit.clamp(0.0, 1.0)),
+            ));
         } else if !started_inside {
-            if let Some((t, axis, min_face)) = segment_enters_box(s, d, lo, hi) {
-                if t < current && best.as_ref().is_none_or(|b| t < b.t) {
-                    best = Some(Entry {
-                        t,
-                        axis,
-                        min_face,
-                        index: i,
-                        lo,
-                        hi,
-                    });
-                }
-            }
+            let nearer = |e: &Entry| best.as_ref().is_none_or(|b| e.t < b.t);
+            best = entry_into(v, i, ray, current, [lo, hi])
+                .filter(nearer)
+                .or(best);
         }
     }
     if started_inside {
@@ -441,11 +493,10 @@ pub(crate) fn plan_trace(
 
     let Entry {
         t: t_entry,
-        axis,
-        min_face,
+        normal,
+        plane_dist,
+        exit: t_exit,
         index: vi,
-        lo,
-        hi,
     } = best?;
     let v = &vols[vi];
     // The engine decides whether a bullet hit water by testing the point 0.1 straight
@@ -453,12 +504,15 @@ pub(crate) fn plan_trace(
     // has a top face, so that point is always under the surface. A volume has side faces
     // too: a trace ending exactly on one has that point on the face's edge, or outside
     // it, and the shot gets no splash. End the trace slightly inside the volume instead.
-    let t_exit = segment_exit_fraction(s, d, lo, hi);
     // Only for point rays (bullets). A hull (player movement, water-level probes) rests
     // against the face as before.
     let point_ray = ext.iter().all(|&e| e == 0.0);
     let push = if point_ray {
-        ENTRY_DEPTH / d[axis].abs().max(1e-9)
+        ENTRY_DEPTH
+            / normal[2]
+                .mul_add(d[2], normal[1].mul_add(d[1], normal[0] * d[0]))
+                .abs()
+                .max(1e-9)
     } else {
         0.0
     };
@@ -474,9 +528,8 @@ pub(crate) fn plan_trace(
         origin,
         end,
         fraction: t,
-        axis,
-        min_face,
-        plane_dist: if min_face { -v.min[axis] } else { v.max[axis] },
+        normal,
+        plane_dist,
         contents: v.contents,
     })
 }
@@ -565,18 +618,15 @@ pub(crate) unsafe fn apply_water_to_trace_planned(
                 origin,
                 end,
                 fraction,
-                axis,
-                min_face,
+                normal,
                 plane_dist,
                 contents,
             } => {
                 head.start_pos = origin;
                 head.end_pos = end;
-                head.plane_normal = [0.0; 3];
-                head.plane_normal[axis] = if min_face { -1.0 } else { 1.0 };
+                head.plane_normal = normal;
                 head.plane_dist = plane_dist;
-                head.plane_type = axis as u8; // axial
-                head.plane_sign_bits = if min_face { 1u8 << axis } else { 0 };
+                (head.plane_type, head.plane_sign_bits) = plane_class(normal);
                 head.fraction = fraction;
                 head.contents = contents.bits();
                 head.disp_flags = 0;

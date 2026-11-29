@@ -176,6 +176,7 @@ pub(crate) unsafe fn l_add_volume(l: State) -> i32 {
                     min,
                     max,
                     contents,
+                    hull: None,
                 });
                 Some(id)
             };

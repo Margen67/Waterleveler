@@ -300,7 +300,7 @@ pub(crate) const fn cube() -> [Volume; 1] {
 pub(crate) fn trace_mask_selects_the_volumes_it_asks_for() {
     // A water volume and a slime volume side by side along the ray.
     let vols = [
-        cube()[0],
+        cube()[0].clone(),
         vol(2, [200.0, 0.0, 0.0], [328.0, 128.0, 128.0], Contents::SLIME),
     ];
     let ray = line([264.0, 64.0, 300.0], [0.0, 0.0, -300.0]);
@@ -321,7 +321,7 @@ pub(crate) fn trace_mask_selects_the_volumes_it_asks_for() {
 
 #[test]
 pub(crate) fn volume_bounds_follow_every_change_and_never_reject_a_point_inside() {
-    let a = cube()[0];
+    let a = cube()[0].clone();
     let b = vol(
         2,
         [1000.0, -50.0, 20.0],
@@ -331,7 +331,7 @@ pub(crate) fn volume_bounds_follow_every_change_and_never_reject_a_point_inside(
     let mut list = VolumeList::new();
     assert!(!list.may_contain([0.0; 3]), "empty list");
     list.push(a);
-    list.push(b);
+    list.push(b.clone());
     assert_eq!(
         list.bounds,
         Some(([0.0, -50.0, 0.0], [1100.0, 128.0, 128.0]))
@@ -351,7 +351,7 @@ pub(crate) fn volume_bounds_follow_every_change_and_never_reject_a_point_inside(
     assert!(inside_count > 0);
     list.retain(|v| v.id != 2);
     assert_eq!(list.bounds, Some(([0.0; 3], [128.0; 3])));
-    list.set(vec![b]);
+    list.set(vec![b.clone()]);
     assert_eq!(list.bounds, Some((b.min, b.max)));
     list.clear();
     assert_eq!(list.bounds, None);
@@ -366,7 +366,7 @@ pub(crate) fn rays_that_miss_the_bounds_never_touch_a_volume() {
             list.bounds,
             line([0.0; 3], [0.0, 0.0, -10.0]).as_ptr()
         ));
-        list.push(cube()[0]);
+        list.push(cube()[0].clone());
         list.push(vol(
             2,
             [1000.0, -50.0, 20.0],
@@ -720,7 +720,7 @@ pub(crate) fn lane_scan_agrees_with_the_plain_scan() {
     }
     assert!(hits > 0);
     // Edges are inside, NaN is not.
-    let v = list[0];
+    let v = list[0].clone();
     assert!(list.contents_at(v.min).contains(v.contents));
     assert_eq!(list.contents_at([f32::NAN, 1.0, 1.0]), Contents::empty());
     list.retain(|v| v.id == 1);
@@ -747,7 +747,7 @@ pub(crate) fn every_point_query_agrees_with_the_plain_scan_at_every_size() {
         for round in 0..5_000 {
             // Half the points are inside some volume, half anywhere.
             let p = if round % 2 == 0 && count > 0 {
-                let v = list[round % count];
+                let v = list[round % count].clone();
                 [
                     (v.max[0] - v.min[0]).mul_add(next(), v.min[0]),
                     (v.max[1] - v.min[1]).mul_add(next(), v.min[1]),
