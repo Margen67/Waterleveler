@@ -6,8 +6,9 @@ require("waterleveler");
 util.AddNetworkString("wl_volumes");
 -- How a hull's fluid object is made (the buoyancy of hulls is being worked on, so this tries the
 -- ways): 0 PhysicsInitConvex around the hull's centre, 1 PhysicsInitMultiConvex, 2 a box around the
--- hull (the hull's surface plane), 3 PhysicsInitConvex with world space points on an entity at the origin.
-CreateConVar("waterleveler_hullphys", "0", FCVAR_NONE, "How a hull's fluid object is made (0-3)", 0, 3);
+-- hull (the hull's surface plane), 3 PhysicsInitConvex with world space points on an entity at the origin,
+-- 4 PhysicsInitConvex with the physics object's contents set to the water mask.
+CreateConVar("waterleveler_hullphys", "0", FCVAR_NONE, "How a hull's fluid object is made (0-4)", 0, 4);
 -- What the volume's handle entity carries (set in WLWater.Spawn).
 ---@class Entity
 ---@field WLHalf Vector
@@ -59,6 +60,7 @@ do
         -- The density (and so how high props float) comes from this material:
         -- "water" is what a map's water brush uses, "slime" is the slime one.
         phys:SetMaterial(self.WLLiquid or "water");
+        if self.WLPhysMode == 4 and phys.SetContents then phys:SetContents(MASK_WATER); end
         phys:EnableMotion(false);
         -- Invisible, no shadow, and not solid to players (the engine's
         -- fluid object is a trigger for props; the entity itself isn't).
@@ -79,6 +81,7 @@ do
             print(("[waterleveler] fluid controller #%d attached (surface plane %.3f %.3f %.3f, %.1f)"):format(id, surface[1], surface[2], surface[3], top));
             -- State of the fluid object right after the engine made it a fluid.
             print(("[waterleveler] fluid object: material=%s collisions=%s motion=%s solid=%d group=%d"):format(tostring(phys:GetMaterial()), tostring(phys:IsCollisionEnabled()), tostring(phys:IsMotionEnabled()), self:GetSolid(), self:GetCollisionGroup()));
+            print(("[waterleveler] fluid object: mass=%.1f asleep=%s gravity=%s drag=%s moveable=%s movetype=%d solidflags=%d contents=%s"):format(phys:GetMass(), tostring(phys:IsAsleep()), tostring(phys:IsGravityEnabled()), tostring(phys:IsDragEnabled()), tostring(phys:IsMoveable()), self:GetMoveType(), self:GetSolidFlags(), tostring(phys.GetContents and phys:GetContents())));
             print(("[waterleveler] fluid shape: volume=%.0f convexes=%d vertices=%d bounds=%s"):format(phys:GetVolume() or 0, #phys:GetMeshConvexes(), #phys:GetMesh(), tostring(phys:GetAABB())));
         end
     end
