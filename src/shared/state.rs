@@ -379,9 +379,9 @@ impl VolumeList {
             return exact;
         }
         for axis in 0..3 {
-            for sign in [-1.0, 1.0] {
+            for step in [-POINT_TOLERANCE, POINT_TOLERANCE] {
                 let mut nudged = p;
-                nudged[axis] += sign * POINT_TOLERANCE;
+                nudged[axis] += step;
                 let found = self.contents_at(nudged);
                 if !found.is_empty() {
                     return found;
