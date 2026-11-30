@@ -17,6 +17,8 @@
 --   waterleveler_explode        (server) explode where you look, through the normal
 --                               explosion path (water explosion, sound, particles)
 --   waterleveler_client_status  (client) client hook status, counters, where your eyes are
+--   waterleveler_client_debug [0|1]  (client) the client's point queries near volumes (also
+--                               started and stopped by waterleveler_debug)
 --   waterleveler_material_info [material]  (client) how a material is wrapped for drawing
 --   waterleveler_envmap_strength / waterleveler_envmap_contrast  (client convars) the
 --                               reflection of world-water style materials
