@@ -575,7 +575,6 @@ if CLIENT then
         local points, shapeKey, faces, hullMins, hullMaxs = readShape(shapeCvar and shapeCvar:GetString() or "box", size, convar("waterleveler_yaw", 0));
         local origin = (mins + maxs) * 0.5;
         if points then mins, maxs = origin + hullMins, origin + hullMaxs; end
-
         if WLWater.DrawVolume then
             local function str(name, default)
                 local cv = handle(name);
