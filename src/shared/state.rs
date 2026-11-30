@@ -365,6 +365,7 @@ impl VolumeList {
     }
 
     /// False if `p` is certainly in no volume (true means "maybe": scan the list).
+    #[cfg(any(feature = "server", test))]
     pub(crate) fn may_contain(&self, p: [f32; 3]) -> bool {
         self.bounds
             .is_some_and(|(lo, hi)| (0..3).all(|i| p[i] >= lo[i] && p[i] <= hi[i]))
