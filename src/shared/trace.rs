@@ -60,6 +60,18 @@ pub(crate) unsafe fn hook_get_point_contents(
                     }
                 }
             }
+            if DEBUG.load(Ordering::Relaxed) {
+                if let Some(end) = LAST_REWRITE.with(Cell::get) {
+                    let gap = (0..3).map(|i| (p[i] - end[i]).powi(2)).sum::<f32>().sqrt();
+                    if gap < 1.5 {
+                        debug_log(format!(
+                            "point ({:.4}, {:.4}, {:.4}) is {gap:.3} from the end of the last rewritten trace ({:.4}, {:.4}, {:.4}): {}",
+                            p[0], p[1], p[2], end[0], end[1], end[2],
+                            if inside.is_empty() { "not water" } else { "water" }
+                        ));
+                    }
+                }
+            }
             if !inside.is_empty() {
                 contents |= inside;
                 bump(&VOLUME_HITS);
@@ -731,6 +743,10 @@ pub(crate) unsafe fn hook_trace_ray(
                 && apply_water_to_trace_planned(&vols, &fields, trace, || world_entity(), wanted);
             if hit {
                 bump(&TRACE_HITS);
+                if before.is_some() {
+                    let t: TraceHead = read_struct(trace);
+                    LAST_REWRITE.with(|c| c.set(Some(t.end_pos)));
+                }
             }
             if let Some((fraction, ent)) = before {
                 // A trace that changed nothing and started far from every volume (the sun's
@@ -760,6 +776,10 @@ pub(crate) unsafe fn hook_trace_ray(
 static HULL_PENDING: AtomicBool = AtomicBool::new(false);
 
 thread_local! {
+    /// The end point of the last trace that was rewritten, kept while debugging so the point
+    /// queries the engine makes next to it are logged.
+    static LAST_REWRITE: Cell<Option<[f32; 3]>> = const { Cell::new(None) };
+
     /// The last small-hull trace that hit something near a volume: (its end point, the
     /// point where the bullet's own line reaches the surface the hull stopped at).
     static LAST_HULL: Cell<Option<([f32; 3], [f32; 3])>> = const { Cell::new(None) };
