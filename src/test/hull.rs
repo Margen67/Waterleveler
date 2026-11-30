@@ -511,3 +511,22 @@ fn a_ray_starting_in_the_box_above_a_sloped_face_still_enters() {
         Some(TraceOutcome::Enters { .. })
     ));
 }
+
+#[test]
+fn a_point_a_hair_outside_a_face_counts_as_inside() {
+    let mut list = VolumeList::new();
+    list.push(water(1, [0.0; 3], [64.0; 3]));
+    list.push(hull_volume(2, &corners([200.0; 3], [264.0; 3])));
+    for base in [[32.0, 32.0, 0.0], [232.0, 232.0, 200.0]] {
+        let mut below = base;
+        below[2] -= 1e-5;
+        assert!(list.contents_at(below).is_empty());
+        assert_eq!(list.contents_near(below), Contents::WATER, "{below:?}");
+        let mut well_below = base;
+        well_below[2] -= 0.5;
+        assert!(list.contents_near(well_below).is_empty());
+    }
+    // Beside a side wall as well.
+    assert_eq!(list.contents_near([64.001, 32.0, 32.0]), Contents::WATER);
+    assert!(list.contents_near([64.5, 32.0, 32.0]).is_empty());
+}

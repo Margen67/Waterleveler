@@ -33,8 +33,11 @@ pub(crate) unsafe fn hook_get_point_contents(
         if !pos.is_null() {
             // Never block inside an engine callback.
             let p = read_vec3(pos);
-            let mut inside = snapshot_with(|v| v.may_contain(p), |v| v.contents_at(p))
-                .unwrap_or(Contents::empty());
+            let mut inside = snapshot_with(
+                |v| v.near(p, POINT_TOLERANCE),
+                |v| v.contents_near(p),
+            )
+            .unwrap_or(Contents::empty());
             if inside.is_empty() {
                 // The end point of a small-hull trace (a shotgun pellet): the engine asks
                 // whether it is in water to decide on a splash. Answer for where the
@@ -46,7 +49,7 @@ pub(crate) unsafe fn hook_get_point_contents(
                     let same = end == p;
                     if same {
                         if let Some(found) =
-                            snapshot_with(|v| v.may_contain(probe), |v| v.contents_at(probe))
+                            snapshot_with(|v| v.near(probe, POINT_TOLERANCE), |v| v.contents_near(probe))
                         {
                             inside = found;
                         }
