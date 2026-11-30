@@ -469,3 +469,45 @@ fn faces_are_counter_clockwise_polygons_on_their_planes() {
         );
     }
 }
+
+#[test]
+fn a_ray_starting_in_the_box_above_a_sloped_face_still_enters() {
+    // A wedge: 64 wide, the top slopes from z = 64 at x = 0 down to z = 0 at x = 64.
+    let wedge = hull_volume(
+        1,
+        &[
+            [0.0, 0.0, 0.0],
+            [64.0, 0.0, 0.0],
+            [0.0, 0.0, 64.0],
+            [0.0, 64.0, 0.0],
+            [64.0, 64.0, 0.0],
+            [0.0, 64.0, 64.0],
+        ],
+    );
+    // Starts inside the box (x 60, z 40 is above the slope) and goes straight down.
+    let ray = RayFields {
+        start: [60.0, 32.0, 40.0],
+        delta: [0.0, 0.0, -100.0],
+        offset: [0.0; 3],
+        extents: [0.0; 3],
+    };
+    assert!(!wedge.contains_point(ray.start));
+    let Some(TraceOutcome::Enters {
+        normal, fraction, ..
+    }) = plan_trace(std::slice::from_ref(&wedge), &ray, 1.0, Contents::WATER)
+    else {
+        panic!("no entry");
+    };
+    let n = std::f32::consts::FRAC_1_SQRT_2;
+    assert!(near(normal, [n, 0.0, n], 1e-5));
+    assert!((fraction - 0.36).abs() < 0.02, "{fraction}");
+    // Sideways from the same spot into the sloped face.
+    let ray = RayFields {
+        delta: [-100.0, 0.0, 0.0],
+        ..ray
+    };
+    assert!(matches!(
+        plan_trace(&[wedge], &ray, 1.0, Contents::WATER),
+        Some(TraceOutcome::Enters { .. })
+    ));
+}

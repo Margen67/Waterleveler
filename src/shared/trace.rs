@@ -382,9 +382,8 @@ struct Entry {
     index: usize,
 }
 
-/// Where the ray enters volume `index` from outside before `current`, if it does: the box
-/// (`bounds`, already grown by the ray's extents) is the first test, and a hull moves the
-/// entry in and tilts the face.
+/// Where the ray enters volume `index` from outside before `current`, if it does. `bounds` is
+/// the volume's box, already grown by the ray's extents.
 fn entry_into(
     v: &Volume,
     index: usize,
@@ -398,27 +397,29 @@ fn entry_into(
         extents,
         ..
     } = *ray;
+    if let Some(hull) = v.hull.as_deref() {
+        // No box test first: a ray can start inside the box but outside the hull (above a
+        // sloped face), and it still enters the hull.
+        let clip = hull.clip(start, delta, extents)?;
+        return (clip.enter > 0.0 && clip.enter < current).then_some(Entry {
+            t: clip.enter,
+            normal: clip.normal,
+            plane_dist: clip.dist,
+            exit: clip.exit.min(1.0),
+            index,
+        });
+    }
     let (t, axis, min_face) = segment_enters_box(start, delta, bounds[0], bounds[1])?;
     if t >= current {
         return None;
     }
-    let Some(hull) = v.hull.as_deref() else {
-        let mut normal = [0.0; 3];
-        normal[axis] = if min_face { -1.0 } else { 1.0 };
-        return Some(Entry {
-            t,
-            normal,
-            plane_dist: if min_face { -v.min[axis] } else { v.max[axis] },
-            exit: segment_exit_fraction(start, delta, bounds[0], bounds[1]),
-            index,
-        });
-    };
-    let clip = hull.clip(start, delta, extents)?;
-    (clip.enter > 0.0 && clip.enter < current).then_some(Entry {
-        t: clip.enter,
-        normal: clip.normal,
-        plane_dist: clip.dist,
-        exit: clip.exit.min(1.0),
+    let mut normal = [0.0; 3];
+    normal[axis] = if min_face { -1.0 } else { 1.0 };
+    Some(Entry {
+        t,
+        normal,
+        plane_dist: if min_face { -v.min[axis] } else { v.max[axis] },
+        exit: segment_exit_fraction(start, delta, bounds[0], bounds[1]),
         index,
     })
 }
