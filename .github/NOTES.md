@@ -27,6 +27,7 @@ Facts taken from the 64-bit Windows `server.dll` of the default branch (the Linu
 local id = waterleveler.AddVolume(x1, y1, z1, x2, y2, z2 [, liquid])  -- world-space box; liquid "water" (default) or "slime"
 local id, nx, ny, nz, dist = waterleveler.AddHull({x1, y1, z1, x2, y2, z2, ...} [, liquid])  -- convex hull, <= 128 faces; also returns the surface plane
 waterleveler.HullFaces(id)  -- the faces of a hull as flat tables of corners (used for drawing)
+waterleveler.HullPieces(id) -- server: the hull split into pieces with one upward face each, {{corners, surface}, ...}
 waterleveler.RemoveVolume(id)
 waterleveler.ClearVolumes()
 waterleveler.VolumeCount()
@@ -45,7 +46,7 @@ waterleveler.FluidCount()
 ```
 
 The client module (`gmcl_`) registers the same global `waterlevelercore` with the volume functions
-(`AddVolume`, `AddHull`, `HullFaces`, `RemoveVolume`, `ClearVolumes`, `VolumeCount`, `PointInVolume`), the counters
+(`AddVolume`, `AddHull`, `HullFaces`, `HullPieces` (server only), `RemoveVolume`, `ClearVolumes`, `VolumeCount`, `PointInVolume`), the counters
 `IsContentsHooked`, `ContentsHits` and `TraceHits`, `SetDebug`, `TakeDebugLog` and `HookStatus`; the
 override, fluid, bubble and explosion functions are server only.
 

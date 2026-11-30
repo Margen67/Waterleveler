@@ -11,6 +11,12 @@ pub(crate) const MAX_HULL_POINTS: usize = 256;
 /// Points this close (in units) to a plane are on it.
 const ON_PLANE: f64 = 1e-3;
 
+/// A face whose normal points up by more than this is a candidate for the water's surface.
+const UP_MIN: f32 = 1e-3;
+
+/// Slack (in units) when working out the corners of a piece of a hull: the planes are `f32`.
+const PIECE_SLACK: f64 = 0.05;
+
 /// A convex volume as the planes of its faces. Planes face outward: `p` is inside when
 /// `normal . p <= dist` for every plane.
 #[derive(Clone, Debug, PartialEq)]
@@ -40,6 +46,44 @@ fn sub(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
 
 fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
     a[2].mul_add(b[2], a[1].mul_add(b[1], a[0] * b[0]))
+}
+
+fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [
+        a[1].mul_add(b[2], -(a[2] * b[1])),
+        a[2].mul_add(b[0], -(a[0] * b[2])),
+        a[0].mul_add(b[1], -(a[1] * b[0])),
+    ]
+}
+
+/// The corners of the convex shape `normal . p <= dist` for every plane: every point where
+/// three planes meet that no plane cuts off.
+fn corners_of(planes: &[([f64; 3], f64)]) -> Vec<[f64; 3]> {
+    let mut out: Vec<[f64; 3]> = Vec::new();
+    for (i, (n1, d1)) in planes.iter().enumerate() {
+        for (j, (n2, d2)) in planes.iter().enumerate().skip(i + 1) {
+            let n12 = cross(*n1, *n2);
+            for (n3, d3) in planes.iter().skip(j + 1) {
+                let det = dot(*n3, n12);
+                if det.abs() < 1e-9 {
+                    continue;
+                }
+                let (c23, c31) = (cross(*n2, *n3), cross(*n3, *n1));
+                let p = [0, 1, 2].map(|a| (d1 * c23[a] + d2 * c31[a] + d3 * n12[a]) / det);
+                if planes.iter().any(|(n, d)| dot(*n, p) > d + PIECE_SLACK) {
+                    continue;
+                }
+                let repeat = out.iter().any(|c| {
+                    let gap = sub(*c, p);
+                    dot(gap, gap) < PIECE_SLACK * PIECE_SLACK
+                });
+                if !repeat {
+                    out.push(p);
+                }
+            }
+        }
+    }
+    out
 }
 
 fn dot32(n: &[f32; 4], p: [f32; 3]) -> f32 {
@@ -220,6 +264,65 @@ impl Hull {
     pub(crate) fn group_surface<'a>(hulls: impl IntoIterator<Item = &'a Self>) -> Option<[f32; 4]> {
         let planes: Vec<[f32; 4]> = hulls.into_iter().map(|h| h.surface).collect();
         Self::surface_of(&planes)
+    }
+
+    /// The height of the hull's top above `(x, y)`: the lowest of its upward-facing planes
+    /// there. Only meaningful for a point inside the hull; `None` if no face points up.
+    pub(crate) fn top_at(&self, x: f32, y: f32) -> Option<f32> {
+        self.planes
+            .iter()
+            .filter(|p| p[2] > UP_MIN)
+            .map(|p| p[1].mul_add(-y, p[0].mul_add(-x, p[3])) / p[2])
+            .reduce(f32::min)
+    }
+
+    /// The hull split into pieces that each have one upward-facing face, so one surface plane
+    /// is the water's surface everywhere in the piece: the part of the hull straight below each
+    /// upward-facing face. Each piece is its corners and its surface plane. A hull with one
+    /// upward-facing face (or none) is its own single piece.
+    pub(crate) fn pieces(&self) -> Vec<(Vec<[f32; 3]>, [f32; 4])> {
+        let up: Vec<usize> = (0..self.planes.len())
+            .filter(|&i| self.planes[i][2] > UP_MIN)
+            .collect();
+        if up.len() < 2 {
+            let mut corners: Vec<[f32; 3]> = Vec::new();
+            for c in self.faces.iter().flatten() {
+                if !corners.contains(c) {
+                    corners.push(*c);
+                }
+            }
+            return vec![(corners, self.surface)];
+        }
+        let hull_planes: Vec<([f64; 3], f64)> = self
+            .planes
+            .iter()
+            .map(|p| ([f64::from(p[0]), f64::from(p[1]), f64::from(p[2])], f64::from(p[3])))
+            .collect();
+        let mut pieces = Vec::new();
+        for i in up {
+            let face = &self.faces[i];
+            let mut planes = hull_planes.clone();
+            // The column over the face: a vertical wall along each edge, as seen from above.
+            for (k, a) in face.iter().enumerate() {
+                let b = face[(k + 1) % face.len()];
+                let (dx, dy) = (f64::from(b[0] - a[0]), f64::from(b[1] - a[1]));
+                let len = dx.hypot(dy);
+                if len < 1e-4 {
+                    continue;
+                }
+                let n = [dy / len, -dx / len, 0.0];
+                planes.push((n, n[0].mul_add(f64::from(a[0]), n[1] * f64::from(a[1]))));
+            }
+            let corners: Vec<[f32; 3]> = corners_of(&planes)
+                .iter()
+                .map(|c| c.map(|v| v as f32))
+                .collect();
+            // A sliver (a nearly vertical face) is not a body: it is skipped.
+            if Self::from_points(&corners).is_ok() {
+                pieces.push((corners, self.planes[i]));
+            }
+        }
+        pieces
     }
 
     /// True if `p` is inside, or touching, the hull grown by a box of half-size `ext`.
