@@ -148,7 +148,7 @@ end
 -- parameters is used, with the original's proxies.
 local carried = {"$envmap", "$envmaptint", "$envmapcontrast", "$normalmapalphaenvmapmask", "$color", "$alpha"};
 -- The brush's reflection is sparse and contrasty; a plain envmap on a mesh is a flat wash.
-local ENV_STRENGTH, ENV_CONTRAST = 0.2, 0.9;
+local envStrength, envContrast = 0.2, 0.9;
 local function wrapLightmappedWater(m, base, bump)
     unlitCount = unlitCount + 1;
     local params = inherit(m, {
@@ -175,8 +175,8 @@ local function wrapLightmappedWater(m, base, bump)
     local baseTex, bumpTex = m:GetTexture("$basetexture"), m:GetTexture("$bumpmap");
     local baseFrames = baseTex and baseTex:GetNumAnimationFrames() or 1;
     local bumpFrames = bumpTex and bumpTex:GetNumAnimationFrames() or 1;
-    params["$envmaptint"] = ("[%s %s %s]"):format(ENV_STRENGTH, ENV_STRENGTH, ENV_STRENGTH);
-    params["$envmapcontrast"] = ENV_CONTRAST;
+    params["$envmaptint"] = ("[%s %s %s]"):format(envStrength, envStrength, envStrength);
+    params["$envmapcontrast"] = envContrast;
     local wrapped = CreateMaterial("wl_water_lit_" .. unlitCount, "VertexLitGeneric", params);
     return {
         mat = wrapped,
@@ -385,8 +385,9 @@ local function mat(name)
         -- The material water uses when seen from inside (a map brush's $bottommaterial).
         -- GetString cannot see $bottommaterial of a loaded material (compile-time only), so the
         -- naming convention is used when it comes back empty: <material>_beneath.
-        local beneath = not m:IsError() and m:GetString("$bottommaterial");
-        if not isImage and not m:IsError() and (not beneath or beneath == "") then
+        local beneath = "";
+        if not m:IsError() then beneath = m:GetString("$bottommaterial") or ""; end
+        if not isImage and not m:IsError() and beneath == "" then
             local guess = name .. "_beneath";
             if not Material(guess):IsError() then beneath = guess; end
         end

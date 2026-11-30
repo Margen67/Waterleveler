@@ -2,9 +2,9 @@
 -- Copyright (C) 2026 Margen67
 -- The material window of the Water Volume tool: a tab for every mounted game, each a list of
 -- that game's materials with a preview on the left and the name on the right.
-local ROW_HEIGHT = 56;
-local PAGE = 120; -- rows shown at once; the list ends with a button for more
-local LIQUIDS = {"water", "slime", "lava", "liquid", "refract", "shadertest", "ocean", "puddle", "toxic", "acid", "sludge", "tar"};
+local rowHeight = 56;
+local pageSize = 120; -- rows shown at once; the list ends with a button for more
+local liquidWords = {"water", "slime", "lava", "liquid", "refract", "shadertest", "ocean", "puddle", "toxic", "acid", "sludge", "tar"};
 
 local colorRow, colorHover, colorSelected = Color(245, 245, 245), Color(222, 232, 246), Color(70, 130, 200);
 local colorText, colorTextSelected, colorEdge = Color(30, 30, 30), color_white, Color(200, 200, 200);
@@ -82,7 +82,7 @@ local function previewOf(name)
 end
 
 local function isLiquid(lowerName)
-    for _, word in ipairs(LIQUIDS) do
+    for _, word in ipairs(liquidWords) do
         if lowerName:find(word, 1, true) then return true; end
     end
     return false;
@@ -115,12 +115,12 @@ local function fill(tab, pathId, state)
     local matches, shown = {}, 0;
     local addRows;
     local function more()
-        local last = math.min(shown + PAGE, #matches);
+        local last = math.min(shown + pageSize, #matches);
         for i = shown + 1, last do
             local name = matches[i];
             local row = vgui.Create("DButton", list);
             row:Dock(TOP);
-            row:SetTall(ROW_HEIGHT);
+            row:SetTall(rowHeight);
             row:DockMargin(0, 0, 0, 2);
             row:SetText("");
             ---@diagnostic disable-next-line: inject-field
@@ -201,6 +201,7 @@ local function buildTab(parent, pathId, state)
     tab:SetPaintBackground(false);
     ---@diagnostic disable-next-line: inject-field
     tab.Think = function(self)
+        ---@diagnostic disable-next-line: inject-field
         self.Think = nil;
         fill(self, pathId, state);
     end;

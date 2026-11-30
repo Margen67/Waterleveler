@@ -261,6 +261,7 @@ local function finish(ply, id, box, opts)
         -- put the splashes of props over the other slope at the wrong height.
         local pieces = opts.fluid ~= false and waterleveler.HullPieces(id) or {};
         if #pieces > 1 then
+            ---@diagnostic disable-next-line: inject-field
             e.WLExtras = {};
             for i, piece in ipairs(pieces) do
                 local points = {};
