@@ -1,3 +1,4 @@
 # `gmod`'s macro crate uses syn 1 and `zerocopy`'s derive syn 2; both are build-time only.
-# (deny.toml has the matching entry.)
-allowed-duplicate-crates = ["syn"]
+# `detour` and `region` still use windows-sys 0.61 (and so windows-link 0.2), this crate 0.101.
+# (deny.toml has the matching entries.)
+allowed-duplicate-crates = ["syn", "windows-sys", "windows-link"]

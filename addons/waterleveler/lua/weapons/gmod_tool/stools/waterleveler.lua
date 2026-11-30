@@ -415,10 +415,7 @@ if CLIENT then
         browse:SetText("...");
         browse:SetTooltip("Browse the materials of the games you have mounted");
         ---@diagnostic disable-next-line: inject-field
-        browse.DoClick = function()
-            WLWater.OpenMaterialPicker(GetConVar("waterleveler_material"):GetString(), function(name) RunConsoleCommand("waterleveler_material", name); end);
-        end;
-
+        browse.DoClick = function() WLWater.OpenMaterialPicker(GetConVar("waterleveler_material"):GetString(), function(name) RunConsoleCommand("waterleveler_material", name); end); end;
         ---@diagnostic disable-next-line: inject-field
         arrow.DoClick = function()
             local menu = DermaMenu();
