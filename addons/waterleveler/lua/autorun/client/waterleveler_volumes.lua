@@ -147,8 +147,8 @@ end
 -- map brush shows, so a VertexLitGeneric (lightmaps do not exist on a mesh) with the same
 -- parameters is used, with the original's proxies.
 local carried = {"$envmap", "$envmaptint", "$envmapcontrast", "$normalmapalphaenvmapmask", "$color", "$alpha"};
-local envStrength = CreateClientConVar("waterleveler_envmap_strength", "0.2", true, false, "Reflection strength of world water volumes", 0, 4);
-local envContrast = CreateClientConVar("waterleveler_envmap_contrast", "0.9", true, false, "Reflection contrast of world water volumes (0 = normal, 1 = high)", 0, 1);
+-- The brush's reflection is sparse and contrasty; a plain envmap on a mesh is a flat wash.
+local ENV_STRENGTH, ENV_CONTRAST = 0.2, 0.9;
 local function wrapLightmappedWater(m, base, bump)
     unlitCount = unlitCount + 1;
     local params = inherit(m, {
@@ -168,19 +168,15 @@ local function wrapLightmappedWater(m, base, bump)
     -- brush reflects the sky: the .vmt has env_cubemap, masked by the bump map's alpha.
     params["$envmap"] = params["$envmap"] or "env_cubemap";
     params["$normalmapalphaenvmapmask"] = params["$normalmapalphaenvmapmask"] or 1;
-    -- 21 frames per second, like the original's proxies (the bump map's frame is set from Lua: a
-    -- LinearRamp proxy counts past the last frame, which the engine clamps, so it stood still).
-    params.Proxies = {
-        AnimatedTexture = {
-            animatedtexturevar = "$basetexture",
-            animatedtextureframenumvar = "$frame",
-            animatedtextureframerate = 21
-        }
-    };
-
+    -- Both frames are set from Lua, at 21 frames per second like the original's proxies, and by
+    -- nothing else: a proxy writing $frame as well ran on its own clock, so the two fought and the
+    -- water flashed between two frame sequences. (A LinearRamp proxy for the bump map counts past
+    -- the last frame, which the engine clamps, so it stood still.)
     local baseTex, bumpTex = m:GetTexture("$basetexture"), m:GetTexture("$bumpmap");
     local baseFrames = baseTex and baseTex:GetNumAnimationFrames() or 1;
     local bumpFrames = bumpTex and bumpTex:GetNumAnimationFrames() or 1;
+    params["$envmaptint"] = ("[%s %s %s]"):format(ENV_STRENGTH, ENV_STRENGTH, ENV_STRENGTH);
+    params["$envmapcontrast"] = ENV_CONTRAST;
     local wrapped = CreateMaterial("wl_water_lit_" .. unlitCount, "VertexLitGeneric", params);
     return {
         mat = wrapped,
@@ -193,14 +189,7 @@ local function wrapLightmappedWater(m, base, bump)
             baseFrames = baseFrames,
             bumpFrames = bumpFrames
         },
-        -- The same frames the proxies give, set from Lua as well in case a proxy does not run
-        -- for a material drawn like this.
         animate = function(t)
-            -- Tunable while looking at it: the brush's reflection is sparse and contrasty, a
-            -- plain envmap on a mesh is a flat wash.
-            local strength = envStrength:GetFloat();
-            wrapped:SetVector("$envmaptint", Vector(strength, strength, strength));
-            wrapped:SetFloat("$envmapcontrast", envContrast:GetFloat());
             if baseFrames > 1 then wrapped:SetInt("$frame", math.floor(t * 21) % baseFrames); end
             if bumpFrames > 1 then wrapped:SetInt("$bumpframe", math.floor(t * 21) % bumpFrames); end
         end
@@ -1162,13 +1151,56 @@ WLWater.DrawOutline = function(mins, maxs, c, faces, faceOrigin, shapeKey)
     drawOutline(guideBox, c, false, true);
 end;
 
+-- The volumes are drawn all at once before the map's translucent entities, like a map's own
+-- water (which is drawn before them): as translucent entities each one was sorted among the
+-- props, particles and sprites by the position of its middle, so a big volume came out in front
+-- of or behind things at random, and refracting materials copied a frame that lacked whatever
+-- had been drawn before them. Among themselves the volumes go far to near.
+local drawOrder = {};
+local function farther(a, b)
+    return a.dist > b.dist;
+end
+
+hook.Add("PreDrawTranslucentRenderables", "wl_volumes_draw", function(depth, skybox)
+    if depth or skybox or #boxes == 0 then return; end
+    local eye, forward = EyePos(), EyeAngles():Forward();
+    local count = 0;
+    for _, bx in ipairs(boxes) do
+        if bx.persist then
+            local centre = (bx.mins + bx.maxs) * 0.5;
+            local radius = (bx.maxs - bx.mins):Length() * 0.5;
+            -- Behind the view, nothing to draw.
+            if (centre - eye):Dot(forward) > -radius then
+                count = count + 1;
+                local entry = drawOrder[count];
+                if not entry then
+                    entry = {};
+                    drawOrder[count] = entry;
+                end
+
+                entry.box = bx;
+                entry.dist = centre:DistToSqr(eye);
+            end
+        end
+    end
+
+    for i = count + 1, #drawOrder do
+        drawOrder[i] = nil;
+    end
+
+    table.sort(drawOrder, farther);
+    for _, entry in ipairs(drawOrder) do
+        drawVolume(entry.box);
+    end
+end);
+
+-- Every volume has an entity (the debug view and the map cleanup know them), but it draws
+-- nothing: the hook above does.
 scripted_ents.Register({
     Type = "anim",
     Base = "base_anim",
     Spawnable = false,
-    RenderGroup = RENDERGROUP_TRANSLUCENT,
-    Initialize = function(self) self:SetRenderMode(RENDERMODE_TRANSALPHA); end,
-    Draw = function(self) if self.WLBox then drawVolume(self.WLBox); end end,
+    Draw = function() end,
 }, "wl_volume_draw");
 
 addVolumeEntity = function(bx)
