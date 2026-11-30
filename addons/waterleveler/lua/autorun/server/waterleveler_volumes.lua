@@ -63,6 +63,7 @@ do
             print(("[waterleveler] fluid controller #%d attached (surface plane %.3f %.3f %.3f, %.1f)"):format(id, surface[1], surface[2], surface[3], top));
             -- State of the fluid object right after the engine made it a fluid.
             print(("[waterleveler] fluid object: material=%s collisions=%s motion=%s solid=%d group=%d"):format(tostring(phys:GetMaterial()), tostring(phys:IsCollisionEnabled()), tostring(phys:IsMotionEnabled()), self:GetSolid(), self:GetCollisionGroup()));
+            print(("[waterleveler] fluid shape: volume=%.0f convexes=%d vertices=%d bounds=%s"):format(phys:GetVolume() or 0, #phys:GetMeshConvexes(), #phys:GetMesh(), tostring(phys:GetAABB())));
         end
     end
 
@@ -410,10 +411,12 @@ concommand.Add("waterleveler_probe", function(caller)
     end
 end);
 
--- A test shape at the aim point until the tool can make them: waterleveler_testhull [prism|diamond|slope]
+-- A test shape at the aim point until the tool can make them: waterleveler_testhull [prism|diamond|slope|box]
 -- (prism: a triangular prism with the point up, diamond: a cube turned 45 degrees about X, slope: a
 -- box with a sloped top).
 local testShapes = {
+    -- The same as a box volume, to tell a hull problem from a box one.
+    box = function(h) return {Vector(-h, -h, 0), Vector(h, -h, 0), Vector(-h, h, 0), Vector(h, h, 0), Vector(-h, -h, h), Vector(h, -h, h), Vector(-h, h, h), Vector(h, h, h)}; end,
     prism = function(h) return {Vector(-h, -h, 0), Vector(h, -h, 0), Vector(-h, h, 0), Vector(h, h, 0), Vector(0, -h, h), Vector(0, h, h)}; end,
     diamond = function(h)
         local r = h * 1.4142;
@@ -427,7 +430,7 @@ concommand.Add("waterleveler_testhull", function(caller, _, args)
     local ply = resolve(caller);
     if not IsValid(ply) then return; end
     local shape = testShapes[args[1] or "prism"];
-    if not shape then return print("[waterleveler] shapes: prism, diamond, slope"); end
+    if not shape then return print("[waterleveler] shapes: prism, diamond, slope, box"); end
     local tr = ply:GetEyeTrace();
     local points = shape(64);
     local at = tr.HitPos + Vector(0, 0, args[1] == "diamond" and 91 or 0);
