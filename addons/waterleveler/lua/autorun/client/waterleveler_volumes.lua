@@ -1099,7 +1099,7 @@ drawFill = function(bx, fill)
         owner.material = bx.material;
         owner.beneath = bx.beneath;
         owner.faces = bx.faces;
-        owner.surface = bx.faces and {0, 0, 1, owner.maxs.z} or nil;
+        owner.surface = bx.surface;
         owner.shapeKey = bx.shapeKey;
         previewMatrix:SetTranslation(centre);
         cam.PushModelMatrix(previewMatrix);

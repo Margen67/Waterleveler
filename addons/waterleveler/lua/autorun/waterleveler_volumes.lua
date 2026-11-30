@@ -86,19 +86,23 @@ local lastShape = {
     key = ""
 };
 
---- A preset shape of `size` (Vector) turned by `yaw` degrees about the vertical axis, around the
---- origin: "box", or "triangle" (a triangular prism: the box's low edge is the base and the
---- apex is the middle of the opposite edge, seen from above).
+--- A preset shape of `size` (Vector) turned by `pitch`, `yaw` and `roll` degrees (the engine's
+--- Angle: yaw about the vertical axis, pitch about Y, roll about X; applied roll first, then
+--- pitch, then yaw), around the origin: "box", or "triangle" (a triangular prism: before turning,
+--- the box's low edge is the base and the apex is the middle of the opposite edge, seen from above).
 --- Returns points (the corners, Vectors), faces (the corners of each face, counter-clockwise seen
---- from outside), mins and maxs (the box around it), or nil, err. The result is reused while the
---- arguments stay the same, so it must not be changed.
+--- from outside), mins and maxs (the box around it) and the surface plane {nx, ny, nz, dist}
+--- (the most upward-facing face, as the engine picks it), or nil, err. The result is reused while
+--- the arguments stay the same, so it must not be changed.
 ---@param shape string
 ---@param size Vector
+---@param pitch number
 ---@param yaw number
----@return Vector[]?, Vector[][]|string, Vector?, Vector?
-function WLWater.ShapeHull(shape, size, yaw)
-    local key = ("%s|%.3f|%.3f|%.3f|%.3f"):format(shape, size.x, size.y, size.z, yaw);
-    if lastShape.key == key then return lastShape.points, lastShape.faces, lastShape.mins, lastShape.maxs; end
+---@param roll number
+---@return Vector[]?, Vector[][]|string, Vector?, Vector?, number[]?
+function WLWater.ShapeHull(shape, size, pitch, yaw, roll)
+    local key = ("%s|%.3f|%.3f|%.3f|%.3f|%.3f|%.3f"):format(shape, size.x, size.y, size.z, pitch, yaw, roll);
+    if lastShape.key == key then return lastShape.points, lastShape.faces, lastShape.mins, lastShape.maxs, lastShape.surface; end
     local hx, hy, hz = size.x * 0.5, size.y * 0.5, size.z * 0.5;
     local base;
     if shape == "box" then
@@ -109,13 +113,20 @@ function WLWater.ShapeHull(shape, size, yaw)
         return nil, "unknown shape " .. tostring(shape);
     end
 
-    local rad = math.rad(yaw);
-    local c, sn = math.cos(rad), math.sin(rad);
+    local cr, sr = math.cos(math.rad(roll)), math.sin(math.rad(roll));
+    local cp, sp = math.cos(math.rad(pitch)), math.sin(math.rad(pitch));
+    local cy, sy = math.cos(math.rad(yaw)), math.sin(math.rad(yaw));
+    local function turn(x, y, z)
+        y, z = y * cr - z * sr, y * sr + z * cr; -- roll, about X
+        x, z = x * cp + z * sp, -x * sp + z * cp; -- pitch, about Y
+        x, y = x * cy - y * sy, x * sy + y * cy; -- yaw, about Z
+        return Vector(x, y, z);
+    end
+
     local low, high = {}, {};
     local points = {};
     for i, p in ipairs(base) do
-        local x, y = p[1] * c - p[2] * sn, p[1] * sn + p[2] * c;
-        low[i], high[i] = Vector(x, y, -hz), Vector(x, y, hz);
+        low[i], high[i] = turn(p[1], p[2], -hz), turn(p[1], p[2], hz);
         points[#points + 1] = low[i];
         points[#points + 1] = high[i];
     end
@@ -138,12 +149,26 @@ function WLWater.ShapeHull(shape, size, yaw)
         maxs = Vector(math.max(maxs.x, p.x), math.max(maxs.y, p.y), math.max(maxs.z, p.z));
     end
 
+    -- The surface: the most upward-facing face, the higher one on a tie; a flat plane at the top
+    -- when no face points up.
+    local surface = {0, 0, 1, maxs.z};
+    local best = 0;
+    for _, f in ipairs(faces) do
+        local n = (f[2] - f[1]):Cross(f[3] - f[1]):GetNormalized();
+        local d = n:Dot(f[1]);
+        if n.z > 0 and (n.z > best + 1e-6 or math.abs(n.z - best) <= 1e-6 and d > surface[4]) then
+            best = n.z;
+            surface = {n.x, n.y, n.z, d};
+        end
+    end
+
     lastShape = {
         key = key,
         points = points,
         faces = faces,
         mins = mins,
-        maxs = maxs
+        maxs = maxs,
+        surface = surface
     };
-    return points, faces, mins, maxs;
+    return points, faces, mins, maxs, surface;
 end

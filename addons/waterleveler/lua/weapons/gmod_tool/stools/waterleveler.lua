@@ -10,7 +10,9 @@ TOOL.Category = "Construction";
 TOOL.Name = "#tool.waterleveler.name";
 TOOL.ClientConVar = {
     shape = "box", -- "box" or "triangle" (WLWater.Shapes)
-    yaw = "0", -- degrees, turns the shape about the vertical axis
+    pitch = "0", -- degrees: the shape is turned by pitch, yaw and roll like an Angle
+    yaw = "0",
+    roll = "0",
     sizex = "128",
     sizey = "128",
     sizez = "128",
@@ -53,7 +55,9 @@ local maxFluid, maxCurrent = 10, 1000;
 -- otherwise create them without limits.)
 if CLIENT then
     local limits = {
+        pitch = {0, -180, 180},
         yaw = {0, -180, 180},
+        roll = {0, -180, 180},
         sizex = {128, minSize, maxSize},
         sizey = {128, minSize, maxSize},
         sizez = {128, minSize, maxSize},
@@ -96,13 +100,13 @@ end
 
 -- The shape's points around the origin (nil for an axis-aligned box, which needs none), and
 -- the key that changes when the shape does.
-local function readShape(shape, size, yaw)
+local function readShape(shape, size, pitch, yaw, roll)
     shape = tostring(shape):lower();
     if shape ~= "triangle" then shape = "box"; end
-    yaw = math.Clamp(yaw, -180, 180);
-    if shape == "box" and yaw == 0 then return nil, "box"; end
-    local points, faces, mins, maxs = WLWater.ShapeHull(shape, size, yaw);
-    return points, shape .. "|" .. yaw, faces, mins, maxs;
+    pitch, yaw, roll = math.Clamp(pitch, -180, 180), math.Clamp(yaw, -180, 180), math.Clamp(roll, -180, 180);
+    if shape == "box" and pitch == 0 and yaw == 0 and roll == 0 then return nil, "box"; end
+    local points, faces, mins, maxs, surface = WLWater.ShapeHull(shape, size, pitch, yaw, roll);
+    return points, ("%s|%s|%s|%s"):format(shape, pitch, yaw, roll), faces, mins, maxs, surface;
 end
 
 -- The colour stored in the convars <prefix>_r, _g, _b and _a.
@@ -175,7 +179,7 @@ function TOOL:LeftClick(trace)
 
     local size = readSize(get);
     local mins, maxs = WLWater.Placement(trace, size, readOffset(get, size));
-    local localPoints = readShape(self:GetClientInfo("shape"), size, get("yaw"));
+    local localPoints = readShape(self:GetClientInfo("shape"), size, get("pitch"), get("yaw"), get("roll"));
     local opts = {
         liquid = self:GetClientInfo("liquid"):lower() == "slime" and "slime" or "water",
         fluid = self:GetClientNumber("fluid", 1) ~= 0,
@@ -297,7 +301,9 @@ if CLIENT then
         ---@diagnostic disable-next-line: inject-field
         shape.OnSelect = function(_, _, _, data) RunConsoleCommand("waterleveler_shape", data); end;
         panel:AddItem(shapeRow);
+        numSlider("Pitch (degrees)", "waterleveler_pitch", -180, 180, 0);
         numSlider("Yaw (degrees)", "waterleveler_yaw", -180, 180, 0);
+        numSlider("Roll (degrees)", "waterleveler_roll", -180, 180, 0);
         -- Sets all three axes at once.
         local all = numSlider("All axes", "", minSize, maxSize, 0);
         all:SetValue(math.max(GetConVar("waterleveler_sizex"):GetFloat(), GetConVar("waterleveler_sizey"):GetFloat(), GetConVar("waterleveler_sizez"):GetFloat()));
@@ -572,7 +578,7 @@ if CLIENT then
         local mins, maxs = WLWater.Placement(tr, size, readOffset(function(name) return convar("waterleveler_" .. name, 0); end, size));
         -- A shape other than an upright box: its faces (around the origin) and the box around it.
         local shapeCvar = handle("waterleveler_shape");
-        local points, shapeKey, faces, hullMins, hullMaxs = readShape(shapeCvar and shapeCvar:GetString() or "box", size, convar("waterleveler_yaw", 0));
+        local points, shapeKey, faces, hullMins, hullMaxs, surface = readShape(shapeCvar and shapeCvar:GetString() or "box", size, convar("waterleveler_pitch", 0), convar("waterleveler_yaw", 0), convar("waterleveler_roll", 0));
         local origin = (mins + maxs) * 0.5;
         if points then mins, maxs = origin + hullMins, origin + hullMaxs; end
         if WLWater.DrawVolume then
@@ -592,6 +598,7 @@ if CLIENT then
                 solid = solid,
                 color = previewFill,
                 faces = points and faces or nil,
+                surface = points and surface or nil,
                 origin = origin,
                 shapeKey = shapeKey,
             });
