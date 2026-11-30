@@ -407,6 +407,18 @@ if CLIENT then
         arrow:SetWide(controlHeight);
         arrow:SetText("");
         arrow:SetIcon("icon16/bullet_arrow_down.png");
+        -- The window with every material of every mounted game.
+        local browse = vgui.Create("DButton", materialRow);
+        browse:Dock(RIGHT);
+        browse:DockMargin(2, 0, 0, 0);
+        browse:SetWide(controlHeight);
+        browse:SetText("...");
+        browse:SetTooltip("Browse the materials of the games you have mounted");
+        ---@diagnostic disable-next-line: inject-field
+        browse.DoClick = function()
+            WLWater.OpenMaterialPicker(GetConVar("waterleveler_material"):GetString(), function(name) RunConsoleCommand("waterleveler_material", name); end);
+        end;
+
         ---@diagnostic disable-next-line: inject-field
         arrow.DoClick = function()
             local menu = DermaMenu();

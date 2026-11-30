@@ -50,11 +50,11 @@ Tools tab > Construction > **Water Volume**.
 |----------------|-----------------------------------------------------------------------|
 | Left click     | Create a volume where you aim; it rests on the surface you aim at     |
 | Reload         | Remove every volume that touches the preview                          |
-| Shape, Pitch, Yaw, Roll | Box or triangle (a triangular prism), turned on every axis   |
-| Size, Offset   | Size per axis (or all at once) and an offset per axis                 |
+| Shape          | Box or triangle (a triangular prism)                                  |
+| Size, Offset, Pitch, Yaw, Roll | Size per axis (or all at once), an offset per axis, and the shape turned on every axis |
 | Liquid         | Water or slime                                                        |
 | Buoyancy       | Props float; damping, torque, viscosity, aerodynamics and currents    |
-| Material       | Any material, a preset, or `Solid color` for one translucent color    |
+| Material       | Any material, a preset, or `Solid color` for one translucent color; the `...` button opens a window with a tab for every mounted game, each a list of its materials (a preview and the name) |
 | Outline        | Draw the volume's edges in a color                                    |
 
 A box with no yaw is the plain box volume. Any other shape is a hull (see `AddHull` below): it is placed as if it were its box (the Size box, resting against what you aim at), then turned (pitch, yaw, roll, like an `Angle`) around the middle of that box, so a turned shape can reach slightly past the surface it rests on. `WLWater.ShapeHull(shape, size, pitch, yaw, roll)` (shared) returns the points, faces, box and surface plane of a preset around the origin. Shapes that need more than these presets are made with `WLWater.SpawnHull`.
