@@ -51,7 +51,6 @@ do
             end
 
             if not made then return print("[waterleveler] fluid: the hull is not a valid physics shape"); end
-
             -- PhysicsInitBox makes the entity a vphysics one; the convex functions leave it with
             -- no solid type and no move type (the fluid then does not float props).
             if mode ~= 2 then
