@@ -30,6 +30,7 @@ pub(crate) unsafe fn hook_get_point_contents(
         let original: engine_fn!((*mut c_void, *const f32, usize, usize) -> c_int) =
             std::mem::transmute(ORIGINAL_GPC.load(Ordering::Relaxed));
         let mut contents = Contents::from_bits_retain(original(this, pos, a3, a4));
+        bump(&CONTENTS_CALLS);
         if !pos.is_null() {
             // Never block inside an engine callback.
             let p = read_vec3(pos);
