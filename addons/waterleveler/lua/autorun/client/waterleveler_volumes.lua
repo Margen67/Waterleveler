@@ -1216,7 +1216,8 @@ concommand.Add("waterleveler_client_status", function()
     print("[waterleveler] map: " .. game.GetMap());
     if not waterlevelercore then return print("[waterleveler] client module not loaded (gmcl_waterlevelercore missing or failed): the client's water queries do not see volumes"); end
     print("[waterleveler] " .. waterlevelercore.HookStatus());
-    print(("[waterleveler] contents hook: %s | volumes: %d (script knows %d) | point queries answered with water: %d | traces stopped at the surface: %d"):format(tostring(waterlevelercore.IsContentsHooked()), waterlevelercore.VolumeCount(), #boxes, waterlevelercore.ContentsHits(), waterlevelercore.TraceHits()));
+    local hits, calls = waterlevelercore.ContentsHits();
+    print(("[waterleveler] contents hook: %s | volumes: %d (script knows %d) | point queries answered with water: %d of %d seen | traces stopped at the surface: %d"):format(tostring(waterlevelercore.IsContentsHooked()), waterlevelercore.VolumeCount(), #boxes, hits, calls or 0, waterlevelercore.TraceHits()));
     for i, b in ipairs(boxes) do
         print(("[waterleveler] volume #%d %s .. %s (%s) depth %.0f"):format(i, tostring(b.mins), tostring(b.maxs), b.liquid, b.maxs.z - b.mins.z));
     end

@@ -337,13 +337,14 @@ pub(crate) unsafe fn l_is_contents_hooked(l: State) -> i32 {
     }
 }
 
-/// `waterleveler.ContentsHits()` - engine point queries answered with water
+/// `waterleveler.ContentsHits()` - engine point queries answered with water, and all point queries seen
 #[gmod::lua_function]
 pub(crate) unsafe fn l_contents_hits(l: State) -> i32 {
     unsafe {
         let n = VOLUME_HITS.load(Ordering::Relaxed);
         l.push_number(n as f64);
-        1
+        l.push_number(CONTENTS_CALLS.load(Ordering::Relaxed) as f64);
+        2
     }
 }
 
