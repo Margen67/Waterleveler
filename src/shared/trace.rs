@@ -149,10 +149,12 @@ pub(crate) static DEBUG: AtomicBool = AtomicBool::new(false);
 
 pub(crate) static DEBUG_LOG: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
-/// Adds a line to the debug log (kept to the latest 512; never blocks).
+/// Adds a line to the debug log (the first 512; never blocks).
 pub(crate) fn debug_log(line: String) {
     if let Ok(mut log) = DEBUG_LOG.try_lock() {
-        if log.len() < 512 {
+        // A line the same as the one before is dropped: a player standing next to a volume
+        // asks about the same point every tick.
+        if log.len() < 512 && log.last() != Some(&line) {
             log.push(line);
         }
     }

@@ -4,10 +4,15 @@
 -- cleanup, networking, the debug commands). Shared parts: autorun/waterleveler_volumes.lua.
 require("waterleveler");
 util.AddNetworkString("wl_volumes");
+-- How a hull's fluid object is made (the buoyancy of hulls is being worked on, so this tries the
+-- ways): 0 PhysicsInitConvex around the hull's centre, 1 PhysicsInitMultiConvex, 2 a box around the
+-- hull (the hull's surface plane), 3 PhysicsInitConvex with world space points on an entity at the origin.
+CreateConVar("waterleveler_hullphys", "0", FCVAR_NONE, "How a hull's fluid object is made (0-3)", 0, 3);
 -- What the volume's handle entity carries (set in WLWater.Spawn).
 ---@class Entity
 ---@field WLHalf Vector
 ---@field WLPoints Vector[]?
+---@field WLPhysMode integer?
 ---@field WLSurface number[]?
 ---@field WLLiquid string
 ---@field WLVolumeId integer
@@ -33,7 +38,18 @@ do
         if self.WLPoints then
             -- A hull: the physics object has the hull's shape, so props float where they
             -- would in a brush of that shape. Points are relative to the entity's position.
-            if not self:PhysicsInitConvex(self.WLPoints) then return print("[waterleveler] fluid: the hull is not a valid physics shape"); end
+            local mode = self.WLPhysMode;
+            local made;
+            if mode == 1 then
+                made = self:PhysicsInitMultiConvex({self.WLPoints});
+            elseif mode == 2 then
+                self:PhysicsInitBox(-h, h);
+                made = true;
+            else
+                made = self:PhysicsInitConvex(self.WLPoints);
+            end
+
+            if not made then return print("[waterleveler] fluid: the hull is not a valid physics shape"); end
         else
             self:PhysicsInitBox(-h, h);
         end
@@ -238,9 +254,13 @@ local function finish(ply, id, box, opts)
     e.WLLiquid = opts.liquid;
     e.WLVolumeId = id;
     if box.points then
+        e.WLPhysMode = GetConVar("waterleveler_hullphys"):GetInt();
+        -- Mode 3 puts the entity at the origin with the hull's points as they are.
+        local origin = e.WLPhysMode == 3 and Vector() or centre;
+        e:SetPos(origin);
         e.WLPoints = {};
         for i, p in ipairs(box.points) do
-            e.WLPoints[i] = p - centre;
+            e.WLPoints[i] = p - origin;
         end
 
         e.WLSurface = box.surface;
@@ -252,7 +272,7 @@ local function finish(ply, id, box, opts)
         e.WLFluidOptions = fo;
     end
 
-    e:SetPos(centre);
+    if not box.points then e:SetPos(centre); end
     e:Spawn();
     sendAdded({id});
     if IsValid(ply) then
