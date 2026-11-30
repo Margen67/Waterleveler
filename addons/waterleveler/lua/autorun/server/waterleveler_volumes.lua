@@ -4,16 +4,10 @@
 -- cleanup, networking, the debug commands). Shared parts: autorun/waterleveler_volumes.lua.
 require("waterleveler");
 util.AddNetworkString("wl_volumes");
--- How a hull's fluid object is made (the buoyancy of hulls is being worked on, so this tries the
--- ways): 0 PhysicsInitConvex around the hull's centre, 1 PhysicsInitMultiConvex, 2 a box around the
--- hull (the hull's surface plane), 3 PhysicsInitConvex with world space points on an entity at the origin,
--- 4 PhysicsInitConvex with the physics object's contents set to the water mask.
-CreateConVar("waterleveler_hullphys", "0", FCVAR_NONE, "How a hull's fluid object is made (0-4)", 0, 4);
 -- What the volume's handle entity carries (set in WLWater.Spawn).
 ---@class Entity
 ---@field WLHalf Vector
 ---@field WLPoints Vector[]?
----@field WLPhysMode number?
 ---@field WLSurface number[]?
 ---@field WLLiquid string
 ---@field WLVolumeId integer
@@ -39,24 +33,11 @@ do
         if self.WLPoints then
             -- A hull: the physics object has the hull's shape, so props float where they
             -- would in a brush of that shape. Points are relative to the entity's position.
-            local mode = self.WLPhysMode;
-            local made;
-            if mode == 1 then
-                made = self:PhysicsInitMultiConvex({self.WLPoints});
-            elseif mode == 2 then
-                self:PhysicsInitBox(-h, h);
-                made = true;
-            else
-                made = self:PhysicsInitConvex(self.WLPoints);
-            end
-
-            if not made then return print("[waterleveler] fluid: the hull is not a valid physics shape"); end
-            -- PhysicsInitBox makes the entity a vphysics one; the convex functions leave it with
-            -- no solid type and no move type (the fluid then does not float props).
-            if mode ~= 2 then
-                self:SetSolid(SOLID_VPHYSICS);
-                self:SetMoveType(MOVETYPE_VPHYSICS);
-            end
+            -- The solid and move type come first (the convex functions leave them alone, and a
+            -- fluid object without them does not float props); the mass is a box's: volume / 100.
+            self:SetSolid(SOLID_VPHYSICS);
+            self:SetMoveType(MOVETYPE_VPHYSICS);
+            if not self:PhysicsInitConvex(self.WLPoints) then return print("[waterleveler] fluid: the hull is not a valid physics shape"); end
         else
             self:PhysicsInitBox(-h, h);
         end
@@ -68,7 +49,6 @@ do
         phys:SetMaterial(self.WLLiquid or "water");
         -- A box's mass is its volume / 100 (what PhysicsInitBox gives it); a convex starts at 1.
         if self.WLPoints then phys:SetMass(math.Clamp(phys:GetVolume() / 100, 1, 50000)); end
-        if self.WLPhysMode == 4 and phys.SetContents then phys:SetContents(MASK_WATER); end
         phys:EnableMotion(false);
         -- Invisible, no shadow, and not solid to players (the engine's
         -- fluid object is a trigger for props; the entity itself isn't).
@@ -89,7 +69,6 @@ do
             print(("[waterleveler] fluid controller #%d attached (surface plane %.3f %.3f %.3f, %.1f)"):format(id, surface[1], surface[2], surface[3], top));
             -- State of the fluid object right after the engine made it a fluid.
             print(("[waterleveler] fluid object: material=%s collisions=%s motion=%s solid=%d group=%d"):format(tostring(phys:GetMaterial()), tostring(phys:IsCollisionEnabled()), tostring(phys:IsMotionEnabled()), self:GetSolid(), self:GetCollisionGroup()));
-            print(("[waterleveler] fluid object: mass=%.1f asleep=%s gravity=%s drag=%s moveable=%s movetype=%d solidflags=%d contents=%s"):format(phys:GetMass(), tostring(phys:IsAsleep()), tostring(phys:IsGravityEnabled()), tostring(phys:IsDragEnabled()), tostring(phys:IsMoveable()), self:GetMoveType(), self:GetSolidFlags(), tostring(phys.GetContents and phys:GetContents())));
             print(("[waterleveler] fluid shape: volume=%.0f convexes=%d vertices=%d bounds=%s"):format(phys:GetVolume() or 0, #phys:GetMeshConvexes(), #phys:GetMesh(), tostring(phys:GetAABB())));
         end
     end
@@ -265,13 +244,10 @@ local function finish(ply, id, box, opts)
     e.WLLiquid = opts.liquid;
     e.WLVolumeId = id;
     if box.points then
-        e.WLPhysMode = GetConVar("waterleveler_hullphys"):GetInt();
-        -- Mode 3 puts the entity at the origin with the hull's points as they are.
-        local origin = e.WLPhysMode == 3 and Vector() or centre;
-        e:SetPos(origin);
+        e:SetPos(centre);
         e.WLPoints = {};
         for i, p in ipairs(box.points) do
-            e.WLPoints[i] = p - origin;
+            e.WLPoints[i] = p - centre;
         end
 
         e.WLSurface = box.surface;
