@@ -5,10 +5,8 @@
 local rowHeight = 56;
 local pageSize = 120; -- rows shown at once; the list ends with a button for more
 local liquidWords = {"water", "slime", "lava", "liquid", "refract", "shadertest", "ocean", "puddle", "toxic", "acid", "sludge", "tar"};
-
 local colorRow, colorHover, colorSelected = Color(245, 245, 245), Color(222, 232, 246), Color(70, 130, 200);
 local colorText, colorTextSelected, colorEdge = Color(30, 30, 30), color_white, Color(200, 200, 200);
-
 -- Every .vmt of a search path, found a few directories at a time so the game does not stall
 -- (a big game has tens of thousands). The result is kept for the next time the window opens.
 local scans = {};
@@ -72,7 +70,6 @@ local function previewOf(name)
                 ["$ignorez"] = 1,
                 ["$vertexcolor"] = 1,
             });
-
             return previews[name];
         end
     end
@@ -126,7 +123,7 @@ local function fill(tab, pathId, state)
             ---@diagnostic disable-next-line: inject-field
             row.Paint = function(self, w, h)
                 local selected = state.selected == name;
-                surface.SetDrawColor(selected and colorSelected or (self:IsHovered() and colorHover or colorRow));
+                surface.SetDrawColor(selected and colorSelected or self:IsHovered() and colorHover or colorRow);
                 surface.DrawRect(0, 0, w, h);
                 surface.SetDrawColor(colorEdge);
                 surface.DrawOutlinedRect(0, 0, w, h);
