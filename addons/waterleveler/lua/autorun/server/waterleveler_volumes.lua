@@ -81,6 +81,11 @@ do
 
     function fluidEnt:OnRemove()
         if self.WLFluid then waterleveler.DetachFluid(self.WLFluid); end
+        -- The other pieces of a hull with several surfaces go with the first.
+        for _, extra in ipairs(self.WLExtras or {}) do
+            if IsValid(extra) then extra:Remove(); end
+        end
+
         -- The entity is the volume's handle: removing it (undo, cleanup) removes the volume.
         if self.WLVolumeId then WLWater.RemoveBox(self.WLVolumeId); end
     end
@@ -251,6 +256,33 @@ local function finish(ply, id, box, opts)
         end
 
         e.WLSurface = box.surface;
+        -- A hull with more than one upward-facing face (a roof, a diamond) is split into pieces
+        -- that each have one surface plane, each with its own fluid object: a single plane would
+        -- put the splashes of props over the other slope at the wrong height.
+        local pieces = opts.fluid ~= false and waterleveler.HullPieces(id) or {};
+        if #pieces > 1 then
+            e.WLExtras = {};
+            for i, piece in ipairs(pieces) do
+                local points = {};
+                for k = 1, #piece[1], 3 do
+                    points[#points + 1] = Vector(piece[1][k], piece[1][k + 1], piece[1][k + 2]) - centre;
+                end
+
+                if i == 1 then
+                    e.WLPoints, e.WLSurface = points, piece[2];
+                else
+                    local extra = ents.Create("wl_fluid");
+                    if IsValid(extra) then
+                        extra.WLLiquid, extra.WLHalf = opts.liquid, e.WLHalf;
+                        extra.WLPoints, extra.WLSurface = points, piece[2];
+                        extra.WLFluidOptions = table.Copy(opts.fluidOptions or {});
+                        extra.WLFluidOptions.contents = opts.liquid;
+                        extra:SetPos(centre);
+                        e.WLExtras[#e.WLExtras + 1] = extra;
+                    end
+                end
+            end
+        end
     end
 
     if opts.fluid ~= false then
@@ -261,6 +293,10 @@ local function finish(ply, id, box, opts)
 
     if not box.points then e:SetPos(centre); end
     e:Spawn();
+    for _, extra in ipairs(e.WLExtras or {}) do
+        extra:Spawn();
+    end
+
     sendAdded({id});
     if IsValid(ply) then
         local size = maxs - mins;

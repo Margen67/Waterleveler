@@ -301,9 +301,6 @@ if CLIENT then
         ---@diagnostic disable-next-line: inject-field
         shape.OnSelect = function(_, _, _, data) RunConsoleCommand("waterleveler_shape", data); end;
         panel:AddItem(shapeRow);
-        numSlider("Pitch (degrees)", "waterleveler_pitch", -180, 180, 0);
-        numSlider("Yaw (degrees)", "waterleveler_yaw", -180, 180, 0);
-        numSlider("Roll (degrees)", "waterleveler_roll", -180, 180, 0);
         -- Sets all three axes at once.
         local all = numSlider("All axes", "", minSize, maxSize, 0);
         all:SetValue(math.max(GetConVar("waterleveler_sizex"):GetFloat(), GetConVar("waterleveler_sizey"):GetFloat(), GetConVar("waterleveler_sizez"):GetFloat()));
@@ -330,6 +327,9 @@ if CLIENT then
         end
 
         updateOffsetRange();
+        numSlider("Pitch (degrees)", "waterleveler_pitch", -180, 180, 0);
+        numSlider("Yaw (degrees)", "waterleveler_yaw", -180, 180, 0);
+        numSlider("Roll (degrees)", "waterleveler_roll", -180, 180, 0);
         panel:CheckBox("Buoyancy (props float)", "waterleveler_fluid");
         local function buoyant()
             return flag("fluid");

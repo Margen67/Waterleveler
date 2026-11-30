@@ -530,3 +530,96 @@ fn a_point_a_hair_outside_a_face_counts_as_inside() {
     assert_eq!(list.contents_near([64.001, 32.0, 32.0]), Contents::WATER);
     assert!(list.contents_near([64.5, 32.0, 32.0]).is_empty());
 }
+
+/// A roof: a triangular prism whose ridge runs along y at x = 0, so it has two upward faces.
+fn roof() -> Hull {
+    let mut pts = Vec::new();
+    for y in [0.0, 100.0] {
+        pts.push([-50.0, y, 0.0]);
+        pts.push([50.0, y, 0.0]);
+        pts.push([0.0, y, 40.0]);
+    }
+    Hull::from_points(&pts).unwrap().0
+}
+
+#[test]
+fn top_is_the_lower_upward_plane_not_the_surface_plane() {
+    let hull = roof();
+    // Over the ridge the top is 40 and 20 units either side it is 20, whichever slope the
+    // surface plane is: a plane alone would put the far side's water above the roof.
+    assert!((hull.top_at(0.0, 50.0).unwrap() - 40.0).abs() < 1e-3);
+    assert!((hull.top_at(-25.0, 50.0).unwrap() - 20.0).abs() < 1e-3);
+    assert!((hull.top_at(25.0, 50.0).unwrap() - 20.0).abs() < 1e-3);
+}
+
+#[test]
+fn a_roof_is_two_pieces_with_one_surface_each() {
+    let hull = roof();
+    let pieces = hull.pieces();
+    assert_eq!(pieces.len(), 2);
+    let mut rng = Rng(0x5eed);
+    for (corners, surface) in &pieces {
+        let (piece, _, _) = Hull::from_points(corners).unwrap();
+        // The piece has the one upward face, and it is the surface plane it was given.
+        assert_eq!(piece.planes.iter().filter(|p| p[2] > 1e-3).count(), 1);
+        assert!(near(
+            [surface[0], surface[1], surface[2]],
+            [piece.surface[0], piece.surface[1], piece.surface[2]],
+            1e-3
+        ));
+        assert!((surface[3] - piece.surface[3]).abs() < 1e-2);
+    }
+    // Together they are the hull: every point is in the hull when it is in a piece, and in a
+    // piece when it is in the hull.
+    let parts: Vec<Hull> = pieces
+        .iter()
+        .map(|(c, _)| Hull::from_points(c).unwrap().0)
+        .collect();
+    for _ in 0..5000 {
+        let p = [
+            rng.range(-60.0, 60.0),
+            rng.range(-10.0, 110.0),
+            rng.range(-10.0, 50.0),
+        ];
+        let in_hull = hull.contains(p, [0.0; 3]);
+        let in_piece = parts.iter().any(|h| h.contains(p, [0.0; 3]));
+        // Points within a hair of a face may go either way.
+        let hair = hull
+            .planes
+            .iter()
+            .chain(parts.iter().flat_map(|h| h.planes.iter()))
+            .any(|pl| (dot3(pl, p) - pl[3]).abs() < 0.1);
+        assert!(in_hull == in_piece || hair, "point {p:?}");
+    }
+}
+
+fn dot3(pl: &[f32; 4], p: [f32; 3]) -> f32 {
+    pl[0] * p[0] + pl[1] * p[1] + pl[2] * p[2]
+}
+
+#[test]
+fn a_hull_with_one_upward_face_is_its_own_piece() {
+    let (hull, _, _) = Hull::from_points(&corners([0.0; 3], [10.0, 20.0, 30.0])).unwrap();
+    let pieces = hull.pieces();
+    assert_eq!(pieces.len(), 1);
+    assert_eq!(pieces[0].0.len(), 8);
+    assert_eq!(pieces[0].1, hull.surface);
+}
+
+#[test]
+fn a_diamond_is_pieces_that_cover_it() {
+    // A square pyramid-ish diamond: four upward faces.
+    let pts = [
+        [0.0, 0.0, 0.0],
+        [100.0, 0.0, 0.0],
+        [100.0, 100.0, 0.0],
+        [0.0, 100.0, 0.0],
+        [50.0, 50.0, 50.0],
+    ];
+    let hull = Hull::from_points(&pts).unwrap().0;
+    let pieces = hull.pieces();
+    assert_eq!(pieces.len(), 4);
+    for (corners, _) in &pieces {
+        assert!(Hull::from_points(corners).is_ok());
+    }
+}

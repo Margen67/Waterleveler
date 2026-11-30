@@ -47,17 +47,15 @@ impl Volume {
             && self.hull.as_deref().is_none_or(|h| h.contains(p, [0.0; 3]))
     }
 
-    /// Height of the volume's surface above `p`: the top of the box, or where the hull's
-    /// surface plane passes over `p`.
+    /// Height of the volume's surface above `p`: the top of the box, or the top of the hull
+    /// over `p` (not one face's plane: a hull with two upward-facing faces, like a roof, has
+    /// the lower of them over each point).
     #[cfg(any(feature = "server", test))]
     pub(crate) fn surface_height(&self, p: [f32; 3]) -> f32 {
-        match self.hull.as_deref() {
-            Some(h) if h.surface[2] > 1e-6 => {
-                let s = h.surface;
-                s[1].mul_add(-p[1], s[0].mul_add(-p[0], s[3])) / s[2]
-            }
-            _ => self.max[2],
-        }
+        self.hull
+            .as_deref()
+            .and_then(|h| h.top_at(p[0], p[1]))
+            .unwrap_or(self.max[2])
     }
 }
 

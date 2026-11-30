@@ -278,6 +278,44 @@ pub(crate) unsafe fn l_hull_faces(l: State) -> i32 {
     }
 }
 
+/// `waterleveler.HullPieces(id)`: a hull volume split into pieces that each have one surface
+/// plane, as `{{corners, surface}, ...}`: `corners` is a flat table of coordinates and
+/// `surface` is `{nx, ny, nz, dist}`. A volume that is not a hull gives nil.
+#[cfg(feature = "server")]
+#[gmod::lua_function]
+pub(crate) unsafe fn l_hull_pieces(l: State) -> i32 {
+    unsafe {
+        let id = l.to_number(1) as u32;
+        let hull = volumes()
+            .iter()
+            .find(|v| v.id == id)
+            .and_then(|v| v.hull.clone());
+        let Some(hull) = hull else {
+            l.push_nil();
+            return 1;
+        };
+        let pieces = hull.pieces();
+        l.create_table(pieces.len() as i32, 0);
+        for (n, (corners, surface)) in pieces.iter().enumerate() {
+            l.create_table(2, 0);
+            l.create_table(corners.len() as i32 * 3, 0);
+            for (i, c) in corners.iter().flatten().enumerate() {
+                l.push_number(f64::from(*c));
+                l.raw_seti(-2, i as i32 + 1);
+            }
+            l.raw_seti(-2, 1);
+            l.create_table(4, 0);
+            for (i, c) in surface.iter().enumerate() {
+                l.push_number(f64::from(*c));
+                l.raw_seti(-2, i as i32 + 1);
+            }
+            l.raw_seti(-2, 2);
+            l.raw_seti(-2, n as i32 + 1);
+        }
+        1
+    }
+}
+
 /// waterleveler.RemoveVolume(id) -> bool
 #[gmod::lua_function]
 pub(crate) unsafe fn l_remove_volume(l: State) -> i32 {
