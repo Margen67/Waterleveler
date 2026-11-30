@@ -578,7 +578,7 @@ if CLIENT then
         local mins, maxs = WLWater.Placement(tr, size, readOffset(function(name) return convar("waterleveler_" .. name, 0); end, size));
         -- A shape other than an upright box: its faces (around the origin) and the box around it.
         local shapeCvar = handle("waterleveler_shape");
-        local points, shapeKey, faces, hullMins, hullMaxs, surface = readShape(shapeCvar and shapeCvar:GetString() or "box", size, convar("waterleveler_pitch", 0), convar("waterleveler_yaw", 0), convar("waterleveler_roll", 0));
+        local points, shapeKey, faces, hullMins, hullMaxs, shapeSurface = readShape(shapeCvar and shapeCvar:GetString() or "box", size, convar("waterleveler_pitch", 0), convar("waterleveler_yaw", 0), convar("waterleveler_roll", 0));
         local origin = (mins + maxs) * 0.5;
         if points then mins, maxs = origin + hullMins, origin + hullMaxs; end
         if WLWater.DrawVolume then
@@ -598,7 +598,7 @@ if CLIENT then
                 solid = solid,
                 color = previewFill,
                 faces = points and faces or nil,
-                surface = points and surface or nil,
+                surface = points and shapeSurface or nil,
                 origin = origin,
                 shapeKey = shapeKey,
             });
