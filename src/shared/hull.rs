@@ -11,9 +11,11 @@ pub(crate) const MAX_HULL_POINTS: usize = 256;
 /// Points this close (in units) to a plane are on it.
 const ON_PLANE: f64 = 1e-3;
 
+#[cfg(any(feature = "server", test))]
 /// A face whose normal points up by more than this is a candidate for the water's surface.
 const UP_MIN: f32 = 1e-3;
 
+#[cfg(any(feature = "server", test))]
 /// Slack (in units) when working out the corners of a piece of a hull: the planes are `f32`.
 const PIECE_SLACK: f64 = 0.05;
 
@@ -48,6 +50,7 @@ fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
     a[2].mul_add(b[2], a[1].mul_add(b[1], a[0] * b[0]))
 }
 
+#[cfg(any(feature = "server", test))]
 fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
     [
         a[1].mul_add(b[2], -(a[2] * b[1])),
@@ -56,6 +59,7 @@ fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
     ]
 }
 
+#[cfg(any(feature = "server", test))]
 /// The corners of the convex shape `normal . p <= dist` for every plane: every point where
 /// three planes meet that no plane cuts off.
 fn corners_of(planes: &[([f64; 3], f64)]) -> Vec<[f64; 3]> {
@@ -266,6 +270,7 @@ impl Hull {
         Self::surface_of(&planes)
     }
 
+    #[cfg(any(feature = "server", test))]
     /// The height of the hull's top above `(x, y)`: the lowest of its upward-facing planes
     /// there. Only meaningful for a point inside the hull; `None` if no face points up.
     pub(crate) fn top_at(&self, x: f32, y: f32) -> Option<f32> {
@@ -276,6 +281,7 @@ impl Hull {
             .reduce(f32::min)
     }
 
+    #[cfg(any(feature = "server", test))]
     /// The hull split into pieces that each have one upward-facing face, so one surface plane
     /// is the water's surface everywhere in the piece: the part of the hull straight below each
     /// upward-facing face. Each piece is its corners and its surface plane. A hull with one
@@ -296,7 +302,12 @@ impl Hull {
         let hull_planes: Vec<([f64; 3], f64)> = self
             .planes
             .iter()
-            .map(|p| ([f64::from(p[0]), f64::from(p[1]), f64::from(p[2])], f64::from(p[3])))
+            .map(|p| {
+                (
+                    [f64::from(p[0]), f64::from(p[1]), f64::from(p[2])],
+                    f64::from(p[3]),
+                )
+            })
             .collect();
         let mut pieces = Vec::new();
         for i in up {
