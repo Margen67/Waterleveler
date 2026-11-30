@@ -12,7 +12,7 @@ CreateConVar("waterleveler_hullphys", "0", FCVAR_NONE, "How a hull's fluid objec
 ---@class Entity
 ---@field WLHalf Vector
 ---@field WLPoints Vector[]?
----@field WLPhysMode integer?
+---@field WLPhysMode number?
 ---@field WLSurface number[]?
 ---@field WLLiquid string
 ---@field WLVolumeId integer
