@@ -23,6 +23,9 @@ bitflags::bitflags! {
     }
 }
 
+/// How far outside a volume a point may be and still count as inside it (units).
+pub(crate) const POINT_TOLERANCE: f32 = 0.01;
+
 pub(crate) const MAX_VOLUMES: usize = 256;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -365,6 +368,27 @@ impl VolumeList {
     pub(crate) fn may_contain(&self, p: [f32; 3]) -> bool {
         self.bounds
             .is_some_and(|(lo, hi)| (0..3).all(|i| p[i] >= lo[i] && p[i] <= hi[i]))
+    }
+
+    /// The contents at `p`, where a point within `POINT_TOLERANCE` of a face counts as inside.
+    /// The engine asks about points that lie on a surface (a bullet's impact on the floor a
+    /// volume rests on); float rounding puts about half of them a hair outside the volume.
+    pub(crate) fn contents_near(&self, p: [f32; 3]) -> Contents {
+        let exact = self.contents_at(p);
+        if !exact.is_empty() {
+            return exact;
+        }
+        for axis in 0..3 {
+            for sign in [-1.0, 1.0] {
+                let mut nudged = p;
+                nudged[axis] += sign * POINT_TOLERANCE;
+                let found = self.contents_at(nudged);
+                if !found.is_empty() {
+                    return found;
+                }
+            }
+        }
+        Contents::empty()
     }
 
     /// True if `p` is inside the box around every volume grown by `margin` (the debug log

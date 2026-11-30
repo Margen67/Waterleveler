@@ -51,6 +51,13 @@ do
             end
 
             if not made then return print("[waterleveler] fluid: the hull is not a valid physics shape"); end
+
+            -- PhysicsInitBox makes the entity a vphysics one; the convex functions leave it with
+            -- no solid type and no move type (the fluid then does not float props).
+            if mode ~= 2 then
+                self:SetSolid(SOLID_VPHYSICS);
+                self:SetMoveType(MOVETYPE_VPHYSICS);
+            end
         else
             self:PhysicsInitBox(-h, h);
         end
@@ -60,6 +67,8 @@ do
         -- The density (and so how high props float) comes from this material:
         -- "water" is what a map's water brush uses, "slime" is the slime one.
         phys:SetMaterial(self.WLLiquid or "water");
+        -- A box's mass is its volume / 100 (what PhysicsInitBox gives it); a convex starts at 1.
+        if self.WLPoints then phys:SetMass(math.Clamp(phys:GetVolume() / 100, 1, 50000)); end
         if self.WLPhysMode == 4 and phys.SetContents then phys:SetContents(MASK_WATER); end
         phys:EnableMotion(false);
         -- Invisible, no shadow, and not solid to players (the engine's
