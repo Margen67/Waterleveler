@@ -79,3 +79,71 @@ function WLWater.Placement(tr, size, offset)
     end
     return mins, maxs, center;
 end
+
+--- The tool's preset shapes.
+WLWater.Shapes = {"box", "triangle"};
+local lastShape = {
+    key = ""
+};
+
+--- A preset shape of `size` (Vector) turned by `yaw` degrees about the vertical axis, around the
+--- origin: "box", or "triangle" (a triangular prism: the box's low edge is the base and the
+--- apex is the middle of the opposite edge, seen from above).
+--- Returns points (the corners, Vectors), faces (the corners of each face, counter-clockwise seen
+--- from outside), mins and maxs (the box around it), or nil, err. The result is reused while the
+--- arguments stay the same, so it must not be changed.
+---@param shape string
+---@param size Vector
+---@param yaw number
+---@return Vector[]?, Vector[][]|string, Vector?, Vector?
+function WLWater.ShapeHull(shape, size, yaw)
+    local key = ("%s|%.3f|%.3f|%.3f|%.3f"):format(shape, size.x, size.y, size.z, yaw);
+    if lastShape.key == key then return lastShape.points, lastShape.faces, lastShape.mins, lastShape.maxs; end
+    local hx, hy, hz = size.x * 0.5, size.y * 0.5, size.z * 0.5;
+    local base;
+    if shape == "box" then
+        base = {{-hx, -hy}, {hx, -hy}, {hx, hy}, {-hx, hy}};
+    elseif shape == "triangle" then
+        base = {{-hx, -hy}, {hx, -hy}, {0, hy}};
+    else
+        return nil, "unknown shape " .. tostring(shape);
+    end
+
+    local rad = math.rad(yaw);
+    local c, sn = math.cos(rad), math.sin(rad);
+    local low, high = {}, {};
+    local points = {};
+    for i, p in ipairs(base) do
+        local x, y = p[1] * c - p[2] * sn, p[1] * sn + p[2] * c;
+        low[i], high[i] = Vector(x, y, -hz), Vector(x, y, hz);
+        points[#points + 1] = low[i];
+        points[#points + 1] = high[i];
+    end
+
+    local count = #base;
+    local faces = {{}, {}};
+    for i = count, 1, -1 do
+        faces[1][#faces[1] + 1] = low[i]; -- the bottom, seen from below
+    end
+
+    for i = 1, count do
+        faces[2][i] = high[i];
+        local j = i % count + 1;
+        faces[#faces + 1] = {low[i], low[j], high[j], high[i]};
+    end
+
+    local mins, maxs = Vector(points[1]), Vector(points[1]);
+    for _, p in ipairs(points) do
+        mins = Vector(math.min(mins.x, p.x), math.min(mins.y, p.y), math.min(mins.z, p.z));
+        maxs = Vector(math.max(maxs.x, p.x), math.max(maxs.y, p.y), math.max(maxs.z, p.z));
+    end
+
+    lastShape = {
+        key = key,
+        points = points,
+        faces = faces,
+        mins = mins,
+        maxs = maxs
+    };
+    return points, faces, mins, maxs;
+end

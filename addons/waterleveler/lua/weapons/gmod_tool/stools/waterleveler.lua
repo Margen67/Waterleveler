@@ -9,6 +9,8 @@ cleanup.Register("waterleveler");
 TOOL.Category = "Construction";
 TOOL.Name = "#tool.waterleveler.name";
 TOOL.ClientConVar = {
+    shape = "box", -- "box" or "triangle" (WLWater.Shapes)
+    yaw = "0", -- degrees, turns the shape about the vertical axis
     sizex = "128",
     sizey = "128",
     sizez = "128",
@@ -51,6 +53,7 @@ local maxFluid, maxCurrent = 10, 1000;
 -- otherwise create them without limits.)
 if CLIENT then
     local limits = {
+        yaw = {0, -180, 180},
         sizex = {128, minSize, maxSize},
         sizey = {128, minSize, maxSize},
         sizez = {128, minSize, maxSize},
@@ -89,6 +92,17 @@ end
 local function readOffset(get, size)
     local max = math.max(size.x, size.y, size.z);
     return Vector(math.Clamp(get("offsetx"), -max, max), math.Clamp(get("offsety"), -max, max), math.Clamp(get("offsetz"), -max, max));
+end
+
+-- The shape's points around the origin (nil for an axis-aligned box, which needs none), and
+-- the key that changes when the shape does.
+local function readShape(shape, size, yaw)
+    shape = tostring(shape):lower();
+    if shape ~= "triangle" then shape = "box"; end
+    yaw = math.Clamp(yaw, -180, 180);
+    if shape == "box" and yaw == 0 then return nil, "box"; end
+    local points, faces, mins, maxs = WLWater.ShapeHull(shape, size, yaw);
+    return points, shape .. "|" .. yaw, faces, mins, maxs;
 end
 
 -- The colour stored in the convars <prefix>_r, _g, _b and _a.
@@ -161,7 +175,8 @@ function TOOL:LeftClick(trace)
 
     local size = readSize(get);
     local mins, maxs = WLWater.Placement(trace, size, readOffset(get, size));
-    local id, err = WLWater.Spawn(ply, mins, maxs, {
+    local localPoints = readShape(self:GetClientInfo("shape"), size, get("yaw"));
+    local opts = {
         liquid = self:GetClientInfo("liquid"):lower() == "slime" and "slime" or "water",
         fluid = self:GetClientNumber("fluid", 1) ~= 0,
         fluidOptions = {
@@ -179,7 +194,20 @@ function TOOL:LeftClick(trace)
         color = readColor(get, "color"),
         outline = self:GetClientNumber("outline", 0) ~= 0,
         outlineColor = readColor(get, "outline"),
-    });
+    };
+
+    local id, err;
+    if localPoints then
+        local centre = (mins + maxs) * 0.5;
+        local points = {};
+        for i, p in ipairs(localPoints) do
+            points[i] = p + centre;
+        end
+
+        id, err = WLWater.SpawnHull(ply, points, opts);
+    else
+        id, err = WLWater.Spawn(ply, mins, maxs, opts);
+    end
 
     if not id then
         ply:ChatPrint("[waterleveler] could not create the volume: " .. tostring(err));
@@ -250,6 +278,26 @@ if CLIENT then
             end
         end
 
+        -- The shape: a full row like Liquid.
+        local shapeRow = vgui.Create("DPanel");
+        shapeRow:SetPaintBackground(false);
+        shapeRow:SetTall(controlHeight);
+        local shapeLabel = vgui.Create("DLabel", shapeRow);
+        shapeLabel:SetText("Shape");
+        shapeLabel:SetDark(true);
+        shapeLabel:Dock(LEFT);
+        shapeLabel:SetWide(100);
+        local shape = vgui.Create("DComboBox", shapeRow);
+        shape:Dock(FILL);
+        shape:SetSortItems(false);
+        local shapeNow = GetConVar("waterleveler_shape");
+        local isTriangle = shapeNow and shapeNow:GetString() == "triangle";
+        shape:AddChoice("Box", "box", not isTriangle);
+        shape:AddChoice("Triangle", "triangle", isTriangle);
+        ---@diagnostic disable-next-line: inject-field
+        shape.OnSelect = function(_, _, _, data) RunConsoleCommand("waterleveler_shape", data); end;
+        panel:AddItem(shapeRow);
+        numSlider("Yaw (degrees)", "waterleveler_yaw", -180, 180, 0);
         -- Sets all three axes at once.
         local all = numSlider("All axes", "", minSize, maxSize, 0);
         all:SetValue(math.max(GetConVar("waterleveler_sizex"):GetFloat(), GetConVar("waterleveler_sizey"):GetFloat(), GetConVar("waterleveler_sizez"):GetFloat()));
@@ -433,6 +481,7 @@ if CLIENT then
 
             all:SetValue(tonumber(defaults.sizex) or 128);
             liquid:ChooseOptionID(1);
+            shape:ChooseOptionID(1);
         end;
 
         for _, convar in ipairs({"material", "outline", "fluid"}) do
@@ -521,6 +570,12 @@ if CLIENT then
         if not tr.Hit or holdingProp(ply, tr) then return; end
         local size = readSize(function(name) return convar("waterleveler_" .. name, 128); end);
         local mins, maxs = WLWater.Placement(tr, size, readOffset(function(name) return convar("waterleveler_" .. name, 0); end, size));
+        -- A shape other than an upright box: its faces (around the origin) and the box around it.
+        local shapeCvar = handle("waterleveler_shape");
+        local points, shapeKey, faces, hullMins, hullMaxs = readShape(shapeCvar and shapeCvar:GetString() or "box", size, convar("waterleveler_yaw", 0));
+        local origin = (mins + maxs) * 0.5;
+        if points then mins, maxs = origin + hullMins, origin + hullMaxs; end
+
         if WLWater.DrawVolume then
             local function str(name, default)
                 local cv = handle(name);
@@ -537,12 +592,15 @@ if CLIENT then
                 beneath = convar("waterleveler_beneath", 0) ~= 0,
                 solid = solid,
                 color = previewFill,
+                faces = points and faces or nil,
+                origin = origin,
+                shapeKey = shapeKey,
             });
         end
 
         -- The guide outline uses the outline color picker's color: hidden by whatever is in front of
         -- it, with a fainter copy (a quarter of the opacity) showing through everything.
         previewOutline.r, previewOutline.g, previewOutline.b, previewOutline.a = convar("waterleveler_outline_r", 90), convar("waterleveler_outline_g", 190), convar("waterleveler_outline_b", 255), convar("waterleveler_outline_a", 255);
-        if WLWater.DrawOutline then WLWater.DrawOutline(mins, maxs, previewOutline); end
+        if WLWater.DrawOutline then WLWater.DrawOutline(mins, maxs, previewOutline, points and faces or nil, hullMins, shapeKey); end
     end);
 end
