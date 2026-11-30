@@ -424,7 +424,8 @@ pub(crate) static NEXT_VOLUME_ID: std::sync::atomic::AtomicU32 =
 
 pub(crate) static VOLUME_HITS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 /// Every point query the hook has seen, answered with water or not.
-pub(crate) static CONTENTS_CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+pub(crate) static CONTENTS_CALLS: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(0);
 
 /// The volumes, locked for reading or editing. If the list was changed, the new copy is
 /// published for the hooks when this is released.
