@@ -372,6 +372,7 @@ concommand.Add("waterleveler_debug", function(caller, _, args)
     if on then
         status();
         waterleveler.SetDebug(1);
+        if IsValid(ply) then ply:ConCommand("waterleveler_client_debug 1"); end
         timer.Create("wl_debug", 0.25, 0, function()
             local lines = waterleveler.TakeDebugLog();
             if lines ~= "" then print(lines); end
@@ -380,6 +381,7 @@ concommand.Add("waterleveler_debug", function(caller, _, args)
         print("[waterleveler] debug log on: every water trace near a volume, every small hull trace (shotgun pellets) and every point just outside one is printed (waterleveler_debug 0 stops it)");
     else
         waterleveler.SetDebug(0);
+        if IsValid(ply) then ply:ConCommand("waterleveler_client_debug 0"); end
         timer.Remove("wl_debug");
         local lines = waterleveler.TakeDebugLog();
         if lines ~= "" then print(lines); end

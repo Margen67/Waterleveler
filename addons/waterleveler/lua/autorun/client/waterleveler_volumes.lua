@@ -1224,6 +1224,25 @@ concommand.Add("waterleveler_client_status", function()
     print("[waterleveler] " .. describe());
 end);
 
+concommand.Add("waterleveler_client_debug", function(_, _, args)
+    if not waterlevelercore then return print("[waterleveler] client module not loaded"); end
+    if args[1] == "0" then
+        waterlevelercore.SetDebug(0);
+        timer.Remove("wl_client_debug");
+        local lines = waterlevelercore.TakeDebugLog();
+        if lines ~= "" then print("[client]\n" .. lines); end
+        return print("[waterleveler] client debug log off");
+    end
+
+    waterlevelercore.SetDebug(1);
+    timer.Create("wl_client_debug", 0.25, 0, function()
+        local lines = waterlevelercore.TakeDebugLog();
+        if lines ~= "" then print("[client]\n" .. lines); end
+    end);
+
+    print("[waterleveler] client debug log on: point queries just outside or inside a volume are printed (waterleveler_client_debug 0 stops it)");
+end);
+
 local watching, lastContents, lastTraces = false, 0, 0;
 concommand.Add("waterleveler_watch", function(_, _, args)
     watching = args[1] ~= nil and args[1] ~= "0" or args[1] == nil and not watching;
