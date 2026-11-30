@@ -885,7 +885,7 @@ local function buildHullOutlineMesh(bx, r, g, b, a)
     mesh.Begin(m, MATERIAL_LINES, #edges);
     for _, e in ipairs(edges) do
         for _, p in ipairs(e) do
-            mesh.Position(p - bx.mins);
+            mesh.Position(p - (bx.faceOrigin or bx.mins));
             mesh.Color(r, g, b, a);
             mesh.AdvanceVertex();
         end
@@ -906,9 +906,10 @@ local function drawLines(bx, c, ignoreZ, slot)
     end
 
     local lines = sets[slot];
-    if not lines or lines.kx ~= kx or lines.ky ~= ky or lines.kz ~= kz or lines.r ~= r or lines.g ~= g or lines.b ~= b or lines.a ~= a then
+    if not lines or lines.shapeKey ~= bx.shapeKey or lines.kx ~= kx or lines.ky ~= ky or lines.kz ~= kz or lines.r ~= r or lines.g ~= g or lines.b ~= b or lines.a ~= a then
         if lines and lines.mesh and lines.mesh.Destroy then lines.mesh:Destroy(); end
         lines = {
+            shapeKey = bx.shapeKey,
             kx = kx,
             ky = ky,
             kz = kz,
@@ -1090,12 +1091,16 @@ drawFill = function(bx, fill)
     local owner = bx;
     local moved = false;
     if not bx.persist then
-        local centre = (bx.mins + bx.maxs) * 0.5;
+        -- A shape's faces are around its own origin, which is not always the middle of its box.
+        local centre = bx.origin or (bx.mins + bx.maxs) * 0.5;
         owner = preview;
         owner.mins = bx.mins - centre;
         owner.maxs = bx.maxs - centre;
         owner.material = bx.material;
         owner.beneath = bx.beneath;
+        owner.faces = bx.faces;
+        owner.surface = bx.faces and {0, 0, 1, owner.maxs.z} or nil;
+        owner.shapeKey = bx.shapeKey;
         previewMatrix:SetTranslation(centre);
         cam.PushModelMatrix(previewMatrix);
         moved = true;
@@ -1115,13 +1120,14 @@ drawFill = function(bx, fill)
     local material, beneath = owner.material or "", owner.beneath ~= false;
     if fill then material = ""; end
     local built = owner.built;
-    if not built or built.material ~= material or built.pack ~= pack or built.beneath ~= beneath or built.sizeX ~= sizeX or built.sizeY ~= sizeY or built.sizeZ ~= sizeZ then
+    if not built or built.material ~= material or built.pack ~= pack or built.beneath ~= beneath or built.shapeKey ~= owner.shapeKey or built.sizeX ~= sizeX or built.sizeY ~= sizeY or built.sizeZ ~= sizeZ then
         destroyBuilt(owner);
         local list = owner.faces and hullMeshes(owner, top, body) or boxMeshes(owner, top, body);
         owner.built = {
             material = material,
             pack = pack,
             beneath = beneath,
+            shapeKey = owner.shapeKey,
             sizeX = sizeX,
             sizeY = sizeY,
             sizeZ = sizeZ,
@@ -1150,8 +1156,9 @@ local guideBox = {
     maxs = vector_origin
 };
 
-WLWater.DrawOutline = function(mins, maxs, c)
+WLWater.DrawOutline = function(mins, maxs, c, faces, faceOrigin, shapeKey)
     guideBox.mins, guideBox.maxs = mins, maxs;
+    guideBox.faces, guideBox.faceOrigin, guideBox.shapeKey = faces, faceOrigin, shapeKey;
     drawOutline(guideBox, c, false, true);
 end;
 
