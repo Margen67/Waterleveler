@@ -64,6 +64,14 @@ pub(crate) unsafe fn hook_get_point_contents(
                     }
                 }
             }
+            if DEBUG.load(Ordering::Relaxed) && LOG_NEXT_POINTS.with(Cell::get) > 0 {
+                LOG_NEXT_POINTS.with(|c| c.set(c.get() - 1));
+                debug_log(format!(
+                    "point query after a hull trace: ({:.4}, {:.4}, {:.4}) -> {}",
+                    p[0], p[1], p[2],
+                    if inside.is_empty() { "not water" } else { "water" }
+                ));
+            }
             if DEBUG.load(Ordering::Relaxed) {
                 if let Some(end) = LAST_REWRITE.with(Cell::get) {
                     let gap = (0..3).map(|i| (p[i] - end[i]).powi(2)).sum::<f32>().sqrt();
@@ -787,6 +795,9 @@ thread_local! {
     /// The last small-hull trace that hit something near a volume: (its end point, the
     /// point where the bullet's own line reaches the surface the hull stopped at).
     static LAST_HULL: Cell<Option<([f32; 3], [f32; 3])>> = const { Cell::new(None) };
+
+    /// Debugging: how many of the next point queries to log after a small-hull trace.
+    static LOG_NEXT_POINTS: Cell<u8> = const { Cell::new(0) };
 }
 
 /// Where the centre line of a hull trace reaches the surface the hull stopped at. The
@@ -847,6 +858,7 @@ pub(crate) unsafe fn note_small_hull(ray: *const u8, mask: u32, trace: *const u8
             HULL_PENDING.store(true, Ordering::Relaxed);
         }
         if DEBUG.load(Ordering::Relaxed) {
+            LOG_NEXT_POINTS.with(|c| c.set(6));
             debug_log(format!(
                 "hull trace mask {mask:#x} from ({:.3}, {:.3}, {:.3}) by ({:.3}, {:.3}, {:.3}) extents ({:.1}, {:.1}, {:.1}): fraction {fraction:.5} entity {ent:#x}, end ({:.3}, {:.3}, {:.3})",
                 r.start[0], r.start[1], r.start[2], delta[0], delta[1], delta[2],
