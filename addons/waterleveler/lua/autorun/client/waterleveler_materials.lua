@@ -216,10 +216,12 @@ function WLWater.OpenMaterialPicker(current, onPick)
     ---@diagnostic disable-next-line: inject-field
     showAllBox.PerformLayout = function(self)
         local h = self:GetTall();
-        self.Button:SetSize(15, 15);
-        self.Button:SetPos(0, (h - 15) / 2);
-        self.Label:SizeToContents();
-        self.Label:SetPos(15 + boxGap, (h - self.Label:GetTall()) / 2);
+        ---@type Panel
+        local box, label = self["Button"], self["Label"];
+        box:SetSize(15, 15);
+        box:SetPos(0, (h - 15) / 2);
+        label:SizeToContents();
+        label:SetPos(15 + boxGap, (h - label:GetTall()) / 2);
     end;
     local search = vgui.Create("DTextEntry", bar);
     search:Dock(FILL);
