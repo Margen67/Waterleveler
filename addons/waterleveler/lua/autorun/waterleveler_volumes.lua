@@ -44,7 +44,6 @@ end
 
 --- Alpha of a solid-colour fill by default, and of the debug view's fill.
 WLWater.FillAlpha = 110;
-
 --- Alpha of a liquid's solid colour by default (slime is far more opaque than water).
 function WLWater.LiquidAlpha(liquid)
     if tostring(liquid or ""):lower() == "slime" then return 210; end
@@ -66,6 +65,7 @@ function WLWater.DefaultMaterial(liquid)
     if tostring(liquid or ""):lower() == "slime" then return "nature/water_movingplane_dx70"; end
     return "nature/water_movingplane";
 end
+
 --- Where a volume of `size` (Vector) goes for the trace `tr`: it rests against the surface the
 --- trace hit (floor, wall or ceiling), then moves by `offset` (a Vector, optional).
 --- Returns mins, maxs, center. Shared by the tool's preview (client) and the spawn (server).
