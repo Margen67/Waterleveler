@@ -332,6 +332,47 @@ pub(crate) unsafe fn l_add_hull_group(l: State) -> i32 {
     }
 }
 
+/// waterleveler.GroupFaces({points, points, ...}) -> { {x1, y1, z1, x2, ...}, ... } | nil, err
+/// The outer faces of a group of hulls (see `AddHullGroup`) without adding anything: what the
+/// tool's preview draws.
+#[gmod::lua_function]
+pub(crate) unsafe fn l_group_faces(l: State) -> i32 {
+    unsafe {
+        if l.lua_type(1) != LUA_TTABLE {
+            return fail(l, "GroupFaces needs a table of tables of numbers");
+        }
+        let count = l.len(1).max(0) as usize;
+        if count == 0 || count > MAX_GROUP_HULLS {
+            return fail(l, "a group has 1 to 32 hulls");
+        }
+        let mut built = Vec::with_capacity(count);
+        for i in 0..count {
+            l.raw_geti(1, i as i32 + 1);
+            let points = read_points(l, -1, "GroupFaces");
+            l.set_top(-2);
+            let points = match points {
+                Ok(points) => points,
+                Err(msg) => return fail(l, &msg),
+            };
+            match Hull::from_points(&points) {
+                Ok((hull, _, _)) => built.push(hull),
+                Err(msg) => return fail(l, msg),
+            }
+        }
+        let faces = Hull::group_faces(&built.iter().collect::<Vec<_>>());
+        l.create_table(faces.len() as i32, 0);
+        for (n, face) in faces.iter().enumerate() {
+            l.create_table(face.len() as i32 * 3, 0);
+            for (i, c) in face.iter().flatten().enumerate() {
+                l.push_number(f64::from(*c));
+                l.raw_seti(-2, i as i32 + 1);
+            }
+            l.raw_seti(-2, n as i32 + 1);
+        }
+        1
+    }
+}
+
 /// The hulls of the volume entries with this id (one for a hull volume, several for a group).
 fn hulls_of(id: u32) -> Vec<Arc<Hull>> {
     volumes()

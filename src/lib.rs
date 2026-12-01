@@ -131,16 +131,13 @@ compile_error!("waterlevelercore supports x86-64 Windows and x86-64 Linux only")
 /// Set once the Lua API is loaded: `gmod13_close` must not touch it otherwise.
 static LUA_LOADED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// Loads the Lua API (`gmod`'s own lookup is fine on Windows).
-#[cfg(not(target_os = "linux"))]
-#[allow(clippy::unnecessary_wraps)] // same signature as the Linux one, which can fail
+/// Loads the Lua API: `gmod` finds the game's `lua_shared` itself. Its lookup panics when it
+/// finds none; that is returned as an error instead.
 unsafe fn load_lua_shared() -> Result<(), String> {
-    unsafe { gmod::lua::load() };
-    Ok(())
+    std::panic::catch_unwind(|| unsafe { gmod::lua::load() })
+        .map_err(|_| "lua_shared could not be found".to_string())
 }
 
-#[cfg(target_os = "linux")]
-use shared::os::load_lua_shared;
 use std::sync::atomic::Ordering;
 
 /// The module's entry point.

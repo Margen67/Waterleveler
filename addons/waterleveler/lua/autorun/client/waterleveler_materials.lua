@@ -210,8 +210,17 @@ function WLWater.OpenMaterialPicker(current, onPick)
     showAllBox:SetText("Show all");
     showAllBox:SetTextColor(color_black);
     surface.SetFont("DermaDefault");
-    -- The box (15), the gap (10) and the text: SizeToContents leaves room beyond it.
-    showAllBox:SetWide(25 + surface.GetTextSize("Show all"));
+    -- The box (15), a small gap and the text, with no room beyond it.
+    local boxGap = 3;
+    showAllBox:SetWide(15 + boxGap + surface.GetTextSize("Show all"));
+    ---@diagnostic disable-next-line: inject-field
+    showAllBox.PerformLayout = function(self)
+        local h = self:GetTall();
+        self.Button:SetSize(15, 15);
+        self.Button:SetPos(0, (h - 15) / 2);
+        self.Label:SizeToContents();
+        self.Label:SetPos(15 + boxGap, (h - self.Label:GetTall()) / 2);
+    end;
     local search = vgui.Create("DTextEntry", bar);
     search:Dock(FILL);
     search:DockMargin(4, 0, 0, 0);
@@ -342,17 +351,14 @@ function WLWater.OpenMaterialPicker(current, onPick)
             };
         end
 
-        -- Not while searching: the solid colour, the usual materials and "Nothing".
+        -- Not while searching: "Nothing", the solid colour and the usual materials.
         local pinned = {};
         if text == "" then
+            add("", "Nothing", "none");
             add(solidName, solidName, "solid");
             for _, name in ipairs(WLWater.PinnedMaterials(kind)) do
                 pinned[name:lower()] = true;
-                if name == "" then
-                    add("", "Nothing", "none");
-                else
-                    add(name, name, "material");
-                end
+                add(name, name, "material");
             end
         end
 
