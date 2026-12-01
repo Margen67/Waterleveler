@@ -534,7 +534,6 @@ concommand.Add("waterleveler_testhull", function(caller, _, args)
             material = "nature/water_movingplane",
             outline = true
         });
-
         return print(id and "[waterleveler] group volume #" .. id or "[waterleveler] group failed: " .. tostring(err));
     end
 
