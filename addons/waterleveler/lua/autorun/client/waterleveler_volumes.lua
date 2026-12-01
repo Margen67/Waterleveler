@@ -38,14 +38,18 @@ local function readBox()
         outline = net.ReadBool()
     };
 
-    if net.ReadBool() then
-        -- A hull: its corners (the box above is the box around it).
-        local flat = {};
-        for i = 1, net.ReadUInt(9) * 3 do
-            flat[i] = net.ReadFloat();
-        end
+    local hullCount = net.ReadUInt(6);
+    if hullCount > 0 then
+        -- A hull, or a group of them: the corners of each (the box above is the box around them).
+        b.flats = {};
+        for h = 1, hullCount do
+            local flat = {};
+            for i = 1, net.ReadUInt(9) * 3 do
+                flat[i] = net.ReadFloat();
+            end
 
-        b.flat = flat;
+            b.flats[h] = flat;
+        end
     end
 
     b.color = Color(net.ReadUInt(8), net.ReadUInt(8), net.ReadUInt(8), net.ReadUInt(8));
@@ -57,7 +61,13 @@ end
 -- gives back the faces that are drawn. Without the module a hull is not drawn at all.
 local function makeHull(b)
     if not waterlevelercore then return; end
-    local id, nx, ny, nz, d = waterlevelercore.AddHull(b.flat, b.liquid);
+    local id, nx, ny, nz, d;
+    if #b.flats == 1 then
+        id, nx, ny, nz, d = waterlevelercore.AddHull(b.flats[1], b.liquid);
+    else
+        id, nx, ny, nz, d = waterlevelercore.AddHullGroup(b.flats, b.liquid);
+    end
+
     if not id then return print("[waterleveler] hull volume refused: " .. tostring(nx)); end
     b.moduleId = id;
     b.surface = {nx, ny, nz, d};
@@ -90,7 +100,7 @@ net.Receive("wl_volumes", function()
             if byId[b.id] then removeVolumeEntity(byId[b.id]); end
             boxes[#boxes + 1] = b;
             byId[b.id] = b;
-            if b.flat then
+            if b.flats then
                 makeHull(b);
             elseif waterlevelercore then
                 b.moduleId = waterlevelercore.AddVolume(b.mins.x, b.mins.y, b.mins.z, b.maxs.x, b.maxs.y, b.maxs.z, b.liquid);
@@ -691,12 +701,13 @@ end
 -- The faces of a hull volume like boxFaces: sides first, the surface (the face the engine treats
 -- as the water's surface) last so it blends over them.
 local function hullFaces(bx, top, body)
-    local sn, sd = Vector(bx.surface[1], bx.surface[2], bx.surface[3]), bx.surface[4];
+    local sn = Vector(bx.surface[1], bx.surface[2], bx.surface[3]);
     local sides, surface = {}, {};
     local centre, count = Vector(), 0;
     for _, corners in ipairs(bx.faces) do
         local n = (corners[2] - corners[1]):Cross(corners[3] - corners[1]):GetNormalized();
-        local isSurface = n:Dot(sn) > 0.99999 and math.abs(n:Dot(corners[1]) - sd) < 0.05;
+        -- Any face that faces the way the surface does: a group's faces are at several heights.
+        local isSurface = n:Dot(sn) > 0.99999;
         local list = isSurface and surface or sides;
         list[#list + 1] = {
             entry = isSurface and top or body,
@@ -862,17 +873,37 @@ local function buildHullOutlineMesh(bx, r, g, b, a)
     end
 
     for _, corners in ipairs(bx.faces) do
+        local normal = (corners[2] - corners[1]):Cross(corners[3] - corners[1]):GetNormalized();
         for i, p in ipairs(corners) do
             local q = corners[i % #corners + 1];
             local k1, k2 = key(p), key(q);
             local both = k1 < k2 and k1 .. "|" .. k2 or k2 .. "|" .. k1;
-            if not seen[both] then
-                seen[both] = true;
-                edges[#edges + 1] = {p, q};
+            local edge = seen[both];
+            if not edge then
+                edge = {
+                    p = p,
+                    q = q,
+                    normal = normal,
+                    crease = false
+                };
+
+                seen[both] = edge;
+                edges[#edges + 1] = edge;
+            elseif edge.normal:Dot(normal) < 0.9999 then
+                edge.crease = true; -- two faces that are not one flat face (a group's pieces are)
             end
+
+            edge.count = (edge.count or 0) + 1;
         end
     end
 
+    -- An edge between two faces of the same plane is a seam, not part of the shape.
+    local shown = {};
+    for _, e in ipairs(edges) do
+        if e.count == 1 or e.crease then shown[#shown + 1] = {e.p, e.q}; end
+    end
+
+    edges = shown;
     local m = Mesh(solidMaterial);
     mesh.Begin(m, MATERIAL_LINES, #edges);
     for _, e in ipairs(edges) do
@@ -1023,7 +1054,7 @@ end
 
 local drawFill;
 local function drawVolume(bx)
-    if bx.flat and not bx.faces then -- a hull without the client module
+    if bx.flats and not bx.faces then -- a hull without the client module
         return;
     end
 

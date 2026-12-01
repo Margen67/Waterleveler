@@ -623,3 +623,94 @@ fn a_diamond_is_pieces_that_cover_it() {
         assert!(Hull::from_points(corners).is_ok());
     }
 }
+
+fn box_hull(lo: [f32; 3], hi: [f32; 3]) -> Hull {
+    Hull::from_points(&corners(lo, hi)).unwrap().0
+}
+
+fn total_area(faces: &[Vec<[f32; 3]>]) -> f32 {
+    faces
+        .iter()
+        .map(|f| {
+            let a = area_vector(f);
+            0.5 * (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).sqrt()
+        })
+        .sum()
+}
+
+#[test]
+fn an_l_made_of_two_boxes_has_no_joint_faces() {
+    // 20 x 10 x 10 and 10 x 10 x 10 beside it, touching along x = 10..: an L seen from above.
+    let a = box_hull([0.0, 0.0, 0.0], [10.0, 20.0, 10.0]);
+    let b = box_hull([10.0, 0.0, 0.0], [20.0, 10.0, 10.0]);
+    let faces = Hull::group_faces(&[&a, &b]);
+    // The L's surface: top and bottom 300 each (an L of 3 squares of 100), the sides are the
+    // 8 edges of the outline: perimeter 80 x height 10.
+    let expected = 300.0 * 2.0 + 80.0 * 10.0;
+    assert!(
+        (total_area(&faces) - expected).abs() < 2.0,
+        "{} vs {expected}",
+        total_area(&faces)
+    );
+}
+
+#[test]
+fn stacked_boxes_with_the_same_footprint_are_one_box() {
+    let a = box_hull([0.0; 3], [10.0, 10.0, 10.0]);
+    let b = box_hull([0.0, 0.0, 10.0], [10.0, 10.0, 20.0]);
+    let faces = Hull::group_faces(&[&a, &b]);
+    let expected = 2.0 * 100.0 + 4.0 * 200.0;
+    assert!((total_area(&faces) - expected).abs() < 2.0);
+}
+
+#[test]
+fn overlapping_boxes_keep_the_outside_only() {
+    let a = box_hull([0.0; 3], [10.0; 3]);
+    let b = box_hull([5.0, 0.0, 0.0], [15.0, 10.0, 10.0]);
+    let faces = Hull::group_faces(&[&a, &b]);
+    // One 15 x 10 x 10 box.
+    let expected = 2.0 * 150.0 + 2.0 * 150.0 + 2.0 * 100.0;
+    assert!((total_area(&faces) - expected).abs() < 2.0);
+}
+
+#[test]
+fn flush_overlapping_tops_are_drawn_once() {
+    let a = box_hull([0.0; 3], [10.0; 3]);
+    let b = box_hull([0.0, 0.0, 0.0], [10.0, 10.0, 10.0]);
+    let faces = Hull::group_faces(&[&a, &b]);
+    // The same box twice: its six faces once (the earlier hull keeps what it shares).
+    assert!(
+        (total_area(&faces) - 600.0).abs() < 2.0,
+        "{}",
+        total_area(&faces)
+    );
+}
+
+#[test]
+fn a_group_is_inside_wherever_any_of_its_hulls_is() {
+    let a = box_hull([0.0, 0.0, 0.0], [10.0, 20.0, 10.0]);
+    let b = box_hull([10.0, 0.0, 0.0], [20.0, 10.0, 10.0]);
+    let vols: Vec<Volume> = [
+        (&a, [0.0, 0.0, 0.0], [10.0, 20.0, 10.0]),
+        (&b, [10.0, 0.0, 0.0], [20.0, 10.0, 10.0]),
+    ]
+    .iter()
+    .map(|(h, min, max)| Volume {
+        id: 1,
+        min: *min,
+        max: *max,
+        contents: Contents::WATER,
+        hull: Some(Arc::new((*h).clone())),
+    })
+    .collect();
+    let mut list = VolumeList::new();
+    for v in vols {
+        list.push(v);
+    }
+    assert!(list.contains([5.0, 15.0, 5.0]));
+    assert!(list.contains([15.0, 5.0, 5.0]));
+    // The notch of the L.
+    assert!(!list.contains([15.0, 15.0, 5.0]));
+    list.retain(|v| v.id != 1);
+    assert!(!list.contains([5.0, 15.0, 5.0]));
+}

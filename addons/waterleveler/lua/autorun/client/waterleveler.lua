@@ -35,14 +35,23 @@ local function withWaterOption(build, spawnname)
         ---@type DMenu
         local menu = dermaMenu(...);
         local addOption = menu.AddOption;
-        local added = false;
+        local copyOption, toolOption;
         menu.AddOption = function(self, name, ...)
             local option = addOption(self, name, ...);
-            if not added and isCopyOption(name) then
-                added = true;
-                addOption(self, "Use in water volume", function() useWithWaterTool(spawnname()); end):SetIcon("icon16/wrench.png");
-            end
+            if not copyOption and isCopyOption(name) then copyOption = option; end
+            if not toolOption and isstring(name) and name:lower():find("material tool", 1, true) then toolOption = option; end
             return option;
+        end;
+
+        -- Placed when the menu opens, once the options that decide where it goes are known: below
+        -- "Use with Material Tool" where the menu has it, otherwise below "Copy to clipboard".
+        local open = menu.Open;
+        menu.Open = function(self, ...)
+            local after = toolOption or copyOption;
+            local ours = addOption(self, "Use in water volume", function() useWithWaterTool(spawnname()); end);
+            ours:SetIcon("icon16/wrench.png");
+            if after and IsValid(after) then ours:MoveToAfter(after); end
+            return open(self, ...);
         end;
         return menu;
     end;

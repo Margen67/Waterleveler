@@ -50,6 +50,7 @@ pub(crate) unsafe fn open_client(l: State) -> i32 {
             set_fn(l, t, c"AddVolume", l_add_volume);
             set_fn(l, t, c"RemoveVolume", l_remove_volume);
             set_fn(l, t, c"AddHull", l_add_hull);
+            set_fn(l, t, c"AddHullGroup", l_add_hull_group);
             set_fn(l, t, c"HullFaces", l_hull_faces);
             set_fn(l, t, c"ClearVolumes", l_clear_volumes);
             set_fn(l, t, c"VolumeCount", l_volume_count);

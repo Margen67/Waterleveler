@@ -133,11 +133,12 @@ local function writeBox(id, b)
     net.WriteBool(b.beneath ~= false);
     net.WriteBool(b.solid);
     net.WriteBool(b.outline);
-    -- A hull's corners follow (the box above is the box around it).
-    net.WriteBool(b.points ~= nil);
-    if b.points then
-        net.WriteUInt(#b.points, 9);
-        for _, p in ipairs(b.points) do
+    -- The corners of a hull follow (the box above is the box around it): the number of hulls (0
+    -- for a box, more than one for a group), then each hull's corners.
+    net.WriteUInt(b.hulls and #b.hulls or 0, 6);
+    for _, points in ipairs(b.hulls or {}) do
+        net.WriteUInt(#points, 9);
+        for _, p in ipairs(points) do
             net.WriteFloat(p.x);
             net.WriteFloat(p.y);
             net.WriteFloat(p.z);
@@ -155,13 +156,21 @@ end
 -- A batch ends at batchSize volumes or when its hull points (12 bytes each) reach this many,
 -- so it stays well under the 64 KB net message limit.
 local batchPoints = 2000;
+local function pointCount(b)
+    local count = 0;
+    for _, points in ipairs(b.hulls or {}) do
+        count = count + #points;
+    end
+    return count;
+end
+
 local function sendAdded(ids, ply)
     local from = 1;
     while from <= #ids do
-        local to, points = from, #(boxes[ids[from]].points or {});
-        while to < #ids and to - from + 1 < batchSize and points + #(boxes[ids[to + 1]].points or {}) <= batchPoints do
+        local to, points = from, pointCount(boxes[ids[from]]);
+        while to < #ids and to - from + 1 < batchSize and points + pointCount(boxes[ids[to + 1]]) <= batchPoints do
             to = to + 1;
-            points = points + #(boxes[ids[to]].points or {});
+            points = points + pointCount(boxes[ids[to]]);
         end
 
         net.Start("wl_volumes");
@@ -215,7 +224,7 @@ end
 
 -- What every kind of volume does once the module has it: the record the clients are sent, the
 -- handle entity (with the buoyancy unless it is switched off) and the undo entry. `box` holds the
--- bounds, and for a hull its points and surface plane.
+-- bounds, and for a hull (or a group of them) its points and surface plane.
 local function finish(ply, id, box, opts)
     local r, g, b = WLWater.LiquidColor(opts.liquid);
     local function colorOf(c, a)
@@ -248,10 +257,10 @@ local function finish(ply, id, box, opts)
     e.WLHalf = (maxs - mins) / 2;
     e.WLLiquid = opts.liquid;
     e.WLVolumeId = id;
-    if box.points then
+    if box.hulls then
         e:SetPos(centre);
         e.WLPoints = {};
-        for i, p in ipairs(box.points) do
+        for i, p in ipairs(box.hulls[1]) do
             e.WLPoints[i] = p - centre;
         end
 
@@ -259,6 +268,7 @@ local function finish(ply, id, box, opts)
         -- A hull with more than one upward-facing face (a roof, a diamond) is split into pieces
         -- that each have one surface plane, each with its own fluid object: a single plane would
         -- put the splashes of props over the other slope at the wrong height.
+        -- A group's hulls are pieces of their own (and each is split in turn).
         local pieces = opts.fluid ~= false and waterleveler.HullPieces(id) or {};
         if #pieces > 1 then
             ---@diagnostic disable-next-line: inject-field
@@ -292,7 +302,7 @@ local function finish(ply, id, box, opts)
         e.WLFluidOptions = fo;
     end
 
-    if not box.points then e:SetPos(centre); end
+    if not box.hulls then e:SetPos(centre); end
     e:Spawn();
     for _, extra in ipairs(e.WLExtras or {}) do
         extra:Spawn();
@@ -347,27 +357,49 @@ end
 --- splashes appear) is the hull's most upward-facing face. `ply` and `opts` as WLWater.Spawn.
 --- Returns the volume id, or nil, err.
 function WLWater.SpawnHull(ply, points, opts)
+    return WLWater.SpawnHullGroup(ply, {points}, opts, "SpawnHull");
+end
+
+--- Create a volume that is not convex: a group of convex hulls (a table of tables of Vectors,
+--- each as for WLWater.SpawnHull; at most 32 hulls) under one id, like an L made of two boxes.
+--- The hulls may touch or overlap. The volume is wherever any of them is; the joints between
+--- them are not drawn; each gets its own buoyancy. The undo entry and the cleanup remove all of
+--- them together. `ply` and `opts` as WLWater.Spawn. Returns the volume id, or nil, err.
+function WLWater.SpawnHullGroup(ply, hulls, opts, caller)
     opts = opts or {};
+    caller = caller or "SpawnHullGroup";
     opts.liquid = tostring(opts.liquid or ""):lower() == "slime" and "slime" or "water";
-    if not istable(points) then return nil, "SpawnHull needs a table of Vectors"; end
-    local flat, list = {}, {};
+    if not istable(hulls) or #hulls == 0 then return nil, caller .. " needs a table of tables of Vectors"; end
+    local flats, lists = {}, {};
     local mins, maxs;
-    for i, p in ipairs(points) do
-        if not isvector(p) then return nil, "SpawnHull points must be Vectors"; end
-        list[i] = Vector(p);
-        flat[#flat + 1] = p.x;
-        flat[#flat + 1] = p.y;
-        flat[#flat + 1] = p.z;
-        mins = mins and Vector(math.min(mins.x, p.x), math.min(mins.y, p.y), math.min(mins.z, p.z)) or Vector(p);
-        maxs = maxs and Vector(math.max(maxs.x, p.x), math.max(maxs.y, p.y), math.max(maxs.z, p.z)) or Vector(p);
+    for h, points in ipairs(hulls) do
+        if not istable(points) then return nil, caller .. " needs a table of Vectors"; end
+        local flat, list = {}, {};
+        for i, p in ipairs(points) do
+            if not isvector(p) then return nil, caller .. " points must be Vectors"; end
+            list[i] = Vector(p);
+            flat[#flat + 1] = p.x;
+            flat[#flat + 1] = p.y;
+            flat[#flat + 1] = p.z;
+            mins = mins and Vector(math.min(mins.x, p.x), math.min(mins.y, p.y), math.min(mins.z, p.z)) or Vector(p);
+            maxs = maxs and Vector(math.max(maxs.x, p.x), math.max(maxs.y, p.y), math.max(maxs.z, p.z)) or Vector(p);
+        end
+
+        flats[h], lists[h] = flat, list;
     end
 
-    local id, nx, ny, nz, d = waterleveler.AddHull(flat, opts.liquid);
+    local id, nx, ny, nz, d;
+    if #flats == 1 then
+        id, nx, ny, nz, d = waterleveler.AddHull(flats[1], opts.liquid);
+    else
+        id, nx, ny, nz, d = waterleveler.AddHullGroup(flats, opts.liquid);
+    end
+
     if not id then return nil, nx; end
     return finish(ply, id, {
         mins = mins,
         maxs = maxs,
-        points = list,
+        hulls = lists,
         surface = {nx, ny, nz, d}
     }, opts);
 end
@@ -457,7 +489,7 @@ concommand.Add("waterleveler_probe", function(caller)
     end
 end);
 
--- A test shape at the aim point until the tool can make them: waterleveler_testhull [prism|diamond|slope|box]
+-- A test shape at the aim point until the tool can make them: waterleveler_testhull [prism|diamond|slope|box|l|step|u|ring]
 -- (prism: a triangular prism with the point up, diamond: a cube turned 45 degrees about X, slope: a
 -- box with a sloped top).
 local testShapes = {
@@ -471,12 +503,43 @@ local testShapes = {
     slope = function(h) return {Vector(-h, -h, 0), Vector(h, -h, 0), Vector(-h, h, 0), Vector(h, h, 0), Vector(-h, -h, h), Vector(h, -h, h), Vector(-h, h, 2 * h), Vector(h, h, 2 * h)}; end,
 };
 
+-- Shapes that are not convex: groups of boxes. `l` is an L, `step` a staircase of three
+-- levels, `u` a U (a pool with an island in the middle is `ring`).
+local function boxPoints(x1, y1, z1, x2, y2, z2)
+    return {Vector(x1, y1, z1), Vector(x2, y1, z1), Vector(x1, y2, z1), Vector(x2, y2, z1), Vector(x1, y1, z2), Vector(x2, y1, z2), Vector(x1, y2, z2), Vector(x2, y2, z2)};
+end
+
+local testGroups = {
+    l = function(h) return {boxPoints(-h, -h, 0, h, h, h), boxPoints(h, -h, 0, 3 * h, h, h), boxPoints(-h, h, 0, h, 3 * h, h)}; end,
+    step = function(h) return {boxPoints(-h, -h, 0, h, h, h), boxPoints(h, -h, 0, 3 * h, h, 2 * h), boxPoints(3 * h, -h, 0, 5 * h, h, 3 * h)}; end,
+    u = function(h) return {boxPoints(-3 * h, -h, 0, -h, h, h), boxPoints(-h, -h, 0, h, -h + h * 0.5, h), boxPoints(h, -h, 0, 3 * h, h, h)}; end,
+    ring = function(h) return {boxPoints(-2 * h, -2 * h, 0, 2 * h, -h, h), boxPoints(-2 * h, h, 0, 2 * h, 2 * h, h), boxPoints(-2 * h, -h, 0, -h, h, h), boxPoints(h, -h, 0, 2 * h, h, h)}; end,
+};
+
 concommand.Add("waterleveler_testhull", function(caller, _, args)
     if not allowed(caller) then return; end
     local ply = resolve(caller);
     if not IsValid(ply) then return; end
+    local group = testGroups[args[1] or ""];
+    if group then
+        local at = ply:GetEyeTrace().HitPos;
+        local hulls = group(64);
+        for _, points in ipairs(hulls) do
+            for i, p in ipairs(points) do
+                points[i] = p + at;
+            end
+        end
+
+        local id, err = WLWater.SpawnHullGroup(ply, hulls, {
+            material = "nature/water_movingplane",
+            outline = true
+        });
+
+        return print(id and "[waterleveler] group volume #" .. id or "[waterleveler] group failed: " .. tostring(err));
+    end
+
     local shape = testShapes[args[1] or "prism"];
-    if not shape then return print("[waterleveler] shapes: prism, diamond, slope, box"); end
+    if not shape then return print("[waterleveler] shapes: prism, diamond, slope, box; groups: l, step, u, ring"); end
     local tr = ply:GetEyeTrace();
     local points = shape(64);
     local at = tr.HitPos + Vector(0, 0, args[1] == "diamond" and 91 or 0);

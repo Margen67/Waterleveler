@@ -27,7 +27,8 @@ Facts taken from the 64-bit Windows `server.dll` of the default branch (the Linu
 local id = waterleveler.AddVolume(x1, y1, z1, x2, y2, z2 [, liquid])  -- world-space box; liquid "water" (default) or "slime"
 local id, nx, ny, nz, dist = waterleveler.AddHull({x1, y1, z1, x2, y2, z2, ...} [, liquid])  -- convex hull, <= 128 faces; also returns the surface plane
 waterleveler.HullFaces(id)  -- the faces of a hull as flat tables of corners (used for drawing)
-waterleveler.HullPieces(id) -- server: the hull split into pieces with one upward face each, {{corners, surface}, ...}
+waterleveler.AddHullGroup({flat, flat, ...}, liquid) -- one id for several hulls (a concave shape): each hull is its own Volume entry with that id, so point queries are the union and RemoveVolume(id) removes all
+waterleveler.HullPieces(id) -- server (a group: the pieces of every hull): the hull split into pieces with one upward face each, {{corners, surface}, ...}
 waterleveler.RemoveVolume(id)
 waterleveler.ClearVolumes()
 waterleveler.VolumeCount()
@@ -46,7 +47,7 @@ waterleveler.FluidCount()
 ```
 
 The client module (`gmcl_`) registers the same global `waterlevelercore` with the volume functions
-(`AddVolume`, `AddHull`, `HullFaces`, `HullPieces` (server only), `RemoveVolume`, `ClearVolumes`, `VolumeCount`, `PointInVolume`), the counters
+(`AddVolume`, `AddHull`, `AddHullGroup`, `HullFaces` (a group: the outer faces, `Hull::group_faces` cuts the parts inside other hulls away), `HullPieces` (server only), `RemoveVolume`, `ClearVolumes`, `VolumeCount`, `PointInVolume`), the counters
 `IsContentsHooked`, `ContentsHits` and `TraceHits`, `SetDebug`, `TakeDebugLog` and `HookStatus`; the
 override, fluid, bubble and explosion functions are server only.
 
@@ -216,3 +217,5 @@ use the water explosion effect (the engine only does that for water). The Water 
 dropdown, and the liquid also picks the fluid object's physics material (`water` or `slime`).
 
 - `env_cubemap` is whatever cubemap the engine last bound for a model, so the reflection of a VertexLitGeneric mesh followed the last thing drawn (viewmodel after a shot, translucent props). `bindCubemap` draws an invisible model (`engine/occlusionproxy`) at the volume's surface before the mesh to bind the nearest one. Unverified in-game.
+
+- Groups: `Hull::group_faces` removes the parts of a face that lie inside another hull of the group (sequential cut by that hull's planes, 0.01 slack); flush faces that overlap keep the earlier hull's. The outline skips edges between coplanar faces (the pieces' seams). The client treats every face with the surface's normal as a water surface. Unverified in-game.
