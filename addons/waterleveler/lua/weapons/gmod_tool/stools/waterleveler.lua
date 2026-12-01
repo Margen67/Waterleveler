@@ -445,7 +445,7 @@ if CLIENT then
             cvars.AddChangeCallback("waterleveler_" .. name, function() timer.Simple(0, function() if IsValid(debugForm) and debugActive() then debugForm:SetExpanded(true); end end); end, "waterleveler_debug_panel_" .. name);
         end
 
-        for _, slider in ipairs({{"Reflection strength", "waterleveler_envmap_strength", 0, 4, 2}, {"Reflection contrast", "waterleveler_envmap_contrast", 0, 1, 2}}) do
+        for _, slider in ipairs({{"Reflection strength", "waterleveler_envmap_strength", 0, 1, 2}, {"Reflection contrast", "waterleveler_envmap_contrast", 0, 1, 2}}) do
             local sl = debugForm:NumSlider(slider[1], slider[2], slider[3], slider[4], slider[5]);
             sl:SetTall(rowHeight);
         end

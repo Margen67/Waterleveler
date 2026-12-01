@@ -194,20 +194,27 @@ function WLWater.OpenMaterialPicker(current, onPick)
     gameBox:Dock(LEFT);
     gameBox:SetWide(220);
     gameBox:SetSortItems(false);
+    -- The selected game shows its icon, in front of its name.
+    local gameIcon = Material(game.icon);
+    gameBox:SetTextInset(24, 0);
+    ---@diagnostic disable-next-line: inject-field
+    gameBox.PaintOver = function(_, _, h)
+        surface.SetMaterial(gameIcon);
+        surface.SetDrawColor(255, 255, 255);
+        surface.DrawTexturedRect(5, (h - 16) / 2, 16, 16);
+    end;
     local showAllBox = vgui.Create("DCheckBoxLabel", bar);
     showAllBox:Dock(RIGHT);
     showAllBox:DockMargin(8, 4, 0, 0);
     showAllBox:SetText("Show all");
     showAllBox:SetTextColor(color_black);
-    showAllBox:SizeToContents();
+    surface.SetFont("DermaDefault");
+    -- The box (15), the gap (10) and the text: SizeToContents leaves room beyond it.
+    showAllBox:SetWide(25 + surface.GetTextSize("Show all"));
     local search = vgui.Create("DTextEntry", bar);
     search:Dock(FILL);
     search:DockMargin(4, 0, 0, 0);
     search:SetPlaceholderText("Search");
-    local status = vgui.Create("DLabel", frame);
-    status:Dock(BOTTOM);
-    status:SetTall(18);
-    status:SetTextColor(color_black);
     local list = vgui.Create("DScrollPanel", frame);
     list:Dock(FILL);
     list:DockMargin(0, 4, 0, 4);
@@ -354,17 +361,22 @@ function WLWater.OpenMaterialPicker(current, onPick)
             names = defaultNames(game.games, kind);
         end
 
+        local matched = 0;
         for _, name in ipairs(names) do
-            if text == "" or name:lower():find(text, 1, true) then add(name, name, "material"); end
+            if text == "" or name:lower():find(text, 1, true) then
+                matched = matched + 1;
+                add(name, name, "material");
+            end
         end
 
         more();
+        -- The count is the search box's placeholder.
         if waiting then
-            status:SetText("Looking through the game's files: " .. #names .. " materials so far");
+            search:SetPlaceholderText(("Search (looking through the files: %d materials so far)"):format(matched));
         elseif not showAll and #game.games == 0 then
-            status:SetText("No default materials for this game: tick Show all");
+            search:SetPlaceholderText("Search (no default materials for this game: tick Show all)");
         else
-            status:SetText(("%d materials"):format(#names));
+            search:SetPlaceholderText(("Search %d materials"):format(matched));
         end
 
         if scroll then scrollToSelected(); end
@@ -379,6 +391,8 @@ function WLWater.OpenMaterialPicker(current, onPick)
         for _, g in ipairs(games) do
             if g.key == key then game = g; end
         end
+
+        gameIcon = Material(game.icon);
 
         refresh(true);
     end;

@@ -16,35 +16,48 @@ local function useWithWaterTool(spawnname)
     surface.PlaySound("garrysmod/ui_click.wav");
 end
 
--- The icon's OpenMenu builds its DermaMenu itself, so the menu is caught while it is
--- built: once the "Copy to clipboard" option is added, ours follows it.
+-- The menu is built by the icon's own code (the stock one, Extended Spawnmenu's, the Material
+-- tool's list), so it is caught while it is built: once its "Copy to clipboard" option is added
+-- (named by a token, "#spawnmenu.menu.copy", or by the text), ours follows it.
+local function isCopyOption(name)
+    if not isstring(name) then return false; end
+    return name:lower():find("clipboard", 1, true) ~= nil or language.GetPhrase(name):lower():find("clipboard", 1, true) ~= nil;
+end
+
+---@param build fun() builds and opens the menu
+---@param spawnname fun(): string
+local function withWaterOption(build, spawnname)
+    local dermaMenu = DermaMenu;
+    ---@param ... any
+    ---@return DMenu
+    DermaMenu = function(...)
+        DermaMenu = dermaMenu;
+        ---@type DMenu
+        local menu = dermaMenu(...);
+        local addOption = menu.AddOption;
+        local added = false;
+        menu.AddOption = function(self, name, ...)
+            local option = addOption(self, name, ...);
+            if not added and isCopyOption(name) then
+                added = true;
+                addOption(self, "Use in water volume", function() useWithWaterTool(spawnname()); end):SetIcon("icon16/wrench.png");
+            end
+            return option;
+        end;
+        return menu;
+    end;
+
+    local ok, err = pcall(build);
+    DermaMenu = dermaMenu;
+    if not ok then ErrorNoHalt(err, "\n"); end
+end
+
 local function wrapOpenMenu(icon, spawnname)
     local openMenu = icon.OpenMenu;
     if not openMenu then return; end
     icon.OpenMenu = function(...)
-        local dermaMenu = DermaMenu;
-        ---@param ... any
-        ---@return DMenu
-        DermaMenu = function(...)
-            DermaMenu = dermaMenu;
-            ---@type DMenu
-            local menu = dermaMenu(...);
-            local addOption = menu.AddOption;
-            local added = false;
-            menu.AddOption = function(self, name, ...)
-                local option = addOption(self, name, ...);
-                if not added and isstring(name) and name:lower():find("clipboard", 1, true) then
-                    added = true;
-                    addOption(self, "Use in water volume", function() useWithWaterTool(spawnname); end):SetIcon("icon16/wrench.png");
-                end
-                return option;
-            end;
-            return menu;
-        end;
-
-        local ok, err = pcall(openMenu, ...);
-        DermaMenu = dermaMenu;
-        if not ok then ErrorNoHalt(err, "\n"); end
+        local args = {...};
+        withWaterOption(function() openMenu(unpack(args)); end, function() return spawnname; end);
     end;
 end
 
@@ -61,6 +74,21 @@ local function wrapMaterialContentType()
     spawnmenu.AddContentType("material", create);
 end
 
+-- The Material tool's own list of materials (a MatSelect) has its right-click menu in the panel.
+local function wrapMatSelect()
+    local control = vgui.GetControlTable("MatSelect");
+    if not control or control.WLWrapped then return; end
+    local original = control.OnRightClick;
+    if not original then return; end
+    control.WLWrapped = true;
+    control.OnRightClick = function(self, button)
+        if self:ConVar() ~= "material_override" or not IsValid(button) then return original(self, button); end
+        withWaterOption(function() original(self, button); end, function() return button.Value; end);
+    end;
+end
+
+wrapMatSelect();
+hook.Add("InitPostEntity", "waterleveler_matselect_menu", wrapMatSelect);
 wrapMaterialContentType();
 -- Addons that load after this file and register their own "material" type replace it.
 hook.Add("InitPostEntity", "waterleveler_material_menu", wrapMaterialContentType);

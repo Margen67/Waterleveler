@@ -148,7 +148,7 @@ end
 -- parameters is used, with the original's proxies.
 local carried = {"$envmap", "$envmaptint", "$envmapcontrast", "$normalmapalphaenvmapmask", "$color", "$alpha"};
 -- The brush's reflection is sparse and contrasty; a plain envmap on a mesh is a flat wash.
-local envStrength = CreateClientConVar("waterleveler_envmap_strength", "0.2", true, false, "Reflection strength of world water volumes", 0, 4);
+local envStrength = CreateClientConVar("waterleveler_envmap_strength", "0.2", true, false, "Reflection strength of world water volumes", 0, 1);
 local envContrast = CreateClientConVar("waterleveler_envmap_contrast", "0.9", true, false, "Reflection contrast of world water volumes (0 = normal, 1 = high)", 0, 1);
 local function wrapLightmappedWater(m, base, bump)
     unlitCount = unlitCount + 1;
@@ -1040,6 +1040,23 @@ local function drawVolume(bx)
     end
 end
 
+-- A material's "env_cubemap" is the cubemap the engine last bound for a model: it follows the
+-- last thing drawn before the volume (the viewmodel after a shot, a translucent prop, ...), so
+-- the reflection changed with whatever was on screen and where one looked. Drawing a model that
+-- shows nothing at the volume's surface binds the map nearest to it, every time.
+local probe;
+local function bindCubemap(bx)
+    if not IsValid(probe) then
+        probe = ClientsideModel("models/error.mdl", RENDERGROUP_OTHER);
+        if not IsValid(probe) then return; end
+        probe:SetNoDraw(true);
+        probe:SetMaterial("engine/occlusionproxy");
+    end
+
+    probe:SetPos(Vector((bx.mins.x + bx.maxs.x) * 0.5, (bx.mins.y + bx.maxs.y) * 0.5, bx.maxs.z));
+    probe:DrawModel();
+end
+
 drawFill = function(bx, fill)
     local top, pack;
     if fill then
@@ -1056,6 +1073,8 @@ drawFill = function(bx, fill)
         top.animate(now);
     end
 
+    -- Before the lighting below: drawing a model sets the engine's own.
+    if top.directional then bindCubemap(bx); end
     if top.directional then
         -- A bump map only shows under uneven light (a brush gets the map's lightmap): light
         -- from above, dimmer from the sides.
