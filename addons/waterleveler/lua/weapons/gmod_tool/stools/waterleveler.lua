@@ -106,7 +106,7 @@ local function readShape(shape, size, pitch, yaw, roll)
     pitch, yaw, roll = math.Clamp(pitch, -180, 180), math.Clamp(yaw, -180, 180), math.Clamp(roll, -180, 180);
     if shape == "box" and pitch == 0 and yaw == 0 and roll == 0 then return nil, "box"; end
     local points, faces, mins, maxs, surface, hulls = WLWater.ShapeHull(shape, size, pitch, yaw, roll);
-    return points, ("%s|%s|%s|%s"):format(shape, pitch, yaw, roll), faces, mins, maxs, surface, hulls;
+    return points, ("%s|%s|%s|%s|%s|%s|%s"):format(shape, pitch, yaw, roll, size.x, size.y, size.z), faces, mins, maxs, surface, hulls;
 end
 
 -- The colour stored in the convars <prefix>_r, _g, _b and _a.
