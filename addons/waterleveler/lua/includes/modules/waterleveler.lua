@@ -77,6 +77,28 @@ function lib.CreateHull(points, liquid)
     return core.AddHull(flat, liquid);
 end
 
+--- Add a volume that is not convex: a table of hulls, each a table of world-space Vectors as for
+--- CreateHull (at most 32 hulls). They may touch or overlap; the volume is wherever any of them
+--- is, and one id removes all of them (waterleveler.RemoveVolume(id)). Returns id, nx, ny, nz,
+--- dist (the surface plane: the most upward-facing face of any hull), or nil, err.
+function lib.CreateHullGroup(hulls, liquid)
+    if type(hulls) ~= "table" then return nil, "CreateHullGroup needs a table of tables of Vectors"; end
+    local flats = {};
+    for h, points in ipairs(hulls) do
+        if type(points) ~= "table" then return nil, "CreateHullGroup needs a table of tables of Vectors"; end
+        local flat = {};
+        for _, p in ipairs(points) do
+            if not isvector(p) then return nil, "CreateHullGroup points must be Vectors"; end
+            flat[#flat + 1] = p.x;
+            flat[#flat + 1] = p.y;
+            flat[#flat + 1] = p.z;
+        end
+
+        flats[h] = flat;
+    end
+    return core.AddHullGroup(flats, liquid);
+end
+
 --- Is the world position inside any volume?
 function lib.InWater(pos)
     return core.PointInVolume(pos.x, pos.y, pos.z);

@@ -200,6 +200,38 @@ fn insert_volume(
     id
 }
 
+/// Reads the flat table of numbers at `idx` (x1, y1, z1, x2, ...) as points.
+unsafe fn read_points(l: State, idx: i32, what: &str) -> Result<Vec<[f32; 3]>, String> {
+    unsafe {
+        if l.lua_type(idx) != LUA_TTABLE {
+            return Err(format!(
+                "{what} needs a table of numbers: x1, y1, z1, x2, ..."
+            ));
+        }
+        let count = l.len(idx).max(0);
+        if count % 3 != 0 || count > 3 * MAX_HULL_POINTS as i32 {
+            return Err(format!(
+                "{what} needs 3 numbers per point (at most 256 points)"
+            ));
+        }
+        let mut points = Vec::with_capacity(count as usize / 3);
+        let mut point = [0f32; 3];
+        for i in 0..count {
+            l.raw_geti(idx, i + 1);
+            let ok = l.lua_type(-1) == LUA_TNUMBER;
+            point[i as usize % 3] = l.to_number(-1) as f32;
+            l.set_top(-2);
+            if !ok {
+                return Err(format!("{what} points must be numbers"));
+            }
+            if i % 3 == 2 {
+                points.push(point);
+            }
+        }
+        Ok(points)
+    }
+}
+
 /// waterleveler.AddHull(points [, liquid]) -> id, nx, ny, nz, dist | nil, err
 /// Adds a convex volume: the hull of `points`, a flat table of numbers (x1, y1, z1, x2, ...).
 /// It has at most 128 faces, like a Hammer brush. Returns the id and the surface plane (the
@@ -207,27 +239,10 @@ fn insert_volume(
 #[gmod::lua_function]
 pub(crate) unsafe fn l_add_hull(l: State) -> i32 {
     unsafe {
-        if l.lua_type(1) != LUA_TTABLE {
-            return fail(l, "AddHull needs a table of numbers: x1, y1, z1, x2, ...");
-        }
-        let count = l.len(1).max(0);
-        if count % 3 != 0 || count > 3 * MAX_HULL_POINTS as i32 {
-            return fail(l, "AddHull needs 3 numbers per point (at most 256 points)");
-        }
-        let mut points = Vec::with_capacity(count as usize / 3);
-        let mut point = [0f32; 3];
-        for i in 0..count {
-            l.raw_geti(1, i + 1);
-            let ok = l.lua_type(-1) == LUA_TNUMBER;
-            point[i as usize % 3] = l.to_number(-1) as f32;
-            l.set_top(-2);
-            if !ok {
-                return fail(l, "AddHull points must be numbers");
-            }
-            if i % 3 == 2 {
-                points.push(point);
-            }
-        }
+        let points = match read_points(l, 1, "AddHull") {
+            Ok(points) => points,
+            Err(msg) => return fail(l, &msg),
+        };
         let contents = match parse_liquid(l, 2) {
             Ok(c) => c,
             Err(msg) => return fail(l, msg),
@@ -250,23 +265,100 @@ pub(crate) unsafe fn l_add_hull(l: State) -> i32 {
     }
 }
 
+/// A group has at most this many hulls.
+const MAX_GROUP_HULLS: usize = 32;
+
+/// waterleveler.AddHullGroup({points, points, ...} [, liquid]) -> id, nx, ny, nz, dist | nil, err
+/// Adds one volume made of several convex hulls (each a flat table of numbers, as for `AddHull`):
+/// a shape that is not convex, like an L. The hulls may touch or overlap. They share the id,
+/// so removing it removes them all. Returns the id and the surface plane of the group (its
+/// most upward-facing face).
+#[gmod::lua_function]
+pub(crate) unsafe fn l_add_hull_group(l: State) -> i32 {
+    unsafe {
+        if l.lua_type(1) != LUA_TTABLE {
+            return fail(l, "AddHullGroup needs a table of tables of numbers");
+        }
+        let count = l.len(1).max(0) as usize;
+        if count == 0 || count > MAX_GROUP_HULLS {
+            return fail(l, "a group has 1 to 32 hulls");
+        }
+        let contents = match parse_liquid(l, 2) {
+            Ok(c) => c,
+            Err(msg) => return fail(l, msg),
+        };
+        let mut built = Vec::with_capacity(count);
+        for i in 0..count {
+            l.raw_geti(1, i as i32 + 1);
+            let points = read_points(l, -1, "AddHullGroup");
+            l.set_top(-2);
+            let points = match points {
+                Ok(points) => points,
+                Err(msg) => return fail(l, &msg),
+            };
+            match Hull::from_points(&points) {
+                Ok(hull) => built.push(hull),
+                Err(msg) => return fail(l, &format!("hull {}: {msg}", i + 1)),
+            }
+        }
+        let surface =
+            Hull::group_surface(built.iter().map(|(h, _, _)| h)).unwrap_or(built[0].0.surface);
+        let id = {
+            let mut vols = volumes();
+            let id = (vols.len() + built.len() <= MAX_VOLUMES).then(|| {
+                let id = NEXT_VOLUME_ID.fetch_add(1, Ordering::Relaxed) + 1;
+                for (hull, min, max) in built {
+                    vols.push(Volume {
+                        id,
+                        min,
+                        max,
+                        contents,
+                        hull: Some(Arc::new(hull)),
+                    });
+                }
+                id
+            });
+            drop(vols);
+            id
+        };
+        let Some(id) = id else {
+            return fail(l, TOO_MANY);
+        };
+        l.push_number(f64::from(id));
+        for c in surface {
+            l.push_number(f64::from(c));
+        }
+        5
+    }
+}
+
+/// The hulls of the volume entries with this id (one for a hull volume, several for a group).
+fn hulls_of(id: u32) -> Vec<Arc<Hull>> {
+    volumes()
+        .iter()
+        .filter(|v| v.id == id)
+        .filter_map(|v| v.hull.clone())
+        .collect()
+}
+
 /// waterleveler.HullFaces(id) -> { {x1, y1, z1, x2, ...}, ... } | nil
 /// The faces of a hull volume, each a flat table of its corners, counter-clockwise seen from
-/// outside.
+/// outside. For a group, the faces of its outer surface (the joints between hulls are left out).
 #[gmod::lua_function]
 pub(crate) unsafe fn l_hull_faces(l: State) -> i32 {
     unsafe {
-        let id = l.to_number(1) as u32;
-        let hull = volumes()
-            .iter()
-            .find(|v| v.id == id)
-            .and_then(|v| v.hull.clone());
-        let Some(hull) = hull else {
+        let hulls = hulls_of(l.to_number(1) as u32);
+        if hulls.is_empty() {
             l.push_nil();
             return 1;
+        }
+        let faces = if let [hull] = hulls.as_slice() {
+            hull.faces.clone()
+        } else {
+            Hull::group_faces(&hulls.iter().map(|h| &**h).collect::<Vec<_>>())
         };
-        l.create_table(hull.faces.len() as i32, 0);
-        for (n, face) in hull.faces.iter().enumerate() {
+        l.create_table(faces.len() as i32, 0);
+        for (n, face) in faces.iter().enumerate() {
             l.create_table(face.len() as i32 * 3, 0);
             for (i, c) in face.iter().flatten().enumerate() {
                 l.push_number(f64::from(*c));
@@ -280,21 +372,18 @@ pub(crate) unsafe fn l_hull_faces(l: State) -> i32 {
 
 /// `waterleveler.HullPieces(id)`: a hull volume split into pieces that each have one surface
 /// plane, as `{{corners, surface}, ...}`: `corners` is a flat table of coordinates and
-/// `surface` is `{nx, ny, nz, dist}`. A volume that is not a hull gives nil.
+/// `surface` is `{nx, ny, nz, dist}`. A group gives the pieces of every hull in it. A volume
+/// that is not a hull gives nil.
 #[cfg(feature = "server")]
 #[gmod::lua_function]
 pub(crate) unsafe fn l_hull_pieces(l: State) -> i32 {
     unsafe {
-        let id = l.to_number(1) as u32;
-        let hull = volumes()
-            .iter()
-            .find(|v| v.id == id)
-            .and_then(|v| v.hull.clone());
-        let Some(hull) = hull else {
+        let hulls = hulls_of(l.to_number(1) as u32);
+        if hulls.is_empty() {
             l.push_nil();
             return 1;
-        };
-        let pieces = hull.pieces();
+        }
+        let pieces: Vec<_> = hulls.iter().flat_map(|h| h.pieces()).collect();
         l.create_table(pieces.len() as i32, 0);
         for (n, (corners, surface)) in pieces.iter().enumerate() {
             l.create_table(2, 0);

@@ -150,6 +150,79 @@ fn polygon(points: &[[f64; 3]], normal: [f64; 3], dist: f64) -> Vec<[f32; 3]> {
     corners.iter().map(|c| c.map(|v| v as f32)).collect()
 }
 
+/// Slack (in units) when cutting a face by another hull's planes: a face lying on a plane is
+/// inside it.
+const CUT_SLACK: f64 = 0.01;
+
+/// Smaller polygons than this (square units) are slivers and are dropped.
+const MIN_AREA: f64 = 1e-3;
+
+/// The part of the convex polygon `poly` on one side of the plane `normal . p = dist`:
+/// the far side (`outside`) or the near side.
+fn cut(poly: &[[f64; 3]], normal: [f64; 3], dist: f64, outside: bool) -> Vec<[f64; 3]> {
+    let side = |p: &[f64; 3]| {
+        let d = dot(normal, *p) - dist;
+        if outside {
+            d
+        } else {
+            -d
+        }
+    };
+    let mut out = Vec::new();
+    for (a, b) in poly.iter().zip(poly.iter().cycle().skip(1)) {
+        let (sa, sb) = (side(a), side(b));
+        if sa >= 0.0 {
+            out.push(*a);
+        }
+        if (sa >= 0.0) != (sb >= 0.0) {
+            let t = sa / (sa - sb);
+            out.push([0, 1, 2].map(|k| t.mul_add(b[k] - a[k], a[k])));
+        }
+    }
+    out
+}
+
+fn area(poly: &[[f64; 3]]) -> f64 {
+    let mut sum = [0.0; 3];
+    for (a, b) in poly.iter().zip(poly.iter().cycle().skip(1)) {
+        let c = [
+            a[1].mul_add(b[2], -(a[2] * b[1])),
+            a[2].mul_add(b[0], -(a[0] * b[2])),
+            a[0].mul_add(b[1], -(a[1] * b[0])),
+        ];
+        for k in 0..3 {
+            sum[k] += c[k];
+        }
+    }
+    dot(sum, sum).sqrt() * 0.5
+}
+
+/// The parts of the convex polygon `poly` that are outside the convex shape of `planes`:
+/// one piece for each plane the polygon crosses, cut from what the earlier planes left.
+fn outside_of(poly: &[[f64; 3]], planes: &[[f32; 4]]) -> Vec<Vec<[f64; 3]>> {
+    let mut pieces = Vec::new();
+    let mut rest = poly.to_vec();
+    for plane in planes {
+        let normal = [
+            f64::from(plane[0]),
+            f64::from(plane[1]),
+            f64::from(plane[2]),
+        ];
+        let dist = f64::from(plane[3]) + CUT_SLACK;
+        let beyond = cut(&rest, normal, dist, true);
+        if beyond.len() >= 3 && area(&beyond) > MIN_AREA {
+            pieces.push(beyond);
+        }
+        rest = cut(&rest, normal, dist, false);
+        if rest.len() < 3 {
+            // Nothing is left inside: the pieces are all of the polygon that is outside.
+            return pieces;
+        }
+    }
+    // What is left is inside every plane: it is inside the shape and is dropped.
+    pieces
+}
+
 impl Hull {
     /// The hull of `points`, with the box around them. Fails for fewer than four points,
     /// non-finite or flat input, and for more than `MAX_HULL_FACES` faces.
@@ -264,10 +337,49 @@ impl Hull {
 
     /// The most upward-facing plane of a group of hulls: one connected body of water has
     /// one surface plane.
-    #[allow(dead_code)] // used with groups in a later stage
     pub(crate) fn group_surface<'a>(hulls: impl IntoIterator<Item = &'a Self>) -> Option<[f32; 4]> {
         let planes: Vec<[f32; 4]> = hulls.into_iter().map(|h| h.surface).collect();
         Self::surface_of(&planes)
+    }
+
+    /// The faces of a group of hulls that make up one body (an L is two boxes) as seen from
+    /// outside: a face, or the part of it, that lies inside another hull of the group is left
+    /// out, so the joint between two hulls is not drawn. Where two hulls share a face plane
+    /// facing the same way (flush tops that overlap), the earlier hull keeps it. Each face may
+    /// come back as several convex polygons.
+    pub(crate) fn group_faces(hulls: &[&Self]) -> Vec<Vec<[f32; 3]>> {
+        let mut out = Vec::new();
+        for (i, hull) in hulls.iter().enumerate() {
+            for (face, plane) in hull.faces.iter().zip(&hull.planes) {
+                let mut parts: Vec<Vec<[f64; 3]>> =
+                    vec![face.iter().map(|c| c.map(f64::from)).collect()];
+                for (j, other) in hulls.iter().enumerate() {
+                    if i == j {
+                        continue;
+                    }
+                    // Flush with one of the other's faces and facing the same way: the earlier
+                    // hull keeps the face, so both are not removed.
+                    let flush = j > i
+                        && other.planes.iter().any(|q| {
+                            dot32(&[q[0], q[1], q[2], 0.0], [plane[0], plane[1], plane[2]]) > 0.999
+                                && (q[3] - plane[3]).abs() < 0.05
+                        });
+                    if flush {
+                        continue;
+                    }
+                    parts = parts
+                        .iter()
+                        .flat_map(|part| outside_of(part, &other.planes))
+                        .collect();
+                }
+                out.extend(parts.iter().map(|part| {
+                    part.iter()
+                        .map(|c| c.map(|v| v as f32))
+                        .collect::<Vec<[f32; 3]>>()
+                }));
+            }
+        }
+        out
     }
 
     #[cfg(any(feature = "server", test))]

@@ -270,11 +270,20 @@ function WLWater.OpenMaterialPicker(current, onPick)
 
             ---@diagnostic disable-next-line: inject-field
             row.DoClick = function() choose(entry.value); end;
-            ---@diagnostic disable-next-line: inject-field
-            row.DoDoubleClick = function()
+            local function keep()
                 choose(entry.value);
                 state.kept = true;
                 frame:Remove();
+            end
+
+            ---@diagnostic disable-next-line: inject-field
+            row.DoDoubleClick = keep;
+            ---@diagnostic disable-next-line: inject-field
+            row.DoRightClick = function()
+                local menu = DermaMenu();
+                menu:AddOption("Set material", keep):SetIcon("icon16/accept.png");
+                if entry.kind == "material" then menu:AddOption("Copy to clipboard", function() SetClipboardText(entry.value); end):SetIcon("icon16/page_copy.png"); end
+                menu:Open();
             end;
         end
 
@@ -334,9 +343,11 @@ function WLWater.OpenMaterialPicker(current, onPick)
         end
 
         -- Not while searching: the solid colour, the usual materials and "Nothing".
+        local pinned = {};
         if text == "" then
             add(solidName, solidName, "solid");
             for _, name in ipairs(WLWater.PinnedMaterials(kind)) do
+                pinned[name:lower()] = true;
                 if name == "" then
                     add("", "Nothing", "none");
                 else
@@ -364,7 +375,7 @@ function WLWater.OpenMaterialPicker(current, onPick)
 
         local matched = 0;
         for _, name in ipairs(names) do
-            if text == "" or name:lower():find(text, 1, true) then
+            if not pinned[name:lower()] and (text == "" or name:lower():find(text, 1, true)) then
                 matched = matched + 1;
                 add(name, name, "material");
             end
