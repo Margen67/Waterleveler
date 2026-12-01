@@ -66,7 +66,6 @@ local function previewOf(name)
                 ["$ignorez"] = 1,
                 ["$vertexcolor"] = 1,
             });
-
             return previews[name];
         end
     end
@@ -84,13 +83,15 @@ local function gamesToShow()
         if g.mounted and g.folder then mounted[g.folder] = g; end
     end
 
-    local out = {{
-        key = "all",
-        title = "All",
-        icon = "icon16/world.png",
-        paths = {"GAME"},
-        games = WLWater.MaterialGames
-    }};
+    local out = {
+        {
+            key = "all",
+            title = "All",
+            icon = "icon16/world.png",
+            paths = {"GAME"},
+            games = WLWater.MaterialGames
+        }
+    };
 
     local known = {
         garrysmod = true
@@ -134,9 +135,14 @@ local function defaultNames(games, liquid)
     local names, seen = {}, {};
     for _, g in ipairs(games) do
         for _, kind in ipairs({liquid, "either"}) do
-            ---@type string[]
-            local listed = g[kind] or {};
-            for _, name in ipairs(listed) do
+            local listed = g.either;
+            if kind == "water" then
+                listed = g.water;
+            elseif kind == "slime" then
+                listed = g.slime;
+            end
+
+            for _, name in ipairs(listed or {}) do
                 local key = name:lower();
                 if not seen[key] and file.Exists("materials/" .. name .. ".vmt", "GAME") then
                     seen[key] = true;
@@ -230,12 +236,12 @@ function WLWater.OpenMaterialPicker(current, onPick)
             ---@diagnostic disable-next-line: inject-field
             row.Paint = function(self, w, h)
                 local selected = state.selected:lower() == entry.value:lower();
-                surface.SetDrawColor(selected and colorSelected or (self:IsHovered() and colorHover or colorRow));
+                surface.SetDrawColor(selected and colorSelected or self:IsHovered() and colorHover or colorRow);
                 surface.DrawRect(0, 0, w, h);
                 surface.SetDrawColor(colorEdge);
                 surface.DrawOutlinedRect(0, 0, w, h);
                 if entry.kind == "solid" then
-                    local cv = function(name) return GetConVar("waterleveler_color_" .. name):GetInt(); end
+                    local cv = function(name) return GetConVar("waterleveler_color_" .. name):GetInt(); end;
                     surface.SetDrawColor(cv("r"), cv("g"), cv("b"), 255);
                     surface.DrawRect(4, 4, h - 8, h - 8);
                 elseif entry.kind == "none" then
