@@ -102,7 +102,6 @@ wrapMaterialContentType();
 -- Addons that load after this file and register their own "material" type replace it.
 hook.Add("InitPostEntity", "waterleveler_material_menu", wrapMaterialContentType);
 hook.Add("PopulateContent", "waterleveler_material_menu", wrapMaterialContentType);
-
 local groupFacesKey, groupFacesList;
 --- The outer faces of a group of hulls (a list of lists of Vectors) for the preview: the client
 --- module cuts away the parts inside other hulls. Without the module, or for a hull it refuses,
