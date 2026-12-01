@@ -580,7 +580,6 @@ if CLIENT then
         if points then mins, maxs = origin + hullMins, origin + hullMaxs; end
         -- A group is drawn without the joints between its hulls (the module cuts them away).
         if shapeHulls and type(faces) == "table" then faces = WLWater.GroupFaces(shapeHulls, shapeKey, faces); end
-
         if WLWater.DrawVolume then
             local function str(name, default)
                 local cv = handle(name);
