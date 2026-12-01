@@ -1046,15 +1046,17 @@ end
 -- shows nothing at the volume's surface binds the map nearest to it, every time.
 local probe;
 local function bindCubemap(bx)
-    if not IsValid(probe) then
-        probe = ClientsideModel("models/error.mdl", RENDERGROUP_OTHER);
-        if not IsValid(probe) then return; end
-        probe:SetNoDraw(true);
-        probe:SetMaterial("engine/occlusionproxy");
+    local model = probe;
+    if not model or not IsValid(model) then
+        model = ClientsideModel("models/error.mdl", RENDERGROUP_OTHER);
+        if not model or not IsValid(model) then return; end
+        model:SetNoDraw(true);
+        model:SetMaterial("engine/occlusionproxy");
+        probe = model;
     end
 
-    probe:SetPos(Vector((bx.mins.x + bx.maxs.x) * 0.5, (bx.mins.y + bx.maxs.y) * 0.5, bx.maxs.z));
-    probe:DrawModel();
+    model:SetPos(Vector((bx.mins.x + bx.maxs.x) * 0.5, (bx.mins.y + bx.maxs.y) * 0.5, bx.maxs.z));
+    model:DrawModel();
 end
 
 drawFill = function(bx, fill)

@@ -203,6 +203,7 @@ function WLWater.OpenMaterialPicker(current, onPick)
         surface.SetDrawColor(255, 255, 255);
         surface.DrawTexturedRect(5, (h - 16) / 2, 16, 16);
     end;
+
     local showAllBox = vgui.Create("DCheckBoxLabel", bar);
     showAllBox:Dock(RIGHT);
     showAllBox:DockMargin(8, 4, 0, 0);
@@ -393,7 +394,6 @@ function WLWater.OpenMaterialPicker(current, onPick)
         end
 
         gameIcon = Material(game.icon);
-
         refresh(true);
     end;
 
