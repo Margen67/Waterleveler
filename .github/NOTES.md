@@ -128,7 +128,7 @@ A volume whose material is empty is not drawn at all (no mesh); it still works f
 
 The "Underwater screen warp" option (`waterleveler_underwater_warp`, a client setting) turns off the `effects/water_warp01` screen overlay that the script draws while you are fully submerged in a volume.
 
-Material icons in the spawnmenu (the stock one and Extended Spawnmenu's) have a right-click option "Use with Water Volume tool" that sets `waterleveler_material` and switches to the tool.
+Material icons in the spawnmenu (the stock one and Extended Spawnmenu's) have a right-click option "Use in water volume" (below "Copy to clipboard") that sets `waterleveler_material` and switches to the tool.
 
 Every numeric `waterleveler_*` convar has limits (sizes 1-32768, offset +-32768, damping/torque/viscosity 0-10, current +-1000), and the server clamps what it receives. The muffled underwater explosion sound needs the blast to be more than 128 units below the surface (the client looks up to 512).
 
@@ -138,7 +138,7 @@ Debugging commands (the volumes themselves come from the Water Volume tool):
 `waterleveler_debug [0|1]` (server, superadmin: prints the status of both realms, then every water trace near a volume, every small hull trace (shotgun pellets) and every point query just outside one, as the hooks answered them; the status again when stopped),
 `waterleveler_explode` (server, superadmin: explode where you look, through the normal explosion path),
 `waterleveler_client_status` (client: module status, counters, your eyes against the volumes),
-`waterleveler_envmap_strength` / `waterleveler_envmap_contrast` (client convars: reflection of `water_movingplane`-style world water),
+`waterleveler_envmap_strength` / `waterleveler_envmap_contrast` (client convars, sliders in the tool's Debug section: reflection of `water_movingplane`-style world water),
 `waterleveler_material_info [material]` (client: how a material is wrapped, its parameters and animation frames, and whether the wrapper's frame counters advance) and
 `waterleveler_watch [0|1]` (client: once a second, how many point queries and traces the engine made against the volumes, plus what `util.PointContents` answers at your eyes; for the underwater sound muffling).
 

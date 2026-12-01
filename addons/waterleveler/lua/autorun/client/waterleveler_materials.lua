@@ -1,12 +1,13 @@
 -- SPDX-License-Identifier: AGPL-3.0-or-later
 -- Copyright (C) 2026 Margen67
--- The material window of the Water Volume tool: a tab for every mounted game, each a list of
--- that game's materials with a preview on the left and the name on the right.
+-- The material window of the Water Volume tool: a list of materials (a preview on the left, the
+-- name on the right) for all the games or one of them. A click shows the material in the tool
+-- at once; double-clicking keeps it, closing the window any other way puts the old one back.
 local rowHeight = 56;
-local pageSize = 120; -- rows shown at once; the list ends with a button for more
-local liquidWords = {"water", "slime", "lava", "liquid", "refract", "shadertest", "ocean", "puddle", "toxic", "acid", "sludge", "tar"};
+local pageSize = 1000; -- rows shown at once; the list ends with a button for more
 local colorRow, colorHover, colorSelected = Color(245, 245, 245), Color(222, 232, 246), Color(70, 130, 200);
 local colorText, colorTextSelected, colorEdge = Color(30, 30, 30), color_white, Color(200, 200, 200);
+local solidName = "Solid color"; -- what the tool's material is set to for one translucent colour
 -- Every .vmt of a search path, found a few directories at a time so the game does not stall
 -- (a big game has tens of thousands). The result is kept for the next time the window opens.
 local scans = {};
@@ -16,7 +17,6 @@ local function scanOf(pathId)
     scan = {
         done = false,
         names = {},
-        lower = {},
         pending = {"materials"}
     };
 
@@ -28,10 +28,6 @@ local function scanOf(pathId)
             local dir = table.remove(scan.pending);
             if not dir then
                 table.sort(scan.names);
-                for i, name in ipairs(scan.names) do
-                    scan.lower[i] = name:lower();
-                end
-
                 scan.done = true;
                 timer.Remove(timerName);
                 return;
@@ -70,6 +66,7 @@ local function previewOf(name)
                 ["$ignorez"] = 1,
                 ["$vertexcolor"] = 1,
             });
+
             return previews[name];
         end
     end
@@ -78,139 +75,88 @@ local function previewOf(name)
     return m;
 end
 
-local function isLiquid(lowerName)
-    for _, word in ipairs(liquidWords) do
-        if lowerName:find(word, 1, true) then return true; end
+--- The games the window offers: All, then each game of WLWater.MaterialGames that is mounted (or
+--- always shown), then any other mounted game. `paths` are the search paths to look through.
+local function gamesToShow()
+    local mounted = {};
+    local engineGames = engine.GetGames() or {};
+    for _, g in ipairs(engineGames) do
+        if g.mounted and g.folder then mounted[g.folder] = g; end
     end
-    return false;
+
+    local out = {{
+        key = "all",
+        title = "All",
+        icon = "icon16/world.png",
+        paths = {"GAME"},
+        games = WLWater.MaterialGames
+    }};
+
+    local known = {
+        garrysmod = true
+    };
+
+    for _, g in ipairs(WLWater.MaterialGames) do
+        local paths = {};
+        for _, folder in ipairs(g.folders) do
+            known[folder] = true;
+            if folder == "MOD" or mounted[folder] then paths[#paths + 1] = folder; end
+        end
+
+        if g.always or #paths > 0 then
+            out[#out + 1] = {
+                key = g.key,
+                title = g.title,
+                icon = g.icon,
+                paths = paths,
+                games = {g}
+            };
+        end
+    end
+
+    for _, g in ipairs(engineGames) do
+        if g.mounted and g.folder and not known[g.folder] and not WLWater.MaterialGamesHidden[g.folder] then
+            out[#out + 1] = {
+                key = g.folder,
+                title = g.title or g.folder,
+                icon = "games/16/" .. g.folder .. ".png",
+                paths = {g.folder},
+                games = {}
+            };
+        end
+    end
+    return out;
 end
 
---- The inside of a tab: a search box, the liquids-only switch and the list for a search path.
-local function fill(tab, pathId, state)
-    local bar = vgui.Create("DPanel", tab);
-    bar:Dock(TOP);
-    bar:SetTall(24);
-    bar:SetPaintBackground(false);
-    local liquids = vgui.Create("DCheckBoxLabel", bar);
-    liquids:Dock(RIGHT);
-    liquids:DockMargin(8, 4, 0, 0);
-    liquids:SetText("Liquids and refraction only");
-    liquids:SetTextColor(color_black);
-    liquids:SetChecked(true);
-    liquids:SizeToContents();
-    local search = vgui.Create("DTextEntry", bar);
-    search:Dock(FILL);
-    search:SetPlaceholderText("Search");
-    local status = vgui.Create("DLabel", tab);
-    status:Dock(BOTTOM);
-    status:SetTall(18);
-    status:SetTextColor(color_black);
-    local list = vgui.Create("DScrollPanel", tab);
-    list:Dock(FILL);
-    list:DockMargin(0, 4, 0, 4);
-    local scan = scanOf(pathId);
-    local matches, shown = {}, 0;
-    local addRows;
-    local function more()
-        local last = math.min(shown + pageSize, #matches);
-        for i = shown + 1, last do
-            local name = matches[i];
-            local row = vgui.Create("DButton", list);
-            row:Dock(TOP);
-            row:SetTall(rowHeight);
-            row:DockMargin(0, 0, 0, 2);
-            row:SetText("");
-            ---@diagnostic disable-next-line: inject-field
-            row.Paint = function(self, w, h)
-                local selected = state.selected == name;
-                surface.SetDrawColor(selected and colorSelected or self:IsHovered() and colorHover or colorRow);
-                surface.DrawRect(0, 0, w, h);
-                surface.SetDrawColor(colorEdge);
-                surface.DrawOutlinedRect(0, 0, w, h);
-                local pm = previewOf(name);
-                if pm then
-                    surface.SetMaterial(pm);
-                    surface.SetDrawColor(255, 255, 255);
-                    surface.DrawTexturedRect(4, 4, h - 8, h - 8);
+--- The default materials of some games for a liquid: its own and the "either" ones that the
+--- game really has.
+local function defaultNames(games, liquid)
+    local names, seen = {}, {};
+    for _, g in ipairs(games) do
+        for _, kind in ipairs({liquid, "either"}) do
+            for _, name in ipairs(g[kind] or {}) do
+                local key = name:lower();
+                if not seen[key] and file.Exists("materials/" .. name .. ".vmt", "GAME") then
+                    seen[key] = true;
+                    names[#names + 1] = name;
                 end
-
-                draw.SimpleText(name, "DermaDefault", h + 4, h / 2, selected and colorTextSelected or colorText, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER);
-            end;
-
-            ---@diagnostic disable-next-line: inject-field
-            row.DoClick = function() state.selected = name; end;
-            ---@diagnostic disable-next-line: inject-field
-            row.DoDoubleClick = function()
-                state.selected = name;
-                state.accept();
-            end;
-        end
-
-        shown = last;
-        if state.moreButton and IsValid(state.moreButton[pathId]) then state.moreButton[pathId]:Remove(); end
-        if shown < #matches then
-            local button = vgui.Create("DButton", list);
-            button:Dock(TOP);
-            button:SetTall(24);
-            button:SetText(("Show more (%d of %d)"):format(shown, #matches));
-            ---@diagnostic disable-next-line: inject-field
-            button.DoClick = function() addRows(); end;
-            state.moreButton = state.moreButton or {};
-            state.moreButton[pathId] = button;
+            end
         end
     end
-
-    addRows = more;
-    local function refresh()
-        list:Clear();
-        matches, shown = {}, 0;
-        local text = search:GetValue():lower();
-        local onlyLiquids = liquids:GetChecked();
-        local lower = scan.lower;
-        -- While the scan runs the names are not sorted or lowered yet.
-        for i, name in ipairs(scan.names) do
-            local l = lower[i] or name:lower();
-            if (text == "" or l:find(text, 1, true)) and (not onlyLiquids or isLiquid(l)) then matches[#matches + 1] = name; end
-        end
-
-        more();
-        status:SetText(scan.done and ("%d materials"):format(#matches) or ("Looking through the game's files: %d materials so far (%d shown)"):format(#scan.names, #matches));
-    end
-
-    ---@diagnostic disable-next-line: inject-field
-    search.OnChange = function() timer.Create("wl_material_search", 0.25, 1, function() if IsValid(tab) then refresh(); end end); end;
-    ---@diagnostic disable-next-line: inject-field
-    liquids.OnChange = refresh;
-    refresh();
-    -- Until the scan is done, the list follows it (a few times a second).
-    if not scan.done then
-        timer.Create("wl_material_follow_" .. pathId, 0.5, 0, function()
-            if not IsValid(tab) then return timer.Remove("wl_material_follow_" .. pathId); end
-            if scan.done then timer.Remove("wl_material_follow_" .. pathId); end
-            refresh();
-        end);
-    end
+    return names;
 end
 
--- A tab is filled when it is first shown, so only the games looked at are searched.
-local function buildTab(parent, pathId, state)
-    local tab = vgui.Create("DPanel", parent);
-    tab:SetPaintBackground(false);
-    ---@diagnostic disable-next-line: inject-field
-    tab.Think = function(self)
-        ---@diagnostic disable-next-line: inject-field
-        self.Think = nil;
-        fill(self, pathId, state);
-    end;
-    return tab;
-end
-
---- Opens the window. `current` is the material to show selected, and `onPick(name)` is
---- called with the chosen material when the player accepts it.
+--- Opens the window. `onPick(name)` is called with every material clicked (the tool shows it)
+--- and with the old one when the window is closed without keeping a choice.
 ---@param current string
 ---@param onPick fun(name: string)
 function WLWater.OpenMaterialPicker(current, onPick)
-    if IsValid(WLWater.MaterialPicker) then WLWater.MaterialPicker:Remove(); end
+    if IsValid(WLWater.MaterialPicker) then
+        -- Replaced by this one: the old window must not put its material back.
+        WLWater.MaterialPickerState.kept = true;
+        WLWater.MaterialPicker:Remove();
+    end
+
     local frame = vgui.Create("DFrame");
     WLWater.MaterialPicker = frame;
     frame:SetTitle("Water material");
@@ -220,40 +166,237 @@ function WLWater.OpenMaterialPicker(current, onPick)
     frame:SetMinHeight(320);
     frame:Center();
     frame:MakePopup();
+    local original = string.Trim(current or "");
     local state = {
-        selected = string.Trim(current or "")
+        selected = original,
+        kept = false
     };
 
-    local function accept()
-        if state.selected ~= "" then onPick(state.selected); end
-        frame:Remove();
+    WLWater.MaterialPickerState = state;
+    ---@diagnostic disable-next-line: inject-field
+    frame.OnRemove = function() if not state.kept then onPick(original); end end;
+    local games = gamesToShow();
+    local game = games[1];
+    local showAll = false;
+    local bar = vgui.Create("DPanel", frame);
+    bar:Dock(TOP);
+    bar:SetTall(24);
+    bar:SetPaintBackground(false);
+    local gameBox = vgui.Create("DComboBox", bar);
+    gameBox:Dock(LEFT);
+    gameBox:SetWide(220);
+    gameBox:SetSortItems(false);
+    local showAllBox = vgui.Create("DCheckBoxLabel", bar);
+    showAllBox:Dock(RIGHT);
+    showAllBox:DockMargin(8, 4, 0, 0);
+    showAllBox:SetText("Show all");
+    showAllBox:SetTextColor(color_black);
+    showAllBox:SizeToContents();
+    local search = vgui.Create("DTextEntry", bar);
+    search:Dock(FILL);
+    search:DockMargin(4, 0, 0, 0);
+    search:SetPlaceholderText("Search");
+    local status = vgui.Create("DLabel", frame);
+    status:Dock(BOTTOM);
+    status:SetTall(18);
+    status:SetTextColor(color_black);
+    local list = vgui.Create("DScrollPanel", frame);
+    list:Dock(FILL);
+    list:DockMargin(0, 4, 0, 4);
+    -- The rows: {value = what the tool's material is set to, label, kind}.
+    local entries, rows, shown = {}, {}, 0;
+    local function liquid()
+        return GetConVar("waterleveler_liquid"):GetString():lower() == "slime" and "slime" or "water";
     end
 
-    state.accept = accept;
-    local buttons = vgui.Create("DPanel", frame);
-    buttons:Dock(BOTTOM);
-    buttons:SetTall(28);
-    buttons:DockMargin(0, 4, 0, 0);
-    buttons:SetPaintBackground(false);
-    local cancel = vgui.Create("DButton", buttons);
-    cancel:Dock(RIGHT);
-    cancel:SetWide(90);
-    cancel:SetText("Cancel");
-    ---@diagnostic disable-next-line: inject-field
-    cancel.DoClick = function() frame:Remove(); end;
-    local use = vgui.Create("DButton", buttons);
-    use:Dock(RIGHT);
-    use:DockMargin(0, 0, 4, 0);
-    use:SetWide(90);
-    use:SetText("Select");
-    ---@diagnostic disable-next-line: inject-field
-    use.DoClick = accept;
-    local sheet = vgui.Create("DPropertySheet", frame);
-    sheet:Dock(FILL);
-    -- Garry's Mod itself, then every mounted game (engine.GetGames lists them with their
-    -- search path names).
-    sheet:AddSheet("Garry's Mod", buildTab(sheet, "MOD", state));
-    for _, game in ipairs(engine.GetGames()) do
-        if game.mounted and game.folder and game.folder ~= "" then sheet:AddSheet(game.title or game.folder, buildTab(sheet, game.folder, state)); end
+    local function choose(value)
+        state.selected = value;
+        onPick(value);
     end
+
+    local addRows;
+    local function more(upTo)
+        local last = math.min(math.max(shown + pageSize, upTo or 0), #entries);
+        for i = shown + 1, last do
+            local entry = entries[i];
+            local row = vgui.Create("DButton", list);
+            rows[entry.value] = row;
+            row:Dock(TOP);
+            row:SetTall(rowHeight);
+            row:DockMargin(0, 0, 0, 2);
+            row:SetText("");
+            ---@diagnostic disable-next-line: inject-field
+            row.Paint = function(self, w, h)
+                local selected = state.selected:lower() == entry.value:lower();
+                surface.SetDrawColor(selected and colorSelected or (self:IsHovered() and colorHover or colorRow));
+                surface.DrawRect(0, 0, w, h);
+                surface.SetDrawColor(colorEdge);
+                surface.DrawOutlinedRect(0, 0, w, h);
+                if entry.kind == "solid" then
+                    local cv = function(name) return GetConVar("waterleveler_color_" .. name):GetInt(); end
+                    surface.SetDrawColor(cv("r"), cv("g"), cv("b"), 255);
+                    surface.DrawRect(4, 4, h - 8, h - 8);
+                elseif entry.kind == "none" then
+                    surface.SetDrawColor(colorEdge);
+                    surface.DrawOutlinedRect(4, 4, h - 8, h - 8);
+                    surface.DrawLine(4, 4, h - 4, h - 4);
+                else
+                    local pm = previewOf(entry.value);
+                    if pm then
+                        surface.SetMaterial(pm);
+                        surface.SetDrawColor(255, 255, 255);
+                        surface.DrawTexturedRect(4, 4, h - 8, h - 8);
+                    end
+                end
+
+                draw.SimpleText(entry.label, "DermaDefault", h + 4, h / 2, selected and colorTextSelected or colorText, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER);
+            end;
+
+            ---@diagnostic disable-next-line: inject-field
+            row.DoClick = function() choose(entry.value); end;
+            ---@diagnostic disable-next-line: inject-field
+            row.DoDoubleClick = function()
+                choose(entry.value);
+                state.kept = true;
+                frame:Remove();
+            end;
+        end
+
+        shown = last;
+        if IsValid(state.moreButton) then state.moreButton:Remove(); end
+        if shown < #entries then
+            local button = vgui.Create("DButton", list);
+            button:Dock(TOP);
+            button:SetTall(24);
+            button:SetText(("Show more (%d of %d)"):format(shown, #entries));
+            ---@diagnostic disable-next-line: inject-field
+            button.DoClick = function() addRows(); end;
+            state.moreButton = button;
+        end
+    end
+
+    addRows = more;
+    local function scrollToSelected()
+        timer.Simple(0, function()
+            if not IsValid(list) then return; end
+            local row = rows[state.selected];
+            if not row then
+                -- The row may be on a page that is not shown yet.
+                for i, entry in ipairs(entries) do
+                    if entry.value:lower() == state.selected:lower() then
+                        if i > shown then more(i); end
+                        row = rows[entry.value];
+                        break;
+                    end
+                end
+            end
+
+            if IsValid(row) then
+                list:InvalidateLayout(true);
+                list:ScrollToChild(row);
+            end
+        end);
+    end
+
+    local function refresh(scroll)
+        list:Clear();
+        entries, rows, shown = {}, {}, 0;
+        state.moreButton = nil;
+        local text = search:GetValue():lower();
+        local kind = liquid();
+        local waiting = false;
+        local function add(value, label, entryKind)
+            entries[#entries + 1] = {
+                value = value,
+                label = label,
+                kind = entryKind
+            };
+        end
+
+        -- Not while searching: the solid colour, the usual materials and "Nothing".
+        if text == "" then
+            add(solidName, solidName, "solid");
+            for _, name in ipairs(WLWater.PinnedMaterials(kind)) do
+                if name == "" then
+                    add("", "Nothing", "none");
+                else
+                    add(name, name, "material");
+                end
+            end
+        end
+
+        local names, seen = {}, {};
+        if showAll then
+            for _, path in ipairs(game.paths) do
+                local scan = scanOf(path);
+                waiting = waiting or not scan.done;
+                for _, name in ipairs(scan.names) do
+                    local key = name:lower();
+                    if not seen[key] then
+                        seen[key] = true;
+                        names[#names + 1] = name;
+                    end
+                end
+            end
+        else
+            names = defaultNames(game.games, kind);
+        end
+
+        for _, name in ipairs(names) do
+            if text == "" or name:lower():find(text, 1, true) then add(name, name, "material"); end
+        end
+
+        more();
+        if waiting then
+            status:SetText("Looking through the game's files: " .. #names .. " materials so far");
+        elseif not showAll and #game.games == 0 then
+            status:SetText("No default materials for this game: tick Show all");
+        else
+            status:SetText(("%d materials"):format(#names));
+        end
+
+        if scroll then scrollToSelected(); end
+    end
+
+    for i, g in ipairs(games) do
+        gameBox:AddChoice(g.title, g.key, i == 1, g.icon);
+    end
+
+    ---@diagnostic disable-next-line: inject-field
+    gameBox.OnSelect = function(_, _, _, key)
+        for _, g in ipairs(games) do
+            if g.key == key then game = g; end
+        end
+
+        refresh(true);
+    end;
+
+    ---@diagnostic disable-next-line: inject-field
+    showAllBox.OnChange = function(_, value)
+        showAll = value;
+        refresh(true);
+    end;
+
+    ---@diagnostic disable-next-line: inject-field
+    search.OnChange = function() timer.Create("wl_material_search", 0.25, 1, function() if IsValid(frame) then refresh(false); end end); end;
+    -- The usual materials follow the liquid; the list follows it while the window is open.
+    cvars.AddChangeCallback("waterleveler_liquid", function() if IsValid(frame) then refresh(false); end end, "wl_material_picker");
+    -- A "Show all" list is built when the files have been looked through.
+    timer.Create("wl_material_follow", 0.25, 0, function()
+        if not IsValid(frame) then return timer.Remove("wl_material_follow"); end
+        if showAll then
+            for _, path in ipairs(game.paths) do
+                if not scanOf(path).done then return; end
+            end
+
+            if not state.followed or state.followed ~= game.key then
+                state.followed = game.key;
+                refresh(true);
+            end
+        else
+            state.followed = nil;
+        end
+    end);
+
+    refresh(true);
 end

@@ -36,15 +36,36 @@ WLWater = WLWater or {};
 --- for water 0.1 below where a bullet hit the floor (1/32 above it), so this must exceed 0.13.
 WLWater.ContactDepth = 0.25;
 --- The colour of a liquid when it is drawn as a solid colour or outlined (also the Water Volume
---- tool's defaults and the debug view's colours): blue for water, green for slime.
---- Returns r, g, b (0-255).
+--- tool's defaults): blue for water, murky green for slime. Returns r, g, b (0-255).
 function WLWater.LiquidColor(liquid)
-    if tostring(liquid or ""):lower() == "slime" then return 90, 255, 120; end
+    if tostring(liquid or ""):lower() == "slime" then return 45, 47, 27; end
     return 90, 190, 255;
 end
 
 --- Alpha of a solid-colour fill by default, and of the debug view's fill.
 WLWater.FillAlpha = 110;
+
+--- Alpha of a liquid's solid colour by default (slime is far more opaque than water).
+function WLWater.LiquidAlpha(liquid)
+    if tostring(liquid or ""):lower() == "slime" then return 210; end
+    return WLWater.FillAlpha;
+end
+
+--- The debug view's colours, which ignore the colours a volume was made with: blue for water,
+--- green for slime. `outline` asks for the outline's colour. Returns r, g, b (0-255).
+function WLWater.DebugColor(liquid, outline)
+    if tostring(liquid or ""):lower() == "slime" then
+        if outline then return 0, 255, 0; end
+        return 90, 255, 120;
+    end
+    return 90, 190, 255;
+end
+
+--- The material a liquid starts with: what a map's water brush of that liquid uses.
+function WLWater.DefaultMaterial(liquid)
+    if tostring(liquid or ""):lower() == "slime" then return "nature/water_movingplane_dx70"; end
+    return "nature/water_movingplane";
+end
 --- Where a volume of `size` (Vector) goes for the trace `tr`: it rests against the surface the
 --- trace hit (floor, wall or ceiling), then moves by `offset` (a Vector, optional).
 --- Returns mins, maxs, center. Shared by the tool's preview (client) and the spawn (server).

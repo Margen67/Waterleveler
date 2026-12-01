@@ -148,7 +148,8 @@ end
 -- parameters is used, with the original's proxies.
 local carried = {"$envmap", "$envmaptint", "$envmapcontrast", "$normalmapalphaenvmapmask", "$color", "$alpha"};
 -- The brush's reflection is sparse and contrasty; a plain envmap on a mesh is a flat wash.
-local envStrength, envContrast = 0.2, 0.9;
+local envStrength = CreateClientConVar("waterleveler_envmap_strength", "0.2", true, false, "Reflection strength of world water volumes", 0, 4);
+local envContrast = CreateClientConVar("waterleveler_envmap_contrast", "0.9", true, false, "Reflection contrast of world water volumes (0 = normal, 1 = high)", 0, 1);
 local function wrapLightmappedWater(m, base, bump)
     unlitCount = unlitCount + 1;
     local params = inherit(m, {
@@ -175,8 +176,6 @@ local function wrapLightmappedWater(m, base, bump)
     local baseTex, bumpTex = m:GetTexture("$basetexture"), m:GetTexture("$bumpmap");
     local baseFrames = baseTex and baseTex:GetNumAnimationFrames() or 1;
     local bumpFrames = bumpTex and bumpTex:GetNumAnimationFrames() or 1;
-    params["$envmaptint"] = ("[%s %s %s]"):format(envStrength, envStrength, envStrength);
-    params["$envmapcontrast"] = envContrast;
     local wrapped = CreateMaterial("wl_water_lit_" .. unlitCount, "VertexLitGeneric", params);
     return {
         mat = wrapped,
@@ -190,6 +189,9 @@ local function wrapLightmappedWater(m, base, bump)
             bumpFrames = bumpFrames
         },
         animate = function(t)
+            local strength = envStrength:GetFloat();
+            wrapped:SetVector("$envmaptint", Vector(strength, strength, strength));
+            wrapped:SetFloat("$envmapcontrast", envContrast:GetFloat());
             if baseFrames > 1 then wrapped:SetInt("$frame", math.floor(t * 21) % baseFrames); end
             if bumpFrames > 1 then wrapped:SetInt("$bumpframe", math.floor(t * 21) % bumpFrames); end
         end
@@ -798,7 +800,7 @@ local function debugColor(liquid, alpha)
     local byAlpha = debugColors[liquid == "slime" and "slime" or "water"];
     local c = byAlpha[alpha];
     if not c then
-        local r, g, b = WLWater.LiquidColor(liquid);
+        local r, g, b = WLWater.DebugColor(liquid, alpha == 255);
         c = Color(r, g, b, alpha);
         byAlpha[alpha] = c;
     end

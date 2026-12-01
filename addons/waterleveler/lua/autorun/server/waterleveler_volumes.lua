@@ -230,7 +230,7 @@ local function finish(ply, id, box, opts)
     box.beneath = opts.beneath ~= false;
     box.liquid = opts.liquid;
     box.solid = opts.solid == true;
-    box.color = colorOf(opts.color, WLWater.FillAlpha);
+    box.color = colorOf(opts.color, WLWater.LiquidAlpha(opts.liquid));
     box.outline = opts.outline == true;
     box.outlineColor = colorOf(opts.outlineColor, 255);
     boxes[id] = box;
@@ -320,7 +320,7 @@ end
 ---                 solid colour or an outline)
 ---   beneath       true (the inside shows the material's _beneath texture)
 ---   solid         false (true: drawn as one translucent colour instead of the material)
----   color         the liquid's colour (WLWater.LiquidColor) with alpha WLWater.FillAlpha:
+---   color         the liquid's colour (WLWater.LiquidColor) with alpha WLWater.LiquidAlpha:
 ---                 the solid colour (a Color)
 ---   outline       false (true: the box's edges are drawn)
 ---   outlineColor  the liquid's colour, opaque (a Color)

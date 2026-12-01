@@ -221,7 +221,6 @@ function TOOL:LeftClick(trace)
 end
 
 if CLIENT then
-    local presets = {"nature/water_movingplane", "nature/water_movingplane_dx70", "gm_construct/water_13", "models/shadertest/predator", "models/shadertest/shader3",};
     local rowHeight = 20;
     local controlHeight = 22; -- the Liquid and Material rows
     ---@param panel ControlPanel
@@ -363,8 +362,10 @@ if CLIENT then
             RunConsoleCommand("waterleveler_liquid", data);
             -- The colours follow the liquid: blue for water, green for slime.
             local r, g, b = WLWater.LiquidColor(data);
+            -- A real material (not the solid colour) goes back to the liquid's own.
+            if not isSolid(GetConVar("waterleveler_material"):GetString()) then RunConsoleCommand("waterleveler_material", WLWater.DefaultMaterial(data)); end
             for prefix, alpha in pairs({
-                color = WLWater.FillAlpha,
+                color = WLWater.LiquidAlpha(data),
                 outline = 255
             }) do
                 RunConsoleCommand("waterleveler_" .. prefix .. "_r", tostring(r));
@@ -375,7 +376,7 @@ if CLIENT then
         end;
 
         panel:AddItem(liquidRow);
-        -- Material: one text entry with a button that drops down the presets.
+        -- Material: a text entry and a button for the window with the materials of every game.
         -- One full row (not the form's label and control pair, which sizes the control itself).
         local materialRow = vgui.Create("DPanel");
         materialRow:SetPaintBackground(false);
@@ -401,49 +402,15 @@ if CLIENT then
         entry:Dock(FILL);
         entry:SetPaintBackground(false);
         entry:SetConVar("waterleveler_material");
-        local arrow = vgui.Create("DButton", materialRow);
-        arrow:Dock(RIGHT);
-        arrow:DockMargin(2, 0, 0, 0);
-        arrow:SetWide(controlHeight);
-        arrow:SetText("");
-        arrow:SetIcon("icon16/bullet_arrow_down.png");
         -- The window with every material of every mounted game.
         local browse = vgui.Create("DButton", materialRow);
         browse:Dock(RIGHT);
         browse:DockMargin(2, 0, 0, 0);
         browse:SetWide(controlHeight);
         browse:SetText("...");
-        browse:SetTooltip("Browse the materials of the games you have mounted");
+        browse:SetTooltip("Pick a material (the list of every game you have mounted)");
         ---@diagnostic disable-next-line: inject-field
         browse.DoClick = function() WLWater.OpenMaterialPicker(GetConVar("waterleveler_material"):GetString(), function(name) RunConsoleCommand("waterleveler_material", name); end); end;
-        ---@diagnostic disable-next-line: inject-field
-        arrow.DoClick = function()
-            local menu = DermaMenu();
-            local width = holder:GetWide() + arrow:GetWide() + 2;
-            local function addPreset(name)
-                local option = menu:AddOption(name, function() RunConsoleCommand("waterleveler_material", name); end);
-                local layout = option.PerformLayout;
-                -- The stock option is 30 units wider than its text and indents it for an icon:
-                -- use the text field's 6 units of padding on both sides instead.
-                ---@diagnostic disable-next-line: inject-field
-                option.PerformLayout = function(self, w, h)
-                    layout(self, w, h);
-                    self:SetWide(math.max(width, self:GetTextSize() + 12));
-                    self:SetTextInset(6, 0);
-                end;
-            end
-
-            addPreset(solidMaterial);
-            for _, m in ipairs(presets) do
-                addPreset(m);
-            end
-
-            -- Below the field.
-            local x, y = holder:LocalToScreen(0, holder:GetTall());
-            menu:SetMinimumWidth(width);
-            menu:Open(x, y, false, arrow);
-        end;
-
         panel:AddItem(materialRow);
         local function solid()
             return isSolid(GetConVar("waterleveler_material"):GetString());
@@ -478,6 +445,11 @@ if CLIENT then
             cvars.AddChangeCallback("waterleveler_" .. name, function() timer.Simple(0, function() if IsValid(debugForm) and debugActive() then debugForm:SetExpanded(true); end end); end, "waterleveler_debug_panel_" .. name);
         end
 
+        for _, slider in ipairs({{"Reflection strength", "waterleveler_envmap_strength", 0, 4, 2}, {"Reflection contrast", "waterleveler_envmap_contrast", 0, 1, 2}}) do
+            local sl = debugForm:NumSlider(slider[1], slider[2], slider[3], slider[4], slider[5]);
+            sl:SetTall(rowHeight);
+        end
+
         debugForm:CheckBox("Draw every volume as a solid color", "waterleveler_debug_fill");
         debugForm:CheckBox("Draw an outline around every volume", "waterleveler_debug_outline");
         local overBox = debugForm:CheckBox("The outline draws over everything else", "waterleveler_debug_outline_top");
@@ -490,6 +462,8 @@ if CLIENT then
             end
 
             RunConsoleCommand("waterleveler_underwater_warp", "1");
+            RunConsoleCommand("waterleveler_envmap_strength", "0.2");
+            RunConsoleCommand("waterleveler_envmap_contrast", "0.9");
             for _, name in ipairs({"debug_fill", "debug_outline", "debug_outline_top"}) do
                 RunConsoleCommand("waterleveler_" .. name, "0");
             end
