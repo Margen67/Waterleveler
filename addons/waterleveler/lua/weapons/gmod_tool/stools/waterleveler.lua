@@ -306,9 +306,9 @@ if CLIENT then
         shape:Dock(FILL);
         shape:SetSortItems(false);
         local shapeNow = GetConVar("waterleveler_shape");
-        local current = shapeNow and shapeNow:GetString() or "box";
+        local chosen = shapeNow and shapeNow:GetString() or "box";
         for _, name in ipairs(WLWater.Shapes) do
-            shape:AddChoice(WLWater.ShapeNames[name], name, name == current);
+            shape:AddChoice(WLWater.ShapeNames[name], name, name == chosen);
         end
 
         ---@diagnostic disable-next-line: inject-field
@@ -579,7 +579,7 @@ if CLIENT then
         local origin = (mins + maxs) * 0.5;
         if points then mins, maxs = origin + hullMins, origin + hullMaxs; end
         -- A group is drawn without the joints between its hulls (the module cuts them away).
-        if shapeHulls then faces = WLWater.GroupFaces(shapeHulls, shapeKey, faces); end
+        if shapeHulls then faces = WLWater.GroupFaces(shapeHulls, shapeKey, faces --[[@as Vector[][] ]]); end
         if WLWater.DrawVolume then
             local function str(name, default)
                 local cv = handle(name);
