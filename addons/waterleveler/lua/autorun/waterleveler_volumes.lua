@@ -109,10 +109,10 @@ WLWater.ShapeNames = {
     triangle = "Triangle",
     diamond = "Diamond",
     slope = "Slope",
-    l = "L (group)",
-    step = "Staircase (group)",
-    u = "U (group)",
-    ring = "Ring (group)"
+    l = "L",
+    step = "Staircase",
+    u = "U",
+    ring = "Ring"
 };
 
 -- Shapes that are groups of boxes (not convex): each box as fractions of the size,
