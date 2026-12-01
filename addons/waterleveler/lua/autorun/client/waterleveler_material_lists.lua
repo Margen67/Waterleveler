@@ -57,13 +57,12 @@ WLWater.MaterialGamesHidden = {
 };
 
 --- The materials at the top of the window, below "Solid color" and above the game's own
---- (not shown while searching, and not listed again below). Returns a list of material names;
---- "" is "Nothing". The default comes first; the dark sewer water is only a water material.
+--- (not shown while searching, and not listed again below). Returns a list of material names.
+--- The default comes first; the dark sewer water is only a water material.
 ---@param liquid string
 ---@return string[]
 function WLWater.PinnedMaterials(liquid)
     local list = {WLWater.DefaultMaterial(liquid)};
     if liquid ~= "slime" then list[#list + 1] = "nature/sewer_waterdarkfog_dx70"; end
-    list[#list + 1] = "";
     return list;
 end

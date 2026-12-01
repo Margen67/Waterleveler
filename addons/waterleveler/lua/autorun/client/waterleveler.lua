@@ -102,3 +102,39 @@ wrapMaterialContentType();
 -- Addons that load after this file and register their own "material" type replace it.
 hook.Add("InitPostEntity", "waterleveler_material_menu", wrapMaterialContentType);
 hook.Add("PopulateContent", "waterleveler_material_menu", wrapMaterialContentType);
+
+local groupFacesKey, groupFacesList;
+--- The outer faces of a group of hulls (a list of lists of Vectors) for the preview: the client
+--- module cuts away the parts inside other hulls. Without the module, or for a hull it refuses,
+--- `fallback` (every face of every hull, with the joints) is given. Reused while `key` is.
+---@param hulls Vector[][]
+---@param key string
+---@param fallback Vector[][]
+---@return Vector[][]
+function WLWater.GroupFaces(hulls, key, fallback)
+    if groupFacesKey == key then return groupFacesList; end
+    groupFacesKey, groupFacesList = key, fallback;
+    if not waterlevelercore or not waterlevelercore.GroupFaces then return fallback; end
+    local flats = {};
+    for h, points in ipairs(hulls) do
+        flats[h] = {};
+        for _, p in ipairs(points) do
+            table.insert(flats[h], p.x);
+            table.insert(flats[h], p.y);
+            table.insert(flats[h], p.z);
+        end
+    end
+
+    local result = waterlevelercore.GroupFaces(flats);
+    if not result then return fallback; end
+    local faces = {};
+    for i, flat in ipairs(result) do
+        faces[i] = {};
+        for k = 1, #flat, 3 do
+            faces[i][#faces[i] + 1] = Vector(flat[k], flat[k + 1], flat[k + 2]);
+        end
+    end
+
+    groupFacesList = faces;
+    return faces;
+end

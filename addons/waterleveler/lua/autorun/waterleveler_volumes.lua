@@ -102,34 +102,71 @@ function WLWater.Placement(tr, size, offset)
 end
 
 --- The tool's preset shapes.
-WLWater.Shapes = {"box", "triangle"};
+WLWater.Shapes = {"box", "triangle", "diamond", "slope", "l", "step", "u", "ring"};
+--- The names the tool's Shape list shows.
+WLWater.ShapeNames = {
+    box = "Box",
+    triangle = "Triangle",
+    diamond = "Diamond",
+    slope = "Slope",
+    l = "L (group)",
+    step = "Staircase (group)",
+    u = "U (group)",
+    ring = "Ring (group)"
+};
+
+-- Shapes that are groups of boxes (not convex): each box as fractions of the size,
+-- {x1, y1, z1, x2, y2, z2}.
+local third = 1 / 3;
+local groupBoxes = {
+    l = {{0, 0, 0, 0.5, 0.5, 1}, {0.5, 0, 0, 1, 0.5, 1}, {0, 0.5, 0, 0.5, 1, 1}},
+    step = {{0, 0, 0, third, 1, third}, {third, 0, 0, 2 * third, 1, 2 * third}, {2 * third, 0, 0, 1, 1, 1}},
+    u = {{0, 0, 0, third, 1, 1}, {third, 0, 0, 2 * third, 0.5, 1}, {2 * third, 0, 0, 1, 1, 1}},
+    ring = {{0, 0, 0, 1, third, 1}, {0, 2 * third, 0, 1, 1, 1}, {0, third, 0, third, 2 * third, 1}, {2 * third, third, 0, 1, 2 * third, 1}},
+};
+
 local lastShape = {
     key = ""
 };
 
 --- A preset shape of `size` (Vector) turned by `pitch`, `yaw` and `roll` degrees (the engine's
 --- Angle: yaw about the vertical axis, pitch about Y, roll about X; applied roll first, then
---- pitch, then yaw), around the origin: "box", or "triangle" (a triangular prism: before turning,
---- the box's low edge is the base and the apex is the middle of the opposite edge, seen from above).
+--- pitch, then yaw), around the origin: "box"; "triangle" (a triangular prism: before turning,
+--- the box's low edge is the base and the apex is the middle of the opposite edge, seen from above);
+--- "diamond" (a prism along X whose end is a diamond) and "slope" (a box with a sloped top, high
+--- on the +Y side); and the groups "l", "step", "u" and "ring" (made of boxes).
 --- Returns points (the corners, Vectors), faces (the corners of each face, counter-clockwise seen
---- from outside), mins and maxs (the box around it) and the surface plane {nx, ny, nz, dist}
---- (the most upward-facing face, as the engine picks it), or nil, err. The result is reused while
---- the arguments stay the same, so it must not be changed.
+--- from outside), mins and maxs (the box around it), the surface plane {nx, ny, nz, dist}
+--- (the most upward-facing face, as the engine picks it) and, for a group, its hulls (a list of
+--- the points of each; the faces are then all of theirs, with the joints between hulls), or nil,
+--- err. The result is reused while the arguments stay the same, so it must not be changed.
 ---@param shape string
 ---@param size Vector
 ---@param pitch number
 ---@param yaw number
 ---@param roll number
----@return Vector[]?, Vector[][]|string, Vector?, Vector?, number[]?
+---@return Vector[]?, Vector[][]|string, Vector?, Vector?, number[]?, Vector[][]?
 function WLWater.ShapeHull(shape, size, pitch, yaw, roll)
     local key = ("%s|%.3f|%.3f|%.3f|%.3f|%.3f|%.3f"):format(shape, size.x, size.y, size.z, pitch, yaw, roll);
-    if lastShape.key == key then return lastShape.points, lastShape.faces, lastShape.mins, lastShape.maxs, lastShape.surface; end
+    if lastShape.key == key then return lastShape.points, lastShape.faces, lastShape.mins, lastShape.maxs, lastShape.surface, lastShape.hulls; end
     local hx, hy, hz = size.x * 0.5, size.y * 0.5, size.z * 0.5;
-    local base;
+    -- Each piece is a polygon (counter-clockwise in its own two axes) extruded along the third:
+    -- the axis, the polygon, the half length of the extrusion and where its middle is.
+    local pieces = {};
     if shape == "box" then
-        base = {{-hx, -hy}, {hx, -hy}, {hx, hy}, {-hx, hy}};
+        pieces[1] = {"z", {{-hx, -hy}, {hx, -hy}, {hx, hy}, {-hx, hy}}, hz, Vector()};
     elseif shape == "triangle" then
-        base = {{-hx, -hy}, {hx, -hy}, {0, hy}};
+        pieces[1] = {"z", {{-hx, -hy}, {hx, -hy}, {0, hy}}, hz, Vector()};
+    elseif shape == "diamond" then
+        pieces[1] = {"x", {{0, -hz}, {hy, 0}, {0, hz}, {-hy, 0}}, hx, Vector()};
+    elseif shape == "slope" then
+        pieces[1] = {"x", {{-hy, -hz}, {hy, -hz}, {hy, hz}, {-hy, 0}}, hx, Vector()};
+    elseif groupBoxes[shape] then
+        for _, b in ipairs(groupBoxes[shape]) do
+            local x1, y1, z1, x2, y2, z2 = (b[1] - 0.5) * size.x, (b[2] - 0.5) * size.y, (b[3] - 0.5) * size.z, (b[4] - 0.5) * size.x, (b[5] - 0.5) * size.y, (b[6] - 0.5) * size.z;
+            local w, d = (x2 - x1) * 0.5, (y2 - y1) * 0.5;
+            pieces[#pieces + 1] = {"z", {{-w, -d}, {w, -d}, {w, d}, {-w, d}}, (z2 - z1) * 0.5, Vector((x1 + x2) * 0.5, (y1 + y2) * 0.5, (z1 + z2) * 0.5)};
+        end
     else
         return nil, "unknown shape " .. tostring(shape);
     end
@@ -144,24 +181,48 @@ function WLWater.ShapeHull(shape, size, pitch, yaw, roll)
         return Vector(x, y, z);
     end
 
-    local low, high = {}, {};
-    local points = {};
-    for i, p in ipairs(base) do
-        low[i], high[i] = turn(p[1], p[2], -hz), turn(p[1], p[2], hz);
-        points[#points + 1] = low[i];
-        points[#points + 1] = high[i];
-    end
+    -- A cyclic permutation of the axes keeps a counter-clockwise polygon counter-clockwise.
+    local lift = {
+        z = function(u, v, w) return u, v, w; end,
+        x = function(u, v, w) return w, u, v; end,
+        y = function(u, v, w) return v, w, u; end,
+    };
 
-    local count = #base;
-    local faces = {{}, {}};
-    for i = count, 1, -1 do
-        faces[1][#faces[1] + 1] = low[i]; -- the bottom, seen from below
-    end
+    local points, faces, hulls = {}, {}, {};
+    for _, piece in ipairs(pieces) do
+        local axis, base, half, at = piece[1], piece[2], piece[3], piece[4];
+        local low, high, own = {}, {}, {};
+        for i, p in ipairs(base) do
+            local x, y, z = lift[axis](p[1], p[2], -half);
+            low[i] = turn(x + at.x, y + at.y, z + at.z);
+            x, y, z = lift[axis](p[1], p[2], half);
+            high[i] = turn(x + at.x, y + at.y, z + at.z);
+            own[#own + 1] = low[i];
+            own[#own + 1] = high[i];
+        end
 
-    for i = 1, count do
-        faces[2][i] = high[i];
-        local j = i % count + 1;
-        faces[#faces + 1] = {low[i], low[j], high[j], high[i]};
+        local count = #base;
+        local bottom, top = {}, {};
+        for i = count, 1, -1 do
+            bottom[#bottom + 1] = low[i]; -- seen from outside, the bottom end
+        end
+
+        for i = 1, count do
+            top[i] = high[i];
+        end
+
+        faces[#faces + 1] = bottom;
+        faces[#faces + 1] = top;
+        for i = 1, count do
+            local j = i % count + 1;
+            faces[#faces + 1] = {low[i], low[j], high[j], high[i]};
+        end
+
+        for _, p in ipairs(own) do
+            points[#points + 1] = p;
+        end
+
+        hulls[#hulls + 1] = own;
     end
 
     local mins, maxs = Vector(points[1]), Vector(points[1]);
@@ -183,13 +244,15 @@ function WLWater.ShapeHull(shape, size, pitch, yaw, roll)
         end
     end
 
+    local group = groupBoxes[shape] and hulls or nil;
     lastShape = {
         key = key,
         points = points,
         faces = faces,
         mins = mins,
         maxs = maxs,
-        surface = surface
+        surface = surface,
+        hulls = group
     };
-    return points, faces, mins, maxs, surface;
+    return points, faces, mins, maxs, surface, group;
 end

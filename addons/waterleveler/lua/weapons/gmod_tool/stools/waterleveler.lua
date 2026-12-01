@@ -102,11 +102,11 @@ end
 -- the key that changes when the shape does.
 local function readShape(shape, size, pitch, yaw, roll)
     shape = tostring(shape):lower();
-    if shape ~= "triangle" then shape = "box"; end
+    if not WLWater.ShapeNames[shape] then shape = "box"; end
     pitch, yaw, roll = math.Clamp(pitch, -180, 180), math.Clamp(yaw, -180, 180), math.Clamp(roll, -180, 180);
     if shape == "box" and pitch == 0 and yaw == 0 and roll == 0 then return nil, "box"; end
-    local points, faces, mins, maxs, surface = WLWater.ShapeHull(shape, size, pitch, yaw, roll);
-    return points, ("%s|%s|%s|%s"):format(shape, pitch, yaw, roll), faces, mins, maxs, surface;
+    local points, faces, mins, maxs, surface, hulls = WLWater.ShapeHull(shape, size, pitch, yaw, roll);
+    return points, ("%s|%s|%s|%s"):format(shape, pitch, yaw, roll), faces, mins, maxs, surface, hulls;
 end
 
 -- The colour stored in the convars <prefix>_r, _g, _b and _a.
@@ -179,7 +179,7 @@ function TOOL:LeftClick(trace)
 
     local size = readSize(get);
     local mins, maxs = WLWater.Placement(trace, size, readOffset(get, size));
-    local localPoints = readShape(self:GetClientInfo("shape"), size, get("pitch"), get("yaw"), get("roll"));
+    local localPoints, _, _, _, _, _, localHulls = readShape(self:GetClientInfo("shape"), size, get("pitch"), get("yaw"), get("roll"));
     local opts = {
         liquid = self:GetClientInfo("liquid"):lower() == "slime" and "slime" or "water",
         fluid = self:GetClientNumber("fluid", 1) ~= 0,
@@ -201,7 +201,19 @@ function TOOL:LeftClick(trace)
     };
 
     local id, err;
-    if localPoints then
+    if localHulls then
+        -- A group of hulls under one id.
+        local centre = (mins + maxs) * 0.5;
+        local hulls = {};
+        for h, list in ipairs(localHulls) do
+            hulls[h] = {};
+            for i, p in ipairs(list) do
+                hulls[h][i] = p + centre;
+            end
+        end
+
+        id, err = WLWater.SpawnHullGroup(ply, hulls, opts);
+    elseif localPoints then
         local centre = (mins + maxs) * 0.5;
         local points = {};
         for i, p in ipairs(localPoints) do
@@ -294,9 +306,11 @@ if CLIENT then
         shape:Dock(FILL);
         shape:SetSortItems(false);
         local shapeNow = GetConVar("waterleveler_shape");
-        local isTriangle = shapeNow and shapeNow:GetString() == "triangle";
-        shape:AddChoice("Box", "box", not isTriangle);
-        shape:AddChoice("Triangle", "triangle", isTriangle);
+        local current = shapeNow and shapeNow:GetString() or "box";
+        for _, name in ipairs(WLWater.Shapes) do
+            shape:AddChoice(WLWater.ShapeNames[name], name, name == current);
+        end
+
         ---@diagnostic disable-next-line: inject-field
         shape.OnSelect = function(_, _, _, data) RunConsoleCommand("waterleveler_shape", data); end;
         panel:AddItem(shapeRow);
@@ -561,9 +575,11 @@ if CLIENT then
         local mins, maxs = WLWater.Placement(tr, size, readOffset(function(name) return convar("waterleveler_" .. name, 0); end, size));
         -- A shape other than an upright box: its faces (around the origin) and the box around it.
         local shapeCvar = handle("waterleveler_shape");
-        local points, shapeKey, faces, hullMins, hullMaxs, shapeSurface = readShape(shapeCvar and shapeCvar:GetString() or "box", size, convar("waterleveler_pitch", 0), convar("waterleveler_yaw", 0), convar("waterleveler_roll", 0));
+        local points, shapeKey, faces, hullMins, hullMaxs, shapeSurface, shapeHulls = readShape(shapeCvar and shapeCvar:GetString() or "box", size, convar("waterleveler_pitch", 0), convar("waterleveler_yaw", 0), convar("waterleveler_roll", 0));
         local origin = (mins + maxs) * 0.5;
         if points then mins, maxs = origin + hullMins, origin + hullMaxs; end
+        -- A group is drawn without the joints between its hulls (the module cuts them away).
+        if shapeHulls then faces = WLWater.GroupFaces(shapeHulls, shapeKey, faces); end
         if WLWater.DrawVolume then
             local function str(name, default)
                 local cv = handle(name);

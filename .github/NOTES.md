@@ -183,7 +183,7 @@ Not verified:
   Currents (`currentx`, `currenty`, `currentz`) are verified too.
 - Whether `SetSaveValue` accepts a number for a `FIELD_CHARACTER` field. If not, use
   `waterleveler.SetSaveKey("")`; the engine hook does not depend on it.
-- Linux: the hooks (server and client) are found by signature, with one alternative per build of the 64-bit game (the dev branch and the x86-64 branch). The x86-64 branch's modules reach globals through the GOT (so the decoders follow that), its `Ray_t` flags are 8 bytes later and its `CBaseEntity` fields differ from the dev branch's. Its game client loads `client_client.so`, `server_client.so` and `lua_shared_client.so`, and the module finds them by those names too.
+- Linux: the hooks (server and client) are found by signature, with one alternative per build of the 64-bit game (the dev branch and the x86-64 branch). The x86-64 branch's modules reach globals through the GOT (so the decoders follow that), its `Ray_t` flags are 8 bytes later and its `CBaseEntity` fields differ from the dev branch's. Its game client loads `client_client.so`, `server_client.so` and `lua_shared_client.so`, and the module finds them by those names too. The Lua API comes from `gmod`'s own lookup (no workaround for `lua_shared*.so` names or the working directory).
   The Linux server has no RTTI for `CTEExplosion`, so explosion events are recognised by the
   temp entity's name; entities are keyed by their handle's index instead of the edict's.
 - Game updates: the hooks are found by signature, so an update that changes those functions

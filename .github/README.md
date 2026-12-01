@@ -50,7 +50,7 @@ Tools tab > Construction > **Water Volume**.
 |----------------|-----------------------------------------------------------------------|
 | Left click     | Create a volume where you aim; it rests on the surface you aim at     |
 | Reload         | Remove every volume that touches the preview                          |
-| Shape          | Box or triangle (a triangular prism)                                  |
+| Shape          | Box, triangle, diamond, slope, or the groups L, staircase, U and ring |
 | Size, Offset, Pitch, Yaw, Roll | Size per axis (or all at once), an offset per axis, and the shape turned on every axis |
 | Liquid         | Water or slime                                                        |
 | Buoyancy       | Props float; damping, torque, viscosity, aerodynamics and currents    |
