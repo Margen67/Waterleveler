@@ -134,7 +134,9 @@ local function defaultNames(games, liquid)
     local names, seen = {}, {};
     for _, g in ipairs(games) do
         for _, kind in ipairs({liquid, "either"}) do
-            for _, name in ipairs(g[kind] or {}) do
+            ---@type string[]
+            local listed = g[kind] or {};
+            for _, name in ipairs(listed) do
                 local key = name:lower();
                 if not seen[key] and file.Exists("materials/" .. name .. ".vmt", "GAME") then
                     seen[key] = true;
@@ -276,18 +278,22 @@ function WLWater.OpenMaterialPicker(current, onPick)
     end
 
     addRows = more;
+    local function indexOfSelected()
+        for i, entry in ipairs(entries) do
+            if entry.value:lower() == state.selected:lower() then return i; end
+        end
+    end
+
     local function scrollToSelected()
         timer.Simple(0, function()
             if not IsValid(list) then return; end
             local row = rows[state.selected];
             if not row then
                 -- The row may be on a page that is not shown yet.
-                for i, entry in ipairs(entries) do
-                    if entry.value:lower() == state.selected:lower() then
-                        if i > shown then more(i); end
-                        row = rows[entry.value];
-                        break;
-                    end
+                local index = indexOfSelected();
+                if index then
+                    if index > shown then more(index); end
+                    row = rows[entries[index].value];
                 end
             end
 
