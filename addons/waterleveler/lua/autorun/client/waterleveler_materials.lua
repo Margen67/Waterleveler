@@ -223,6 +223,7 @@ function WLWater.OpenMaterialPicker(current, onPick)
         label:SizeToContents();
         label:SetPos(15 + boxGap, (h - label:GetTall()) / 2);
     end;
+
     local search = vgui.Create("DTextEntry", bar);
     search:Dock(FILL);
     search:DockMargin(4, 0, 0, 0);
