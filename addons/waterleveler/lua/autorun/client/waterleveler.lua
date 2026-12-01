@@ -4,8 +4,8 @@
 --  * loads the client module (gmcl_waterlevelercore) when it is installed: it lets the
 --    client's own water queries (swimming prediction, splashes, the underwater explosion
 --    sound) see the volumes;
---  * adds "Use with Water Volume tool" to the right-click menu of material icons in the
---    spawnmenu (the stock menu and Extended Spawnmenu's), next to "Use with Material Tool".
+--  * adds "Use in water volume" to the right-click menu of material icons in the spawnmenu (the
+--    stock menu and Extended Spawnmenu's), below "Copy to clipboard".
 pcall(require, "waterlevelercore");
 ---@class Panel
 ---@field OpenMenu fun(...)
@@ -17,7 +17,7 @@ local function useWithWaterTool(spawnname)
 end
 
 -- The icon's OpenMenu builds its DermaMenu itself, so the menu is caught while it is
--- built: once the "Use with Material Tool" option is added, ours follows it.
+-- built: once the "Copy to clipboard" option is added, ours follows it.
 local function wrapOpenMenu(icon, spawnname)
     local openMenu = icon.OpenMenu;
     if not openMenu then return; end
@@ -33,9 +33,9 @@ local function wrapOpenMenu(icon, spawnname)
             local added = false;
             menu.AddOption = function(self, name, ...)
                 local option = addOption(self, name, ...);
-                if not added and isstring(name) and name:find("Material Tool", 1, true) then
+                if not added and isstring(name) and name:lower():find("clipboard", 1, true) then
                     added = true;
-                    addOption(self, "Use with Water Volume tool", function() useWithWaterTool(spawnname); end):SetIcon("icon16/wrench.png");
+                    addOption(self, "Use in water volume", function() useWithWaterTool(spawnname); end):SetIcon("icon16/wrench.png");
                 end
                 return option;
             end;

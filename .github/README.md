@@ -54,7 +54,7 @@ Tools tab > Construction > **Water Volume**.
 | Size, Offset, Pitch, Yaw, Roll | Size per axis (or all at once), an offset per axis, and the shape turned on every axis |
 | Liquid         | Water or slime                                                        |
 | Buoyancy       | Props float; damping, torque, viscosity, aerodynamics and currents    |
-| Material       | Any material, a preset, or `Solid color` for one translucent color; the `...` button opens a window with a tab for every mounted game, each a list of its materials (a preview and the name) |
+| Material       | A text box and a `...` button that opens a window: a list of materials (a preview and the name) for all games or one chosen in its dropdown, by default the ones that suit the liquid, or every material with `Show all`. A click shows the material in the tool at once, a double-click keeps it, closing the window any other way puts the old one back. Starts with `Solid color` (one translucent color), a few usual materials and `Nothing` |
 | Outline        | Draw the volume's edges in a color                                    |
 
 A box with no yaw is the plain box volume. Any other shape is a hull (see `AddHull` below): it is placed as if it were its box (the Size box, resting against what you aim at), then turned (pitch, yaw, roll, like an `Angle`) around the middle of that box, so a turned shape can reach slightly past the surface it rests on. `WLWater.ShapeHull(shape, size, pitch, yaw, roll)` (shared) returns the points, faces, box and surface plane of a preset around the origin. Shapes that need more than these presets are made with `WLWater.SpawnHull`.
