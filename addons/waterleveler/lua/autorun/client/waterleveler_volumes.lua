@@ -539,7 +539,8 @@ local function emitFan(corners, s, t, n, cr, cg, cb, ca, reverse)
     for i = 2, #corners - 1 do
         local tri = reverse and {origin, corners[i + 1], corners[i]} or {origin, corners[i], corners[i + 1]};
         for _, p in ipairs(tri) do
-            local rel = p - origin;
+            -- Measured from the world origin, so faces on the same plane share one texture layout.
+            local rel = p;
             mesh.Position(p);
             mesh.Color(cr, cg, cb, ca);
             mesh.Normal(n);
@@ -556,7 +557,11 @@ end
 local function emitPolygon(entry, corners, outward)
     local r, g, b, a = 255, 255, 255, 255;
     if entry.vcol then r, g, b, a = entry.color.r, entry.color.g, entry.color.b, entry.color.a; end
-    local s = (corners[2] - corners[1]):GetNormalized();
+    -- The texture axes depend only on the plane's normal: the world axis the plane is most
+    -- parallel to, projected onto it. Adjacent faces of a group on one plane then line up.
+    local ax = Vector(1, 0, 0);
+    if math.abs(outward.x) >= math.abs(outward.y) and math.abs(outward.x) >= math.abs(outward.z) then ax = Vector(0, 1, 0); end
+    local s = (ax - outward * ax:Dot(outward)):GetNormalized();
     local t = outward:Cross(s);
     if not entry.cull then return emitFan(corners, s, t, outward, r, g, b, a, false); end
     emitFan(corners, s, t, outward, r, g, b, a, true);
@@ -716,7 +721,6 @@ end
 local function hullFaces(bx, top, body)
     local sn = Vector(bx.surface[1], bx.surface[2], bx.surface[3]);
     local sides, surface = {}, {};
-    local centre, count = Vector(), 0;
     for _, corners in ipairs(bx.faces) do
         local n = (corners[2] - corners[1]):Cross(corners[3] - corners[1]):GetNormalized();
         -- Any face that faces the way the surface does: a group's faces are at several heights.
@@ -727,31 +731,21 @@ local function hullFaces(bx, top, body)
             corners = corners,
             outward = n
         };
-
-        for _, p in ipairs(corners) do
-            centre = centre + p;
-            count = count + 1;
-        end
     end
 
-    centre = centre / count;
     local faces = table.Add(sides, surface);
     if not (bx.beneath ~= false and top.sided and top.beneath) then return faces; end
     -- Single-sided water, as boxFaces: the inside shows the _beneath texture. The inner layer is
-    -- the hull shrunk towards its centre by half a unit, so it does not z-fight with the floor
-    -- or walls the volume rests against.
-    local inradius = math.huge;
-    for _, f in ipairs(faces) do
-        inradius = math.min(inradius, f.outward:Dot(f.corners[1] - centre));
-    end
-
-    local scale = inradius > 1 and 1 - 0.5 / inradius or 1;
+    -- every face except the surface moved half a unit inwards along its own normal (like the
+    -- box's inset), so it does not z-fight with the floor or walls the volume rests against.
+    -- Shrinking towards the centre would push a concave shape's faces through its own body.
     local under = oneSided(mat(top.beneath));
     local both = {};
     for _, f in ipairs(faces) do
         local inner = {};
+        local shift = f.entry == top and 0 or 0.5;
         for i, p in ipairs(f.corners) do
-            inner[i] = centre + (p - centre) * scale;
+            inner[i] = p - f.outward * shift;
         end
 
         both[#both + 1] = {
