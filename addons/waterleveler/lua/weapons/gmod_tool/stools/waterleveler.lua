@@ -138,7 +138,14 @@ TOOL.Information = {
 
 function TOOL:Reload(trace)
     if not trace.Hit then return false; end
-    if CLIENT then return true; end
+    if CLIENT then
+        -- Only respond when something is in reach (the server removes it).
+        if not WLWater or not WLWater.AnyInBox then return true; end
+        local size = readSize(function(name) return self:GetClientNumber(name, 0); end);
+        local mins, maxs = WLWater.Placement(trace, size, readOffset(function(name) return self:GetClientNumber(name, 0); end, size));
+        return WLWater.AnyInBox(mins, maxs);
+    end
+
     local ply = self:GetOwner();
     if not WLWater or not WLWater.RemoveInBox then
         ply:ChatPrint("[waterleveler] the water module is not loaded");
@@ -561,6 +568,10 @@ if CLIENT then
         return ent.IsPlayerHolding ~= nil and ent:IsPlayerHolding();
     end
 
+    local trimmed = {
+        key = ""
+    };
+
     hook.Add("PostDrawTranslucentRenderables", "waterleveler_tool_preview", function(_, skybox)
         if skybox then return; end
         local ply = LocalPlayer();
@@ -580,6 +591,12 @@ if CLIENT then
         if points then mins, maxs = origin + hullMins, origin + hullMaxs; end
         -- A group is drawn without the joints between its hulls (the module cuts them away).
         if shapeHulls and type(faces) == "table" then faces = WLWater.GroupFaces(shapeHulls, shapeKey, faces); end
+        -- Like a box, its bottom does not reach into the floor (the faces are around the origin).
+        if points and type(faces) == "table" then
+            if trimmed.key ~= shapeKey then trimmed = {key = shapeKey, faces = WLWater.TrimFaces(faces, hullMins.z)}; end
+            faces = trimmed.faces;
+        end
+
         if WLWater.DrawVolume then
             local function str(name, default)
                 local cv = handle(name);
