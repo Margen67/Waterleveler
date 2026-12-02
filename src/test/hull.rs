@@ -714,3 +714,63 @@ fn a_group_is_inside_wherever_any_of_its_hulls_is() {
     list.retain(|v| v.id != 1);
     assert!(!list.contains([5.0, 15.0, 5.0]));
 }
+
+#[test]
+fn trimmed_hull_has_a_bottom_at_the_cut() {
+    let hull = box_hull([0.0; 3], [10.0; 3]);
+    let cut = hull.trimmed(0.25).unwrap();
+    let low = cut
+        .faces
+        .iter()
+        .flatten()
+        .map(|c| c[2])
+        .fold(f32::MAX, f32::min);
+    assert!((low - 0.25).abs() < 1e-4);
+    // Still closed: 6 faces, 2 x 100 + 4 x 97.5.
+    assert_eq!(cut.faces.len(), 6);
+    assert!((total_area(&cut.faces) - (200.0 + 390.0)).abs() < 0.1);
+    // Nothing below: no change needed.
+    assert!(hull.trimmed(-1.0).is_none());
+}
+
+#[test]
+fn trimmed_diamond_is_closed_at_its_point() {
+    // A diamond pointing down: its lowest point is an edge.
+    let points = [
+        [0.0, 0.0, -10.0],
+        [10.0, 0.0, -10.0],
+        [-5.0, 10.0, 0.0],
+        [15.0, 10.0, 0.0],
+        [0.0, 20.0, -10.0],
+        [10.0, 20.0, -10.0],
+        [5.0, 10.0, 10.0],
+        [5.0, 10.0, -10.0],
+    ];
+    let (hull, _, _) = Hull::from_points(&points).unwrap();
+    let cut = hull.trimmed(-9.75).unwrap();
+    let low = cut
+        .faces
+        .iter()
+        .flatten()
+        .map(|c| c[2])
+        .fold(f32::MAX, f32::min);
+    assert!((low + 9.75).abs() < 1e-3);
+    assert!(cut
+        .faces
+        .iter()
+        .any(|f| f.iter().all(|c| (c[2] + 9.75).abs() < 1e-3)));
+}
+
+#[test]
+fn staircase_faces_are_not_cut_up_where_hulls_meet_flush() {
+    // Three boxes side by side with rising heights: the front face is 3 rectangles, the back
+    // too, the joints are 2 steps; no face is split in more pieces than that.
+    let a = box_hull([0.0; 3], [10.0, 20.0, 10.0]);
+    let b = box_hull([10.0, 0.0, 0.0], [20.0, 20.0, 20.0]);
+    let c = box_hull([20.0, 0.0, 0.0], [30.0, 20.0, 30.0]);
+    let faces = Hull::group_faces(&[&a, &b, &c]);
+    // 3 fronts, 3 backs, 3 tops, 1 bottom each (3), 2 step walls, 2 end walls (the first
+    // box's left, the last box's right): the joints between boxes are 2 walls of the steps
+    // (b's left above a, c's left above b).
+    assert_eq!(faces.len(), 3 + 3 + 3 + 3 + 2 + 2);
+}

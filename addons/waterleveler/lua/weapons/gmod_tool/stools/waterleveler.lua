@@ -568,10 +568,6 @@ if CLIENT then
         return ent.IsPlayerHolding ~= nil and ent:IsPlayerHolding();
     end
 
-    local trimmed = {
-        key = ""
-    };
-
     hook.Add("PostDrawTranslucentRenderables", "waterleveler_tool_preview", function(_, skybox)
         if skybox then return; end
         local ply = LocalPlayer();
@@ -589,18 +585,10 @@ if CLIENT then
         local points, shapeKey, faces, hullMins, hullMaxs, shapeSurface, shapeHulls = readShape(shapeCvar and shapeCvar:GetString() or "box", size, convar("waterleveler_pitch", 0), convar("waterleveler_yaw", 0), convar("waterleveler_roll", 0));
         local origin = (mins + maxs) * 0.5;
         if points then mins, maxs = origin + hullMins, origin + hullMaxs; end
-        -- A group is drawn without the joints between its hulls (the module cuts them away).
-        if shapeHulls and type(faces) == "table" then faces = WLWater.GroupFaces(shapeHulls, shapeKey, faces); end
-        -- Like a box, its bottom does not reach into the floor (the faces are around the origin).
+        -- A hull is drawn like the box: its bottom starts ContactDepth up, and a group is drawn
+        -- without the joints between its hulls (the module cuts both).
         if points and hullMins and type(faces) == "table" then
-            if trimmed.key ~= shapeKey then
-                trimmed = {
-                    key = shapeKey,
-                    faces = WLWater.TrimFaces(faces, hullMins.z)
-                };
-            end
-
-            faces = trimmed.faces;
+            faces = WLWater.GroupFaces(shapeHulls or {points}, shapeKey, faces, hullMins.z + WLWater.ContactDepth);
         end
 
         if WLWater.DrawVolume then
