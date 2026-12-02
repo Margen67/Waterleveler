@@ -112,7 +112,7 @@ function WLWater.TrimFaces(faces, minZ)
             local q = poly[i % #poly + 1];
             local inP, inQ = p.z >= cut, q.z >= cut;
             if inP then kept[#kept + 1] = p; end
-            if inP ~= inQ then kept[#kept + 1] = p + (q - p) * ((cut - p.z) / (q.z - p.z)); end
+            if inP ~= inQ then kept[#kept + 1] = p + (q - p) * (cut - p.z) / (q.z - p.z); end
         end
 
         if #kept >= 3 then out[#out + 1] = kept; end

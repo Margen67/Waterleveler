@@ -592,8 +592,14 @@ if CLIENT then
         -- A group is drawn without the joints between its hulls (the module cuts them away).
         if shapeHulls and type(faces) == "table" then faces = WLWater.GroupFaces(shapeHulls, shapeKey, faces); end
         -- Like a box, its bottom does not reach into the floor (the faces are around the origin).
-        if points and type(faces) == "table" then
-            if trimmed.key ~= shapeKey then trimmed = {key = shapeKey, faces = WLWater.TrimFaces(faces, hullMins.z)}; end
+        if points and hullMins and type(faces) == "table" then
+            if trimmed.key ~= shapeKey then
+                trimmed = {
+                    key = shapeKey,
+                    faces = WLWater.TrimFaces(faces, hullMins.z)
+                };
+            end
+
             faces = trimmed.faces;
         end
 
