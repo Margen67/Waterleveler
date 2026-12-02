@@ -332,7 +332,7 @@ pub(crate) unsafe fn l_add_hull_group(l: State) -> i32 {
     }
 }
 
-/// waterleveler.GroupFaces({points, points, ...}) -> { {x1, y1, z1, x2, ...}, ... } | nil, err
+/// waterleveler.GroupFaces({points, points, ...} [, cutZ]) -> { {x1, y1, z1, x2, ...}, ... } | nil, err
 /// The outer faces of a group of hulls (see `AddHullGroup`) without adding anything: what the
 /// tool's preview draws.
 #[gmod::lua_function]
@@ -359,7 +359,7 @@ pub(crate) unsafe fn l_group_faces(l: State) -> i32 {
                 Err(msg) => return fail(l, msg),
             }
         }
-        let faces = Hull::group_faces(&built.iter().collect::<Vec<_>>());
+        let faces = faces_of(&built.iter().collect::<Vec<_>>(), cut_arg(l, 2));
         l.create_table(faces.len() as i32, 0);
         for (n, face) in faces.iter().enumerate() {
             l.create_table(face.len() as i32 * 3, 0);
@@ -382,9 +382,39 @@ fn hulls_of(id: u32) -> Vec<Arc<Hull>> {
         .collect()
 }
 
-/// waterleveler.HullFaces(id) -> { {x1, y1, z1, x2, ...}, ... } | nil
+/// The optional number at `idx`: the height to cut the hulls off below.
+unsafe fn cut_arg(l: State, idx: i32) -> Option<f32> {
+    unsafe {
+        (l.lua_type(idx) == LUA_TNUMBER)
+            .then(|| l.to_number(idx) as f32)
+            .filter(|z| z.is_finite())
+    }
+}
+
+/// The outer faces of `hulls` (several: a group, the joints between them left out), with the
+/// hulls cut off below `cut` first when it is given: the drawn bottom of a volume starts a
+/// little above what it rests on.
+fn faces_of(hulls: &[&Hull], cut: Option<f32>) -> Vec<Vec<[f32; 3]>> {
+    let cut_hulls: Vec<Option<Hull>> = hulls
+        .iter()
+        .map(|h| cut.and_then(|z| h.trimmed(z)))
+        .collect();
+    let used: Vec<&Hull> = hulls
+        .iter()
+        .zip(&cut_hulls)
+        .map(|(h, cut_hull)| cut_hull.as_ref().unwrap_or(h))
+        .collect();
+    if let [hull] = used.as_slice() {
+        hull.faces.clone()
+    } else {
+        Hull::group_faces(&used)
+    }
+}
+
+/// waterleveler.HullFaces(id [, cutZ]) -> { {x1, y1, z1, x2, ...}, ... } | nil
 /// The faces of a hull volume, each a flat table of its corners, counter-clockwise seen from
 /// outside. For a group, the faces of its outer surface (the joints between hulls are left out).
+/// With `cutZ`, the volume is cut off below that height (and has a new bottom there).
 #[gmod::lua_function]
 pub(crate) unsafe fn l_hull_faces(l: State) -> i32 {
     unsafe {
@@ -393,11 +423,10 @@ pub(crate) unsafe fn l_hull_faces(l: State) -> i32 {
             l.push_nil();
             return 1;
         }
-        let faces = if let [hull] = hulls.as_slice() {
-            hull.faces.clone()
-        } else {
-            Hull::group_faces(&hulls.iter().map(|h| &**h).collect::<Vec<_>>())
-        };
+        let faces = faces_of(
+            &hulls.iter().map(|h| &**h).collect::<Vec<_>>(),
+            cut_arg(l, 2),
+        );
         l.create_table(faces.len() as i32, 0);
         for (n, face) in faces.iter().enumerate() {
             l.create_table(face.len() as i32 * 3, 0);

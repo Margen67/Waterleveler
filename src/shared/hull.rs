@@ -150,8 +150,8 @@ fn polygon(points: &[[f64; 3]], normal: [f64; 3], dist: f64) -> Vec<[f32; 3]> {
     corners.iter().map(|c| c.map(|v| v as f32)).collect()
 }
 
-/// Slack (in units) when cutting a face by another hull's planes: a face lying on a plane is
-/// inside it.
+/// A face whose corners are all this close (in units) to a plane of another hull lies on it, and
+/// is inside it. Planes cut exactly otherwise, so pieces of a face meet with no gap.
 const CUT_SLACK: f64 = 0.01;
 
 /// Smaller polygons than this (square units) are slivers and are dropped.
@@ -208,7 +208,13 @@ fn outside_of(poly: &[[f64; 3]], planes: &[[f32; 4]]) -> Vec<Vec<[f64; 3]>> {
             f64::from(plane[1]),
             f64::from(plane[2]),
         ];
-        let dist = f64::from(plane[3]) + CUT_SLACK;
+        let dist = f64::from(plane[3]);
+        if rest
+            .iter()
+            .all(|p| (dot(normal, *p) - dist).abs() <= CUT_SLACK)
+        {
+            continue;
+        }
         let beyond = cut(&rest, normal, dist, true);
         if beyond.len() >= 3 && area(&beyond) > MIN_AREA {
             pieces.push(beyond);
@@ -224,6 +230,31 @@ fn outside_of(poly: &[[f64; 3]], planes: &[[f32; 4]]) -> Vec<Vec<[f64; 3]>> {
 }
 
 impl Hull {
+    /// This hull cut off below the height `cut`: what is left of it above, with a new bottom
+    /// face there. `None` when nothing is left or it is not worth cutting (nothing is below).
+    pub(crate) fn trimmed(&self, cut: f32) -> Option<Self> {
+        let mut points: Vec<[f32; 3]> = Vec::new();
+        let mut below = false;
+        for face in &self.faces {
+            for (a, b) in face.iter().zip(face.iter().cycle().skip(1)) {
+                below |= a[2] < cut;
+                if a[2] >= cut {
+                    points.push(*a);
+                }
+                if (a[2] >= cut) != (b[2] >= cut) {
+                    let t = (cut - a[2]) / (b[2] - a[2]);
+                    points.push([0, 1, 2].map(|k| t.mul_add(b[k] - a[k], a[k])));
+                }
+            }
+        }
+        if !below {
+            return None;
+        }
+        points.sort_by(|p, q| p.partial_cmp(q).unwrap_or(std::cmp::Ordering::Equal));
+        points.dedup_by(|p, q| (0..3).all(|k| (p[k] - q[k]).abs() < 1e-4));
+        Self::from_points(&points).ok().map(|(hull, _, _)| hull)
+    }
+
     /// The hull of `points`, with the box around them. Fails for fewer than four points,
     /// non-finite or flat input, and for more than `MAX_HULL_FACES` faces.
     pub(crate) fn from_points(

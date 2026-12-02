@@ -73,7 +73,8 @@ local function makeHull(b)
     b.surface = {nx, ny, nz, d};
     -- Each face as a list of Vectors, counter-clockwise seen from outside.
     b.faces = {};
-    for i, flat in ipairs(waterlevelercore.HullFaces(id)) do
+    -- The bottom starts ContactDepth up, like a box's (the module cuts the hull there).
+    for i, flat in ipairs(waterlevelercore.HullFaces(id, b.mins.z + (WLWater.ContactDepth or 0))) do
         local corners = {};
         for k = 1, #flat, 3 do
             corners[#corners + 1] = Vector(flat[k], flat[k + 1], flat[k + 2]);
@@ -81,8 +82,6 @@ local function makeHull(b)
 
         b.faces[i] = corners;
     end
-
-    b.faces = WLWater.TrimFaces(b.faces, b.mins.z);
 end
 
 --- Is there a volume whose box touches this one? What the tool's Reload asks, so that it only
@@ -95,29 +94,6 @@ function WLWater.AnyInBox(mins, maxs)
         if b.mins.x <= maxs.x and b.maxs.x >= mins.x and b.mins.y <= maxs.y and b.maxs.y >= mins.y and b.mins.z <= maxs.z and b.maxs.z >= mins.z then return true; end
     end
     return false;
-end
-
---- The faces of a hull without the bottom `WLWater.ContactDepth` of it (the part that reaches
---- into the surface the volume rests on, like the bottom of a box is drawn shorter), cut at
---- the height `minZ` plus that: whole faces below it are dropped, the others trimmed.
----@param faces Vector[][]
----@param minZ number
----@return Vector[][]
-function WLWater.TrimFaces(faces, minZ)
-    local cut = minZ + (WLWater.ContactDepth or 0);
-    local out = {};
-    for _, poly in ipairs(faces) do
-        local kept = {};
-        for i, p in ipairs(poly) do
-            local q = poly[i % #poly + 1];
-            local inP, inQ = p.z >= cut, q.z >= cut;
-            if inP then kept[#kept + 1] = p; end
-            if inP ~= inQ then kept[#kept + 1] = p + (q - p) * (cut - p.z) / (q.z - p.z); end
-        end
-
-        if #kept >= 3 then out[#out + 1] = kept; end
-    end
-    return out;
 end
 
 -- The client module (gmcl_waterlevelercore) makes the client's own water queries see the

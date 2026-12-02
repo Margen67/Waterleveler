@@ -103,14 +103,15 @@ wrapMaterialContentType();
 hook.Add("InitPostEntity", "waterleveler_material_menu", wrapMaterialContentType);
 hook.Add("PopulateContent", "waterleveler_material_menu", wrapMaterialContentType);
 local groupFacesKey, groupFacesList;
---- The outer faces of a group of hulls (a list of lists of Vectors) for the preview: the client
---- module cuts away the parts inside other hulls. Without the module, or for a hull it refuses,
+--- The outer faces of a hull or a group of hulls (a list of lists of Vectors) for the preview: the
+--- client module cuts away the parts inside other hulls. Without the module, or for a hull it refuses,
 --- `fallback` (every face of every hull, with the joints) is given. Reused while `key` is.
 ---@param hulls Vector[][]
 ---@param key string
 ---@param fallback Vector[][]
+---@param cutZ number? the height to cut the hulls off below (a new bottom face is made there)
 ---@return Vector[][]
-function WLWater.GroupFaces(hulls, key, fallback)
+function WLWater.GroupFaces(hulls, key, fallback, cutZ)
     if groupFacesKey == key then return groupFacesList; end
     groupFacesKey, groupFacesList = key, fallback;
     if not waterlevelercore or not waterlevelercore.GroupFaces then return fallback; end
@@ -124,7 +125,7 @@ function WLWater.GroupFaces(hulls, key, fallback)
         end
     end
 
-    local result = waterlevelercore.GroupFaces(flats);
+    local result = waterlevelercore.GroupFaces(flats, cutZ);
     if not result then return fallback; end
     local faces = {};
     for i, flat in ipairs(result) do
