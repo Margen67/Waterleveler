@@ -203,9 +203,7 @@ jobs:
         uses: actions/checkout@main
         with:
           repository: luttje/glua-api-snippets
-          # The branch's newest commit (2026-12-01) dropped most of the definitions (14 files
-          # instead of 273); this is the one before it. Back to lua-language-server-addon once fixed.
-          ref: 8d4c7240f62e995c3e449ee0300ddcf1def1e959
+          ref: lua-language-server-addon
           path: glua-api-snippets
 
       - name: Checkout the LuaLS include addon
