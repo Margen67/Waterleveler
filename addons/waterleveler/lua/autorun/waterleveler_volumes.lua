@@ -178,7 +178,8 @@ function WLWater.ShapeHull(shape, size, pitch, yaw, roll)
         y, z = y * cr - z * sr, y * sr + z * cr; -- roll, about X
         x, z = x * cp + z * sp, -x * sp + z * cp; -- pitch, about Y
         x, y = x * cy - y * sy, x * sy + y * cy; -- yaw, about Z
-        return Vector(x, y, z);
+        -- Snapped to 1/1000 so that the corners the hulls of a group share are the same numbers.
+        return Vector(math.floor(x * 1000 + 0.5) / 1000, math.floor(y * 1000 + 0.5) / 1000, math.floor(z * 1000 + 0.5) / 1000);
     end
 
     -- A cyclic permutation of the axes keeps a counter-clockwise polygon counter-clockwise.
