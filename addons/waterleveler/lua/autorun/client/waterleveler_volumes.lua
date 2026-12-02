@@ -864,46 +864,96 @@ local function buildOutlineMesh(dx, dy, dz, r, g, b, a)
     return m;
 end
 
--- The edges of a hull, from the box's low corner. Edges shared by two faces are drawn once (a
--- translucent line drawn twice would be twice as opaque).
+-- The edges of a hull, from the box's low corner. A group's faces are cut into pieces and
+-- meet along joints, so the outline is the boundary of what lies in each plane (edges that two
+-- coplanar pieces share cancel out, whether or not the pieces' corners line up), and an edge
+-- two planes share is drawn once (a translucent line drawn twice would be twice as opaque).
 local function buildHullOutlineMesh(bx, r, g, b, a)
-    local seen, edges = {}, {};
-    local function key(p)
-        return ("%.2f,%.2f,%.2f"):format(p.x, p.y, p.z);
+    local function round(v, scale)
+        return math.floor(v * scale + 0.5) / scale + 0.0;
     end
 
+    local function key(p)
+        return ("%.2f,%.2f,%.2f"):format(round(p.x, 100), round(p.y, 100), round(p.z, 100));
+    end
+
+    local planes, order = {}, {};
     for _, corners in ipairs(bx.faces) do
-        local normal = (corners[2] - corners[1]):Cross(corners[3] - corners[1]):GetNormalized();
-        for i, p in ipairs(corners) do
-            local q = corners[i % #corners + 1];
-            local k1, k2 = key(p), key(q);
-            local both = k1 < k2 and k1 .. "|" .. k2 or k2 .. "|" .. k1;
-            local edge = seen[both];
-            if not edge then
-                edge = {
-                    p = p,
-                    q = q,
-                    normal = normal,
-                    crease = false
-                };
+        local n = (corners[2] - corners[1]):Cross(corners[3] - corners[1]):GetNormalized();
+        local pk = ("%.3f,%.3f,%.3f,%.2f"):format(round(n.x, 1000), round(n.y, 1000), round(n.z, 1000), round(n:Dot(corners[1]), 100));
+        local plane = planes[pk];
+        if not plane then
+            plane = {};
+            planes[pk] = plane;
+            order[#order + 1] = plane;
+        end
 
-                seen[both] = edge;
-                edges[#edges + 1] = edge;
-            elseif edge.normal:Dot(normal) < 0.9999 then
-                edge.crease = true; -- two faces that are not one flat face (a group's pieces are)
+        plane[#plane + 1] = corners;
+    end
+
+    local drawn, edges = {}, {};
+    for _, plane in ipairs(order) do
+        -- Every directed edge, split at the other corners that lie on it.
+        local corners = {};
+        for _, poly in ipairs(plane) do
+            for _, p in ipairs(poly) do
+                corners[#corners + 1] = p;
             end
+        end
 
-            edge.count = (edge.count or 0) + 1;
+        local forward = {};
+        local function add(p, q)
+            local k1, k2 = key(p), key(q);
+            if k1 == k2 then return; end
+            local back = forward[k2 .. "|" .. k1];
+            if back and back.count > 0 then
+                back.count = back.count - 1; -- shared with a piece on the other side: a seam
+            else
+                local entry = forward[k1 .. "|" .. k2];
+                if entry then
+                    entry.count = entry.count + 1;
+                else
+                    forward[k1 .. "|" .. k2] = {
+                        p = p,
+                        q = q,
+                        count = 1
+                    };
+                end
+            end
+        end
+
+        for _, poly in ipairs(plane) do
+            for i, p in ipairs(poly) do
+                local q = poly[i % #poly + 1];
+                local along = q - p;
+                local length = along:Length();
+                local cuts = {};
+                for _, c in ipairs(corners) do
+                    local t = (c - p):Dot(along) / (length * length);
+                    if t > 0.001 and t < 0.999 and (p + along * t - c):Length() < 0.02 then cuts[#cuts + 1] = {t, c}; end
+                end
+
+                table.sort(cuts, function(l, m) return l[1] < m[1]; end);
+                local from = p;
+                for _, cut in ipairs(cuts) do
+                    add(from, cut[2]);
+                    from = cut[2];
+                end
+
+                add(from, q);
+            end
+        end
+
+        for k, entry in pairs(forward) do
+            local k1, k2 = k:match("^(.-)|(.*)$");
+            local both = k1 < k2 and k or k2 .. "|" .. k1;
+            if entry.count > 0 and not drawn[both] then
+                drawn[both] = true;
+                edges[#edges + 1] = {entry.p, entry.q};
+            end
         end
     end
 
-    -- An edge between two faces of the same plane is a seam, not part of the shape.
-    local shown = {};
-    for _, e in ipairs(edges) do
-        if e.count == 1 or e.crease then shown[#shown + 1] = {e.p, e.q}; end
-    end
-
-    edges = shown;
     local m = Mesh(solidMaterial);
     mesh.Begin(m, MATERIAL_LINES, #edges);
     for _, e in ipairs(edges) do
