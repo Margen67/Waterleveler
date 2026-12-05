@@ -162,6 +162,7 @@ local function inherit(m, params)
             if own and own ~= "" then params[key] = own; end
         end
     end
+
     -- Backface culling is always on (the engine's own flag included); the inside of a volume
     -- gets backfaces of its own where it needs them (see emitFace).
     if params["$nocull"] ~= nil then params["$nocull"] = 0; end
@@ -690,7 +691,10 @@ local function splitSides(faces)
         if f.entry.cull and not f.entry.oneSided then
             local one = oneSided(f.entry);
             local outer, inner = {}, {};
-            for k, v in pairs(f) do outer[k], inner[k] = v, v; end
+            for k, v in pairs(f) do
+                outer[k], inner[k] = v, v;
+            end
+
             outer.entry, inner.entry = one, one;
             inner.outward = f.outward * -1;
             inner.inner = true;
