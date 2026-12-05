@@ -162,6 +162,9 @@ local function inherit(m, params)
             if own and own ~= "" then params[key] = own; end
         end
     end
+    -- Backface culling is always on (the engine's own flag included); the inside of a volume
+    -- gets backfaces of its own where it needs them (see emitFace).
+    if params["$nocull"] ~= nil then params["$nocull"] = 0; end
     return params;
 end
 
@@ -238,7 +241,7 @@ local function wrapGeneric(m)
             ["$vertexcolor"] = 1,
             ["$vertexalpha"] = 1,
             ["$translucent"] = 1,
-            ["$nocull"] = 1,
+            ["$nocull"] = 0,
         };
 
         local scale = m:GetString("$texscale");
@@ -312,7 +315,7 @@ local function mat(name)
                     ["$refractamount"] = 0.1,
                     ["$bluramount"] = 0,
                     ["$scale"] = "[1 1]",
-                    ["$nocull"] = 1,
+                    ["$nocull"] = 0,
                     ["$refracttint"] = "{190 215 255}",
                 };
 
@@ -348,7 +351,7 @@ local function mat(name)
                     ["$refractamount"] = m:GetFloat("$refractamount") or 0.25,
                     ["$bluramount"] = m:GetInt("$bluramount") or 1,
                     ["$scale"] = "[1 1]",
-                    ["$nocull"] = 1,
+                    ["$nocull"] = 0,
                     Proxies = {
                         TextureScroll = {
                             texturescrollvar = "$bumptransform",
@@ -380,7 +383,7 @@ local function mat(name)
                         ["$refractamount"] = 0.1,
                         ["$bluramount"] = 0,
                         ["$scale"] = "[1 1]",
-                        ["$nocull"] = 1,
+                        ["$nocull"] = 0,
                         ["$refracttint"] = "{190 215 255}",
                         Proxies = {
                             AnimatedTexture = {
@@ -418,6 +421,7 @@ local function mat(name)
         end
 
         if beneath and beneath ~= "" then entry.beneath = beneath; end
+        entry.cull = true; -- always culled; backfaces are added by emitFace unless the material is oneSided
         cache[name] = entry;
     end
     return entry;
@@ -832,7 +836,7 @@ local solidMaterial = CreateMaterial("wl_solid_color", "UnlitGeneric", {
     ["$vertexcolor"] = 1,
     ["$vertexalpha"] = 1,
     ["$translucent"] = 1,
-    ["$nocull"] = 1,
+    ["$nocull"] = 0,
 });
 
 local solidEntries = {};
@@ -843,7 +847,8 @@ local function solidEntry(c)
         entry = {
             mat = solidMaterial,
             color = Color(c.r, c.g, c.b, c.a),
-            vcol = true
+            vcol = true,
+            cull = true
         };
 
         solidEntries[key] = entry;
