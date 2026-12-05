@@ -395,6 +395,27 @@ unsafe fn cut_arg(l: State, idx: i32) -> Option<f32> {
 /// hulls cut off below `cut` first when it is given: the drawn bottom of a volume starts a
 /// little above what it rests on.
 fn faces_of(hulls: &[&Hull], cut: Option<f32>) -> Vec<Vec<[f32; 3]>> {
+    // A hull that lies wholly below the cut has nothing left above it: it is left out. (Used
+    // uncut it would stick out below the new bottom, and its joint walls with the other hulls,
+    // which are cut off there, would show as walls inside the volume.)
+    let top = |h: &Hull| {
+        h.faces
+            .iter()
+            .flatten()
+            .map(|c| c[2])
+            .fold(f32::MIN, f32::max)
+    };
+    let kept: Vec<&Hull> = cut.map_or_else(
+        || hulls.to_vec(),
+        |z| {
+            hulls
+                .iter()
+                .copied()
+                .filter(|h| top(h) > z + 1e-3)
+                .collect()
+        },
+    );
+    let hulls = if kept.is_empty() { hulls } else { &kept[..] };
     let cut_hulls: Vec<Option<Hull>> = hulls
         .iter()
         .map(|h| cut.and_then(|z| h.trimmed(z)))

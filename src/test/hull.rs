@@ -774,3 +774,60 @@ fn staircase_faces_are_not_cut_up_where_hulls_meet_flush() {
     // (b's left above a, c's left above b).
     assert_eq!(faces.len(), 3 + 3 + 3 + 3 + 2 + 2);
 }
+
+#[test]
+fn group_faces_all_lie_on_the_union_boundary() {
+    // Deterministic pseudo-random overlapping / touching boxes.
+    let mut seed = 12345u32;
+    let mut rnd = |n: u32| {
+        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        (seed >> 8) % n
+    };
+    let mut bad = 0;
+    for case in 0..300 {
+        let n = 2 + rnd(3) as usize;
+        let mut boxes = Vec::new();
+        for _ in 0..n {
+            let x = rnd(4) as f32 * 10.0;
+            let y = rnd(3) as f32 * 10.0;
+            let z = rnd(2) as f32 * 10.0;
+            let w = (1 + rnd(2)) as f32 * 10.0;
+            let d = (1 + rnd(2)) as f32 * 10.0;
+            let h = (1 + rnd(3)) as f32 * 10.0;
+            boxes.push(([x, y, z], [x + w, y + d, z + h]));
+        }
+        let hulls: Vec<Hull> = boxes.iter().map(|(a, b)| box_hull(*a, *b)).collect();
+        let refs: Vec<&Hull> = hulls.iter().collect();
+        let inside = |p: [f32; 3]| {
+            boxes
+                .iter()
+                .any(|(a, b)| (0..3).all(|k| p[k] > a[k] && p[k] < b[k]))
+        };
+        for face in Hull::group_faces(&refs) {
+            let m = face.len() as f32;
+            let c: [f32; 3] = [0, 1, 2].map(|k| face.iter().map(|p| p[k]).sum::<f32>() / m);
+            let mut nv = [0.0f32; 3];
+            for (k, p) in face.iter().enumerate() {
+                let q = face[(k + 1) % face.len()];
+                nv[0] += (p[1] - q[1]) * (p[2] + q[2]);
+                nv[1] += (p[2] - q[2]) * (p[0] + q[0]);
+                nv[2] += (p[0] - q[0]) * (p[1] + q[1]);
+            }
+            let l = (nv[0] * nv[0] + nv[1] * nv[1] + nv[2] * nv[2]).sqrt();
+            nv = nv.map(|q| q / l * 0.05);
+            let out = [c[0] + nv[0], c[1] + nv[1], c[2] + nv[2]];
+            let inn = [c[0] - nv[0], c[1] - nv[1], c[2] - nv[2]];
+            if inside(out) || !inside(inn) {
+                bad += 1;
+                if bad < 6 {
+                    eprintln!(
+                        "case {case} bad face {face:?} out_in={} in_in={} boxes={boxes:?}",
+                        inside(out),
+                        inside(inn)
+                    );
+                }
+            }
+        }
+    }
+    assert_eq!(bad, 0, "faces not on the union boundary");
+}

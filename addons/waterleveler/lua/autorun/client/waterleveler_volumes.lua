@@ -680,41 +680,13 @@ local function shell(mn, mx, top, body)
     };
 end
 
--- Inner layers (the insides of the faces, drawn to show the volume from inside) are only
--- seen from inside the volume: from outside, culling alone cannot hide them, because the far
--- walls' insides face the camera through the near walls. Faces of a material that would draw
--- both sides are split into an outer face and a separate inner one. The inner face of a floor
--- (the volume's bottom, seen from above) is always drawn.
-local function splitSides(faces)
-    local out = {};
-    for _, f in ipairs(faces) do
-        if f.entry.cull and not f.entry.oneSided then
-            local one = oneSided(f.entry);
-            local outer, inner = {}, {};
-            for k, v in pairs(f) do
-                outer[k], inner[k] = v, v;
-            end
-
-            outer.entry, inner.entry = one, one;
-            inner.outward = f.outward * -1;
-            inner.inner = true;
-            inner.floor = f.outward.z < -0.7;
-            out[#out + 1] = outer;
-            out[#out + 1] = inner;
-        else
-            out[#out + 1] = f;
-        end
-    end
-    return out;
-end
-
 local function boxFaces(bx, top, body)
     -- The outer layer is the collision box, except that its bottom starts ContactDepth up
     -- (the box reaches that far into the floor it rests on). Only the inner layer (the
     -- _beneath faces seen from inside) is inset further, from the bottom and sides, so it
     -- does not z-fight with the floor or walls the volume rests against.
     local outer = shell(Vector(bx.mins.x, bx.mins.y, bx.mins.z + (WLWater.ContactDepth or 0)), bx.maxs, top, body);
-    if not (bx.beneath ~= false and top.sided and top.beneath) then return splitSides(outer); end
+    if not (bx.beneath ~= false and top.sided and top.beneath) then return outer; end
     -- Single-sided water: the outside of every face shows the water, the inside shows its
     -- $bottommaterial, like the two sides of a brush.
     local under = oneSided(mat(top.beneath));
@@ -730,9 +702,7 @@ local function boxFaces(bx, top, body)
             d = f.d,
             uLen = f.uLen,
             vLen = f.vLen,
-            outward = -f.outward,
-            inner = true,
-            floor = f.outward.z < -0.7
+            outward = -f.outward
         };
     end
 
@@ -769,7 +739,7 @@ local function hullFaces(bx, top, body)
     end
 
     local faces = table.Add(sides, surface);
-    if not (bx.beneath ~= false and top.sided and top.beneath) then return splitSides(faces); end
+    if not (bx.beneath ~= false and top.sided and top.beneath) then return faces; end
     -- Single-sided water, as boxFaces: the inside shows the _beneath texture. The inner layer is
     -- every face except the surface moved half a unit inwards along its own normal (like the
     -- box's inset), so it does not z-fight with the floor or walls the volume rests against.
@@ -786,9 +756,7 @@ local function hullFaces(bx, top, body)
         both[#both + 1] = {
             entry = under,
             corners = inner,
-            outward = -f.outward,
-            inner = true,
-            floor = f.outward.z < -0.7
+            outward = -f.outward
         };
     end
 
@@ -1098,16 +1066,14 @@ local function boxMeshes(owner, top, body)
         mesh.End();
         list[#list + 1] = {
             entry = run[1].entry,
-            mesh = m,
-            inner = run[1].inner,
-            floor = run[1].floor
+            mesh = m
         };
 
         run = nil;
     end
 
     for _, f in ipairs(boxFaces(owner, top, body)) do
-        if run and (run[1].entry ~= f.entry or run[1].inner ~= f.inner or run[1].floor ~= f.floor) then flush(); end
+        if run and run[1].entry ~= f.entry then flush(); end
         if not run then run, quads = {}, 0; end
         run[#run + 1] = f;
         quads = quads + (f.entry.cull and not f.entry.oneSided and 2 or 1);
@@ -1132,16 +1098,14 @@ local function hullMeshes(owner, top, body)
         mesh.End();
         list[#list + 1] = {
             entry = run[1].entry,
-            mesh = m,
-            inner = run[1].inner,
-            floor = run[1].floor
+            mesh = m
         };
 
         run = nil;
     end
 
     for _, f in ipairs(hullFaces(owner, top, body)) do
-        if run and (run[1].entry ~= f.entry or run[1].inner ~= f.inner or run[1].floor ~= f.floor) then flush(); end
+        if run and run[1].entry ~= f.entry then flush(); end
         if not run then run, triangles = {}, 0; end
         run[#run + 1] = f;
         triangles = triangles + (#f.corners - 2) * (f.entry.cull and not f.entry.oneSided and 2 or 1);
@@ -1149,43 +1113,6 @@ local function hullMeshes(owner, top, body)
 
     flush();
     return list;
-end
-
--- Whether a point is inside a volume: an axis-aligned test for a box, a ray parity test against
--- the faces for a hull. Cached while the eye moves less than a unit.
-local rayDir = Vector(0.5773, 0.3711, 0.7316);
-local function pointInHull(faces, p)
-    local hits = 0;
-    local d = rayDir;
-    for _, corners in ipairs(faces) do
-        local o = corners[1];
-        for i = 2, #corners - 1 do
-            local e1, e2 = corners[i] - o, corners[i + 1] - o;
-            local h = d:Cross(e2);
-            local det = e1:Dot(h);
-            if det > 1e-9 or det < -1e-9 then
-                local inv = 1 / det;
-                local sv = p - o;
-                local u = sv:Dot(h) * inv;
-                if u >= 0 and u <= 1 then
-                    local q = sv:Cross(e1);
-                    local v = d:Dot(q) * inv;
-                    if v >= 0 and u + v <= 1 and e2:Dot(q) * inv > 0 then hits = hits + 1; end
-                end
-            end
-        end
-    end
-    return hits % 2 == 1;
-end
-
-local function eyeInside(owner, eye)
-    local last = owner.insideEye;
-    if last and last:DistToSqr(eye) < 1 then return owner.insideNow; end
-    local mins, maxs = owner.mins, owner.maxs;
-    local inside = eye.x >= mins.x and eye.y >= mins.y and eye.z >= mins.z and eye.x <= maxs.x and eye.y <= maxs.y and eye.z <= maxs.z;
-    if inside and owner.faces then inside = pointInHull(owner.faces, eye); end
-    owner.insideEye, owner.insideNow = Vector(eye), inside;
-    return inside;
 end
 
 local drawFill;
@@ -1315,14 +1242,9 @@ drawFill = function(bx, fill)
         };
     end
 
-    local eye = EyePos();
-    if moved then eye = eye - previewMatrix:GetTranslation(); end
-    local inside = eyeInside(owner, eye);
     for _, f in ipairs(owner.built.list) do
-        if inside or not f.inner or f.floor then
-            setFaceState(f.entry);
-            f.mesh:Draw();
-        end
+        setFaceState(f.entry);
+        f.mesh:Draw();
     end
 
     if moved then cam.PopModelMatrix(); end
