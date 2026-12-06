@@ -219,6 +219,7 @@ function TOOL:LeftClick(trace)
             end
         end
 
+        opts.tool = true;
         id, err = WLWater.SpawnHullGroup(ply, hulls, opts);
     elseif localPoints then
         local centre = (mins + maxs) * 0.5;
@@ -227,8 +228,10 @@ function TOOL:LeftClick(trace)
             points[i] = p + centre;
         end
 
+        opts.tool = true;
         id, err = WLWater.SpawnHull(ply, points, opts);
     else
+        opts.tool = true;
         id, err = WLWater.Spawn(ply, mins, maxs, opts);
     end
 

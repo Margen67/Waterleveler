@@ -35,7 +35,8 @@ local function readBox()
         liquid = net.ReadString(),
         beneath = net.ReadBool(),
         solid = net.ReadBool(),
-        outline = net.ReadBool()
+        outline = net.ReadBool(),
+        tool = net.ReadBool()
     };
 
     local hullCount = net.ReadUInt(6);
@@ -90,8 +91,10 @@ end
 ---@param maxs Vector
 ---@return boolean
 function WLWater.AnyInBox(mins, maxs)
+    local cv = GetConVar("waterleveler_debug_remove_any");
+    local any = cv and cv:GetBool();
     for _, b in ipairs(boxes) do
-        if b.mins.x <= maxs.x and b.maxs.x >= mins.x and b.mins.y <= maxs.y and b.maxs.y >= mins.y and b.mins.z <= maxs.z and b.maxs.z >= mins.z then return true; end
+        if (b.tool or any) and b.mins.x <= maxs.x and b.maxs.x >= mins.x and b.mins.y <= maxs.y and b.maxs.y >= mins.y and b.mins.z <= maxs.z and b.maxs.z >= mins.z then return true; end
     end
     return false;
 end
