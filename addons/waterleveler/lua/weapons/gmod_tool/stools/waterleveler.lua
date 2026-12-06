@@ -477,6 +477,9 @@ if CLIENT then
         debugForm:CheckBox("Draw every volume as a solid color", "waterleveler_debug_fill");
         debugForm:CheckBox("Draw an outline around every volume", "waterleveler_debug_outline");
         local overBox = debugForm:CheckBox("The outline draws over everything else", "waterleveler_debug_outline_top");
+        -- A server setting (replicated): changing it needs the server console (rcon on a dedicated server).
+        local removeAny = debugForm:CheckBox("Reload may remove volumes created by Lua too", "waterleveler_debug_remove_any");
+        removeAny:SetTooltip("waterleveler_debug_remove_any: by default the tool only removes volumes it created");
         panel:AddItem(debugForm);
         local reset = panel:Button("Reset to defaults");
         ---@diagnostic disable-next-line: inject-field
