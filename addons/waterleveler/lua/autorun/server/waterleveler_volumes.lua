@@ -213,7 +213,6 @@ end
 -- Debug: let the tool remove volumes that other Lua created too (replicated: the tool's
 -- client side asks it as well).
 local removeAny = CreateConVar("waterleveler_debug_remove_any", "0", bit.bor(FCVAR_REPLICATED, FCVAR_NOTIFY), "Debug: the Water Volume tool may remove volumes created by Lua code, not only its own", 0, 1);
-
 --- Removes every volume the tool made whose box touches the box mins..maxs (volumes created
 --- by other Lua code are skipped unless waterleveler_debug_remove_any is 1). Returns how many went.
 function WLWater.RemoveInBox(mins, maxs)
