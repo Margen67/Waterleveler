@@ -133,6 +133,7 @@ local function writeBox(id, b)
     net.WriteBool(b.beneath ~= false);
     net.WriteBool(b.solid);
     net.WriteBool(b.outline);
+    net.WriteBool(b.tool == true);
     -- The corners of a hull follow (the box above is the box around it): the number of hulls (0
     -- for a box, more than one for a group), then each hull's corners.
     net.WriteUInt(b.hulls and #b.hulls or 0, 6);
@@ -209,12 +210,17 @@ function WLWater.RemoveBox(id)
     net.Broadcast();
 end
 
---- Removes every volume whose box touches the box mins..maxs. Returns how many went.
+-- Debug: let the tool remove volumes that other Lua created too (replicated: the tool's
+-- client side asks it as well).
+local removeAny = CreateConVar("waterleveler_debug_remove_any", "0", bit.bor(FCVAR_REPLICATED, FCVAR_NOTIFY), "Debug: the Water Volume tool may remove volumes created by Lua code, not only its own", 0, 1);
+
+--- Removes every volume the tool made whose box touches the box mins..maxs (volumes created
+--- by other Lua code are skipped unless waterleveler_debug_remove_any is 1). Returns how many went.
 function WLWater.RemoveInBox(mins, maxs)
     local removed = 0;
     for _, e in ipairs(ents.FindByClass("wl_fluid")) do
         local b = boxes[e.WLVolumeId];
-        if b and b.mins.x <= maxs.x and b.maxs.x >= mins.x and b.mins.y <= maxs.y and b.maxs.y >= mins.y and b.mins.z <= maxs.z and b.maxs.z >= mins.z then
+        if b and (b.tool or removeAny:GetBool()) and b.mins.x <= maxs.x and b.maxs.x >= mins.x and b.mins.y <= maxs.y and b.maxs.y >= mins.y and b.mins.z <= maxs.z and b.maxs.z >= mins.z then
             e:Remove(); -- OnRemove removes the volume
             removed = removed + 1;
         end
@@ -241,6 +247,8 @@ local function finish(ply, id, box, opts)
     box.solid = opts.solid == true;
     box.color = colorOf(opts.color, WLWater.LiquidAlpha(opts.liquid));
     box.outline = opts.outline == true;
+    -- Made by the Water Volume tool (opts.tool): only those can be removed with it.
+    box.tool = opts.tool == true;
     box.outlineColor = colorOf(opts.outlineColor, 255);
     boxes[id] = box;
     local mins, maxs = box.mins, box.maxs;
