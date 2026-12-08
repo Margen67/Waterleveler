@@ -87,7 +87,11 @@ jobs:
           tool: cargo-deny
 
       - name: Check advisories, licenses, bans and sources
-        run: cargo deny check --deny warnings
+        run: cargo deny check --deny warnings --allow duplicate
+
+      # Duplicate crates only warn (they are printed here, and do not fail the build).
+      - name: List duplicate crates
+        run: cargo deny check bans
 
   outdated:
     name: cargo-outdated

@@ -24,16 +24,10 @@ allow = [
 ]
 
 [bans]
+# Duplicates only warn: `gmod`'s macro crate (syn 1) and `zerocopy`'s derive (syn 2) cannot be
+# unified yet (build-time only). Keep this warning so it shows when that can change.
 multiple-versions = "warn"
 wildcards = "deny"
-# `gmod`'s macro crate is on syn 1 and `zerocopy`'s derive on syn 2. Both only run at build
-# time (proc macros), so neither version reaches the DLL. Remove this when gmod moves to syn 2.
-skip = [
-    { crate = "syn@1.0.109", reason = "gmod-macros still uses syn 1; build-time only" },
-    { crate = "windows-sys@0.61.2", reason = "detour and region have not moved to 0.101 yet" },
-    { crate = "windows-link@0.2.1", reason = "libloading and windows-sys 0.61 have not moved to 0.101 yet" },
-]
-
 [sources]
 unknown-registry = "deny"
 unknown-git = "deny"

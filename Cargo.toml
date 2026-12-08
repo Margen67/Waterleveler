@@ -28,7 +28,7 @@ zerocopy = { version = "0.8.66", features = ["derive"] }
 
 # Windows: the engine modules and the module that loaded this one.
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.101.0", features = ["Win32_Foundation", "Win32_System_LibraryLoader"] }
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_System_LibraryLoader"] }
 
 # Linux: the loaded-object list (`dl_iterate_phdr`) and `dladdr`.
 [target.'cfg(target_os = "linux")'.dependencies]
