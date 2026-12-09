@@ -113,7 +113,8 @@ jobs:
         run: cargo install --locked cargo-outdated
 
       - name: Check for outdated crates
-        run: cargo outdated --root-deps-only --exit-code 1
+        # windows-sys stays on 0.61 until detour and region move to 0.101 (a newer one would duplicate it).
+        run: cargo outdated --root-deps-only --exit-code 1 --ignore windows-sys
 
   machete:
     name: cargo-machete
