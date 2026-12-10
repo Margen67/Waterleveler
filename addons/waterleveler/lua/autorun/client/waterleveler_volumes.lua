@@ -71,6 +71,7 @@ local function makeHull(b)
 
     if not id then return print("[waterleveler] hull volume refused: " .. tostring(nx)); end
     b.moduleId = id;
+    b.grouped = #b.flats > 1;
     b.surface = {nx, ny, nz, d};
     -- Each face as a list of Vectors, counter-clockwise seen from outside.
     b.faces = {};
@@ -726,22 +727,59 @@ end
 
 -- The faces of a hull volume like boxFaces: sides first, the surface (the face the engine treats
 -- as the water's surface) last so it blends over them.
+local function hullFaceNormal(corners)
+    local first = corners[1];
+    for i = 2, #corners - 1 do
+        local normal = (corners[i] - first):Cross(corners[i + 1] - first);
+        if normal:LengthSqr() > 0 then return normal:GetNormalized(); end
+    end
+    return vector_origin;
+end
+
 local function hullFaces(bx, top, body)
     local sn = Vector(bx.surface[1], bx.surface[2], bx.surface[3]);
     local sides, surface = {}, {};
     for _, corners in ipairs(bx.faces) do
-        local n = (corners[2] - corners[1]):Cross(corners[3] - corners[1]):GetNormalized();
+        local n = hullFaceNormal(corners);
         -- Any face that faces the way the surface does: a group's faces are at several heights.
         local isSurface = n:Dot(sn) > 0.99999;
         local list = isSurface and surface or sides;
         list[#list + 1] = {
             entry = isSurface and top or body,
             corners = corners,
-            outward = n
+            outward = n,
+            isSurface = isSurface
         };
     end
 
     local faces = table.Add(sides, surface);
+    if bx.grouped then
+        -- A group already has one boundary. Draw its reverse faces only from inside,
+        -- so a distant wall cannot blend across a tread when viewed from outside.
+        local under = bx.beneath ~= false and top.sided and top.beneath and oneSided(mat(top.beneath));
+        local both = {};
+        for _, f in ipairs(faces) do
+            local inner = {};
+            local offset = under and not f.isSurface and f.outward * 0.5 or vector_origin;
+            for i = #f.corners, 1, -1 do
+                inner[#inner + 1] = f.corners[i] - offset;
+            end
+
+            both[#both + 1] = {
+                entry = under or oneSided(f.entry),
+                corners = inner,
+                outward = -f.outward,
+                insideOnly = true
+            };
+        end
+
+        for _, f in ipairs(faces) do
+            f.entry = oneSided(f.entry);
+            both[#both + 1] = f;
+        end
+        return both;
+    end
+
     if not (bx.beneath ~= false and top.sided and top.beneath) then return faces; end
     -- Single-sided water, as boxFaces: the inside shows the _beneath texture. The inner layer is
     -- every face except the surface moved half a unit inwards along its own normal (like the
@@ -1101,14 +1139,15 @@ local function hullMeshes(owner, top, body)
         mesh.End();
         list[#list + 1] = {
             entry = run[1].entry,
-            mesh = m
+            mesh = m,
+            insideOnly = run[1].insideOnly
         };
 
         run = nil;
     end
 
     for _, f in ipairs(hullFaces(owner, top, body)) do
-        if run and run[1].entry ~= f.entry then flush(); end
+        if run and (run[1].entry ~= f.entry or run[1].insideOnly ~= f.insideOnly) then flush(); end
         if not run then run, triangles = {}, 0; end
         run[#run + 1] = f;
         triangles = triangles + (#f.corners - 2) * (f.entry.cull and not f.entry.oneSided and 2 or 1);
@@ -1116,6 +1155,37 @@ local function hullMeshes(owner, top, body)
 
     flush();
     return list;
+end
+
+local groupProbe = Vector(0.3711, 0.5773, 0.7316);
+local function eyeInGroup(bx, eye)
+    local lo, hi = bx.mins, bx.maxs;
+    if eye.x < lo.x or eye.x > hi.x or eye.y < lo.y or eye.y > hi.y or eye.z < lo.z or eye.z > hi.z then return false; end
+    -- The first boundary crossing is outward when the ray starts inside. Use polygons
+    -- rather than counting triangles, since adjacent pieces can share the same edge.
+    local nearest, inside = math.huge, false;
+    for _, corners in ipairs(bx.faces) do
+        local first = corners[1];
+        local normal = hullFaceNormal(corners);
+        local slope = normal:Dot(groupProbe);
+        if math.abs(slope) > 1e-6 then
+            local t = normal:Dot(first - eye) / slope;
+            if t >= 0 and t < nearest then
+                local hit = eye + groupProbe * t;
+                local inFace = true;
+                for i, a in ipairs(corners) do
+                    local edge = corners[i % #corners + 1] - a;
+                    if edge:Cross(hit - a):Dot(normal) < -1e-4 then
+                        inFace = false;
+                        break;
+                    end
+                end
+
+                if inFace then nearest, inside = t, slope > 0; end
+            end
+        end
+    end
+    return inside;
 end
 
 local drawFill;
@@ -1209,6 +1279,7 @@ drawFill = function(bx, fill)
         owner.material = bx.material;
         owner.beneath = bx.beneath;
         owner.faces = bx.faces;
+        owner.grouped = bx.grouped;
         owner.surface = bx.surface;
         owner.shapeKey = bx.shapeKey;
         previewMatrix:SetTranslation(centre);
@@ -1245,9 +1316,17 @@ drawFill = function(bx, fill)
         };
     end
 
+    local inside = false;
+    if owner.grouped then
+        local eye = EyePos();
+        if moved then eye = eye - previewMatrix:GetTranslation(); end
+        inside = eyeInGroup(owner, eye);
+    end
     for _, f in ipairs(owner.built.list) do
-        setFaceState(f.entry);
-        f.mesh:Draw();
+        if not f.insideOnly or inside then
+            setFaceState(f.entry);
+            f.mesh:Draw();
+        end
     end
 
     if moved then cam.PopModelMatrix(); end
