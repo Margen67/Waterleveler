@@ -490,6 +490,12 @@ impl Hull {
             .all(|pl| dot32(pl, p) - pl[3] <= reach(pl, ext))
     }
 
+    /// `contains(p, [0.0; 3])` without computing how far a zero-size box reaches along each
+    /// plane (always 0), which the point queries would otherwise pay for on every plane.
+    pub(crate) fn contains_point(&self, p: [f32; 3]) -> bool {
+        self.planes.iter().all(|pl| dot32(pl, p) - pl[3] <= 0.0)
+    }
+
     /// Where the segment `s + t*d` crosses the hull grown by `ext`, `None` if it never does.
     pub(crate) fn clip(&self, s: [f32; 3], d: [f32; 3], ext: [f32; 3]) -> Option<HullClip> {
         let mut clip = HullClip {

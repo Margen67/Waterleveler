@@ -44,7 +44,7 @@ impl Volume {
     /// True if `p` is inside the volume.
     pub(crate) fn contains_point(&self, p: [f32; 3]) -> bool {
         (0..3).all(|i| p[i] >= self.min[i] && p[i] <= self.max[i])
-            && self.hull.as_deref().is_none_or(|h| h.contains(p, [0.0; 3]))
+            && self.hull.as_deref().is_none_or(|h| h.contains_point(p))
     }
 
     /// Height of the volume's surface above `p`: the top of the box, or the top of the hull

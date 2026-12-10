@@ -1155,6 +1155,9 @@ local function hullMeshes(owner, top, body)
 end
 
 local drawFill;
+-- True while the draw hook draws the volumes in one go, and whether the flat lighting is
+-- already set in that pass.
+local batching, flatLit = false, false;
 local function drawVolume(bx)
     if bx.flats and not bx.faces then -- a hull without the client module
         return;
@@ -1219,8 +1222,12 @@ drawFill = function(bx, fill)
         render.SetLocalModelLights(noLights);
         render.SetModelLighting(BOX_TOP, 1, 1, 1);
         render.SetModelLighting(BOX_BOTTOM, 0.2, 0.2, 0.2);
-    else
+        flatLit = false;
+    elseif not (batching and flatLit) then
         render.ResetModelLighting(1, 1, 1); -- VertexLitGeneric materials: even, full light
+        -- Nothing changes it until the next directional volume (only drawing a model does), so
+        -- the volumes drawn after this one in the same pass can skip setting it again.
+        flatLit = true;
     end
 
     -- Refract materials sample a copy of the frame, which is only updated when
@@ -1325,13 +1332,22 @@ end
 hook.Add("PreDrawTranslucentRenderables", "wl_volumes_draw", function(depth, skybox)
     if depth or skybox or #boxes == 0 then return; end
     local eye, forward = EyePos(), EyeAngles():Forward();
+    local ex, ey, ez = eye.x, eye.y, eye.z;
+    local fx, fy, fz = forward.x, forward.y, forward.z;
     local count = 0;
     for _, bx in ipairs(boxes) do
         if bx.persist then
-            local centre = (bx.mins + bx.maxs) * 0.5;
-            local radius = (bx.maxs - bx.mins):Length() * 0.5;
+            -- A persistent volume never moves or changes size, so these are made once.
+            local radius = bx.radius;
+            if not radius then
+                local centre = (bx.mins + bx.maxs) * 0.5;
+                radius = (bx.maxs - bx.mins):Length() * 0.5;
+                bx.centreX, bx.centreY, bx.centreZ, bx.radius = centre.x, centre.y, centre.z, radius;
+            end
+
+            local dx, dy, dz = bx.centreX - ex, bx.centreY - ey, bx.centreZ - ez;
             -- Behind the view, nothing to draw.
-            if (centre - eye):Dot(forward) > -radius then
+            if dx * fx + dy * fy + dz * fz > -radius then
                 count = count + 1;
                 local entry = drawOrder[count];
                 if not entry then
@@ -1340,7 +1356,7 @@ hook.Add("PreDrawTranslucentRenderables", "wl_volumes_draw", function(depth, sky
                 end
 
                 entry.box = bx;
-                entry.dist = centre:DistToSqr(eye);
+                entry.dist = dx * dx + dy * dy + dz * dz;
             end
         end
     end
@@ -1349,10 +1365,14 @@ hook.Add("PreDrawTranslucentRenderables", "wl_volumes_draw", function(depth, sky
         drawOrder[i] = nil;
     end
 
-    table.sort(drawOrder, farther);
+    -- Nothing to order with fewer than two.
+    if count > 1 then table.sort(drawOrder, farther); end
+    batching, flatLit = true, false;
     for _, entry in ipairs(drawOrder) do
         drawVolume(entry.box);
     end
+
+    batching = false;
 end);
 
 -- Every volume has an entity (the debug view and the map cleanup know them), but it draws
