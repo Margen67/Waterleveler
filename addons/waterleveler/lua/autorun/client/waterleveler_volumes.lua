@@ -736,25 +736,11 @@ local function hullFaceNormal(corners)
     return vector_origin;
 end
 
-local groupProbe = Vector(0.3711, 0.5773, 0.7316);
 local function hullFaces(bx, top, body)
     local sn = Vector(bx.surface[1], bx.surface[2], bx.surface[3]);
     local sides, surface = {}, {};
-    local probes = bx.grouped and {};
     for _, corners in ipairs(bx.faces) do
         local n = hullFaceNormal(corners);
-        if probes then
-            local slope = n:Dot(groupProbe);
-            if math.abs(slope) > 1e-6 then
-                local edges = {};
-                for i, a in ipairs(corners) do
-                    edges[i] = corners[i % #corners + 1] - a;
-                end
-
-                probes[#probes + 1] = {corners = corners, normal = n, slope = slope, edges = edges};
-            end
-        end
-
         -- Any face that faces the way the surface does: a group's faces are at several heights.
         local isSurface = n:Dot(sn) > 0.99999;
         local list = isSurface and surface or sides;
@@ -768,8 +754,7 @@ local function hullFaces(bx, top, body)
 
     local faces = table.Add(sides, surface);
     if bx.grouped then
-        -- A group already has one boundary. Draw its reverse faces only from inside,
-        -- so a distant wall cannot blend across a tread when viewed from outside.
+        -- Build both sides of the group's outer boundary with opposite winding.
         local under = bx.beneath ~= false and top.sided and top.beneath and oneSided(mat(top.beneath));
         local both = {};
         for _, f in ipairs(faces) do
@@ -782,8 +767,7 @@ local function hullFaces(bx, top, body)
             both[#both + 1] = {
                 entry = under or oneSided(f.entry),
                 corners = inner,
-                outward = -f.outward,
-                insideOnly = true
+                outward = -f.outward
             };
         end
 
@@ -791,7 +775,7 @@ local function hullFaces(bx, top, body)
             f.entry = oneSided(f.entry);
             both[#both + 1] = f;
         end
-        return both, probes;
+        return both;
     end
 
     if not (bx.beneath ~= false and top.sided and top.beneath) then return faces; end
@@ -1153,50 +1137,21 @@ local function hullMeshes(owner, top, body)
         mesh.End();
         list[#list + 1] = {
             entry = run[1].entry,
-            mesh = m,
-            insideOnly = run[1].insideOnly
+            mesh = m
         };
 
         run = nil;
     end
 
-    local faces, probes = hullFaces(owner, top, body);
-    for _, f in ipairs(faces) do
-        if run and (run[1].entry ~= f.entry or run[1].insideOnly ~= f.insideOnly) then flush(); end
+    for _, f in ipairs(hullFaces(owner, top, body)) do
+        if run and run[1].entry ~= f.entry then flush(); end
         if not run then run, triangles = {}, 0; end
         run[#run + 1] = f;
         triangles = triangles + (#f.corners - 2) * (f.entry.cull and not f.entry.oneSided and 2 or 1);
     end
 
     flush();
-    return list, probes;
-end
-
-local function eyeInGroup(bx, built, eye)
-    local lo, hi = bx.mins, bx.maxs;
-    if eye.x < lo.x or eye.x > hi.x or eye.y < lo.y or eye.y > hi.y or eye.z < lo.z or eye.z > hi.z then return false; end
-    if eye.x == built.eyeX and eye.y == built.eyeY and eye.z == built.eyeZ then return built.eyeInside; end
-    -- The first boundary crossing is outward when the ray starts inside. Use polygons
-    -- rather than counting triangles, since adjacent pieces can share the same edge.
-    local nearest, inside = math.huge, false;
-    for _, face in ipairs(built.probes) do
-        local corners, normal = face.corners, face.normal;
-        local t = normal:Dot(corners[1] - eye) / face.slope;
-        if t >= 0 and t < nearest then
-            local hit = eye + groupProbe * t;
-            local inFace = true;
-            for i, a in ipairs(corners) do
-                if face.edges[i]:Cross(hit - a):Dot(normal) < -1e-4 then
-                    inFace = false;
-                    break;
-                end
-            end
-
-            if inFace then nearest, inside = t, face.slope > 0; end
-        end
-    end
-    built.eyeX, built.eyeY, built.eyeZ, built.eyeInside = eye.x, eye.y, eye.z, inside;
-    return inside;
+    return list;
 end
 
 local drawFill;
@@ -1314,12 +1269,7 @@ drawFill = function(bx, fill)
     local built = owner.built;
     if not built or built.material ~= material or built.pack ~= pack or built.beneath ~= beneath or built.shapeKey ~= owner.shapeKey or built.faces ~= owner.faces or built.sizeX ~= sizeX or built.sizeY ~= sizeY or built.sizeZ ~= sizeZ then
         destroyBuilt(owner);
-        local list, probes;
-        if owner.faces then
-            list, probes = hullMeshes(owner, top, body);
-        else
-            list = boxMeshes(owner, top, body);
-        end
+        local list = owner.faces and hullMeshes(owner, top, body) or boxMeshes(owner, top, body);
         built = {
             material = material,
             pack = pack,
@@ -1329,23 +1279,14 @@ drawFill = function(bx, fill)
             sizeY = sizeY,
             sizeZ = sizeZ,
             list = list,
-            faces = owner.faces,
-            probes = probes
+            faces = owner.faces
         };
         owner.built = built;
     end
 
-    local inside = false;
-    if built.probes then
-        local eye = EyePos();
-        if moved then eye = eye - previewMatrix:GetTranslation(); end
-        inside = eyeInGroup(owner, built, eye);
-    end
     for _, f in ipairs(built.list) do
-        if not f.insideOnly or inside then
-            setFaceState(f.entry);
-            f.mesh:Draw();
-        end
+        setFaceState(f.entry);
+        f.mesh:Draw();
     end
 
     if moved then cam.PopModelMatrix(); end
