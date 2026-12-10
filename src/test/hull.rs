@@ -1000,3 +1000,22 @@ fn contents_near_matches_the_exact_then_nudged_lookups() {
         }
     }
 }
+
+#[test]
+fn contains_point_is_contains_with_no_extents() {
+    let mut seed = 13_579_246u32;
+    for case in 0..200 {
+        let (vols, _) = random_list(&mut seed, true);
+        for v in vols.iter().filter(|v| v.hull.is_some()) {
+            let hull = v.hull.as_deref().unwrap();
+            for _ in 0..100 {
+                let p = random_point(&mut seed, &vols);
+                assert_eq!(
+                    hull.contains_point(p),
+                    hull.contains(p, [0.0; 3]),
+                    "case {case} {p:?}"
+                );
+            }
+        }
+    }
+}

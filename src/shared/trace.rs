@@ -484,6 +484,11 @@ pub(crate) fn plan_trace(
         .enumerate()
         .filter(|(_, v)| v.contents.intersects(mask))
     {
+        // A volume whose box (grown by the ray's extents) the segment's own box does not
+        // reach can be neither started in nor entered: skip it before the finer tests.
+        if segment_misses_bounds(Some((v.min, v.max)), s, d, ext) {
+            continue;
+        }
         let lo = [v.min[0] - ext[0], v.min[1] - ext[1], v.min[2] - ext[2]];
         let hi = [v.max[0] + ext[0], v.max[1] + ext[1], v.max[2] + ext[2]];
         let hull = v.hull.as_deref();
