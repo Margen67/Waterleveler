@@ -1281,6 +1281,7 @@ drawFill = function(bx, fill)
             list = list,
             faces = owner.faces
         };
+
         owner.built = built;
     end
 
