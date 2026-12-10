@@ -70,8 +70,9 @@ pub(crate) struct VolumeList {
     /// The same boxes as one array per field, so the point test runs over plain slices
     /// the compiler can vectorize.
     pub(crate) lanes: Lanes,
-    /// True if any volume has a hull: point queries then skip the box-only lanes.
-    pub(crate) has_hulls: bool,
+    /// For a short list (scanned, no tree): the indices of the volumes with a hull. The lanes
+    /// hold the other (box-only) volumes, so a hull in the list does not slow the box scan.
+    pub(crate) hull_ids: Vec<u32>,
     /// A tree over the boxes, for lists too long to scan.
     pub(crate) tree: Bvh,
 }
@@ -112,9 +113,7 @@ impl Bvh {
 
     pub(crate) fn build(vols: &[Volume]) -> Self {
         let mut tree = Self::new();
-        // Hulls are only tested through the tree (the lanes hold boxes), so any list with one
-        // gets a tree.
-        if vols.len() > TREE_MIN_VOLUMES || vols.iter().any(|v| v.hull.is_some()) {
+        if vols.len() > TREE_MIN_VOLUMES {
             tree.order = (0..vols.len() as u32).collect();
             tree.split(vols, 0, vols.len());
         }
@@ -218,7 +217,7 @@ impl VolumeList {
         Self {
             list: Vec::new(),
             bounds: None,
-            has_hulls: false,
+            hull_ids: Vec::new(),
             lanes: Lanes {
                 min: [Vec::new(), Vec::new(), Vec::new()],
                 max: [Vec::new(), Vec::new(), Vec::new()],
@@ -229,17 +228,24 @@ impl VolumeList {
     }
 
     pub(crate) fn refresh_bounds(&mut self) {
-        // Point queries use the lanes up to `TREE_MIN_VOLUMES` volumes and the tree above, so
-        // only the one in use is built.
-        self.has_hulls = self.list.iter().any(|v| v.hull.is_some());
-        if self.list.len() > TREE_MIN_VOLUMES || self.has_hulls {
-            self.lanes = Lanes::default();
-        } else {
-            for axis in 0..3 {
-                self.lanes.min[axis] = self.list.iter().map(|v| v.min[axis]).collect();
-                self.lanes.max[axis] = self.list.iter().map(|v| v.max[axis]).collect();
+        // Point queries scan the lanes (the box-only volumes) and the hull volumes up to
+        // `TREE_MIN_VOLUMES` volumes and use the tree above, so only the one in use is built.
+        self.lanes = Lanes::default();
+        self.hull_ids.clear();
+        if self.list.len() <= TREE_MIN_VOLUMES {
+            let mut boxes: Vec<&Volume> = Vec::new();
+            for (i, v) in self.list.iter().enumerate() {
+                if v.hull.is_some() {
+                    self.hull_ids.push(i as u32);
+                } else {
+                    boxes.push(v);
+                }
             }
-            self.lanes.contents = self.list.iter().map(|v| v.contents.bits()).collect();
+            for axis in 0..3 {
+                self.lanes.min[axis] = boxes.iter().map(|v| v.min[axis]).collect();
+                self.lanes.max[axis] = boxes.iter().map(|v| v.max[axis]).collect();
+            }
+            self.lanes.contents = boxes.iter().map(|v| v.contents.bits()).collect();
         }
         self.tree = Bvh::build(&self.list);
         // The tree's root already holds the bounds of every volume; a short list is scanned.
@@ -288,7 +294,7 @@ impl VolumeList {
     /// as `contents_at` on the plain list, computed without a branch per volume.
     #[allow(clippy::needless_bitwise_bool)] // `&` on purpose: no early exit, so the loop vectorizes
     pub(crate) fn contents_at(&self, p: [f32; 3]) -> Contents {
-        if self.list.len() > TREE_MIN_VOLUMES || self.has_hulls {
+        if self.list.len() > TREE_MIN_VOLUMES {
             let mut contents = Contents::empty();
             self.tree.visit(&self.list, p, |v| {
                 contents |= v.contents;
@@ -311,13 +317,19 @@ impl VolumeList {
                 & (p[2] <= z1[i]);
             contents |= l.contents[i] & -c_int::from(inside);
         }
+        for &i in &self.hull_ids {
+            let v = &self.list[i as usize];
+            if v.contains_point(p) {
+                contents |= v.contents.bits();
+            }
+        }
         Contents::from_bits_retain(contents)
     }
 
     /// True if `p` is inside any volume.
     #[allow(clippy::needless_bitwise_bool)] // `&` on purpose: no early exit, so the loop vectorizes
     pub(crate) fn contains(&self, p: [f32; 3]) -> bool {
-        if self.list.len() > TREE_MIN_VOLUMES || self.has_hulls {
+        if self.list.len() > TREE_MIN_VOLUMES {
             let mut inside = false;
             self.tree.visit(&self.list, p, |_| {
                 inside = true;
@@ -339,6 +351,10 @@ impl VolumeList {
                 & (p[2] <= z1[i]);
         }
         inside
+            || self
+                .hull_ids
+                .iter()
+                .any(|&i| self.list[i as usize].contains_point(p))
     }
 
     /// Top (surface height) of the highest water volume containing `p`.
@@ -373,6 +389,12 @@ impl VolumeList {
     /// The engine asks about points that lie on a surface (a bullet's impact on the floor a
     /// volume rests on); float rounding puts about half of them a hair outside the volume.
     pub(crate) fn contents_near(&self, p: [f32; 3]) -> Contents {
+        // A nudged point can only be inside a volume if `p` is within the tolerance of the box
+        // around all of them; twice the tolerance leaves room for float rounding in the nudge.
+        // A point farther out is inside nothing, nudged or not.
+        if !self.near(p, POINT_TOLERANCE * 2.0) {
+            return Contents::empty();
+        }
         let exact = self.contents_at(p);
         if !exact.is_empty() {
             return exact;

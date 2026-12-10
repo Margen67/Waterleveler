@@ -867,3 +867,136 @@ fn group_faces_all_lie_on_the_union_boundary() {
     }
     assert_eq!(bad, 0, "faces not on the union boundary");
 }
+
+/// A deterministic pseudo-random number generator for the property tests below.
+fn rng(seed: &mut u32) -> f32 {
+    *seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+    (*seed >> 8) as f32 / (1u32 << 24) as f32
+}
+
+/// The query `contents_near` replaced: the exact test, then six nudged ones.
+fn contents_near_reference(list: &VolumeList, p: [f32; 3]) -> Contents {
+    let exact = list.contents_at(p);
+    if !exact.is_empty() {
+        return exact;
+    }
+    for axis in 0..3 {
+        for step in [-POINT_TOLERANCE, POINT_TOLERANCE] {
+            let mut nudged = p;
+            nudged[axis] += step;
+            let found = list.contents_at(nudged);
+            if !found.is_empty() {
+                return found;
+            }
+        }
+    }
+    Contents::empty()
+}
+
+fn random_list(seed: &mut u32, with_hulls: bool) -> (Vec<Volume>, VolumeList) {
+    let n = 1 + (rng(seed) * 30.0) as usize;
+    let mut vols = Vec::new();
+    for i in 0..n {
+        let lo = [
+            (rng(seed) * 8.0).floor() * 16.0,
+            (rng(seed) * 8.0).floor() * 16.0,
+            (rng(seed) * 4.0).floor() * 16.0,
+        ];
+        let size = [
+            16.0 * (1.0 + (rng(seed) * 3.0).floor()),
+            16.0 * (1.0 + (rng(seed) * 3.0).floor()),
+            16.0 * (1.0 + (rng(seed) * 3.0).floor()),
+        ];
+        let hi = [lo[0] + size[0], lo[1] + size[1], lo[2] + size[2]];
+        let mut v = if with_hulls && rng(seed) < 0.4 {
+            // A wedge: the box with one top edge sloped down.
+            hull_volume(
+                i as u32,
+                &[
+                    lo,
+                    [hi[0], lo[1], lo[2]],
+                    [lo[0], hi[1], lo[2]],
+                    [hi[0], hi[1], lo[2]],
+                    [lo[0], lo[1], hi[2]],
+                    [hi[0], lo[1], hi[2]],
+                ],
+            )
+        } else {
+            water(i as u32, lo, hi)
+        };
+        if rng(seed) < 0.3 {
+            v.contents = Contents::SLIME;
+        }
+        vols.push(v);
+    }
+    let mut list = VolumeList::new();
+    for v in &vols {
+        list.push(v.clone());
+    }
+    (vols, list)
+}
+
+fn random_point(seed: &mut u32, vols: &[Volume]) -> [f32; 3] {
+    // Half the points sit on, just inside or just outside a face of some volume.
+    let v = &vols[(rng(seed) * vols.len() as f32) as usize % vols.len()];
+    let mut p = [0.0; 3];
+    for axis in 0..3 {
+        p[axis] = v.min[axis] + rng(seed) * (v.max[axis] - v.min[axis]);
+    }
+    if rng(seed) < 0.5 {
+        let axis = (rng(seed) * 3.0) as usize % 3;
+        let face = if rng(seed) < 0.5 {
+            v.min[axis]
+        } else {
+            v.max[axis]
+        };
+        let offsets = [
+            0.0,
+            POINT_TOLERANCE,
+            -POINT_TOLERANCE,
+            POINT_TOLERANCE * 0.99,
+            POINT_TOLERANCE * 1.01,
+            -POINT_TOLERANCE * 1.01,
+            POINT_TOLERANCE * 2.0,
+            -POINT_TOLERANCE * 2.5,
+            1.0,
+        ];
+        p[axis] = face + offsets[(rng(seed) * offsets.len() as f32) as usize % offsets.len()];
+    } else if rng(seed) < 0.3 {
+        p = [rng(seed) * 200.0, rng(seed) * 200.0, rng(seed) * 100.0];
+    }
+    p
+}
+
+#[test]
+fn point_queries_match_a_plain_scan_for_mixed_box_and_hull_lists() {
+    let mut seed = 987_654_321u32;
+    for case in 0..400 {
+        let (vols, list) = random_list(&mut seed, case % 4 != 0);
+        for _ in 0..200 {
+            let p = random_point(&mut seed, &vols);
+            let scan = vols
+                .iter()
+                .filter(|v| v.contains_point(p))
+                .fold(Contents::empty(), |acc, v| acc | v.contents);
+            assert_eq!(list.contents_at(p), scan, "case {case} {p:?}");
+            assert_eq!(list.contains(p), vols.iter().any(|v| v.contains_point(p)));
+        }
+    }
+}
+
+#[test]
+fn contents_near_matches_the_exact_then_nudged_lookups() {
+    let mut seed = 24_681_357u32;
+    for case in 0..400 {
+        let (vols, list) = random_list(&mut seed, case % 3 != 0);
+        for _ in 0..200 {
+            let p = random_point(&mut seed, &vols);
+            assert_eq!(
+                list.contents_near(p),
+                contents_near_reference(&list, p),
+                "case {case} {p:?}"
+            );
+        }
+    }
+}
