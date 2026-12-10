@@ -776,6 +776,42 @@ fn staircase_faces_are_not_cut_up_where_hulls_meet_flush() {
 }
 
 #[test]
+fn rotated_staircase_has_only_the_exposed_risers_after_trimming() {
+    let hulls: Vec<_> = (0..3)
+        .map(|step| {
+            let mut points = Vec::new();
+            for x in [step * 64, (step + 1) * 64] {
+                for y in [0, 128] {
+                    for z in [0, (step + 1) * 64] {
+                        let (x, y) = (x as f32, y as f32);
+                        points.push([
+                            x * 0.8 - y * 0.6 + 1024.123,
+                            x * 0.6 + y * 0.8 - 912.345,
+                            z as f32,
+                        ]);
+                    }
+                }
+            }
+            Hull::from_points(&points).unwrap().0.trimmed(0.25).unwrap()
+        })
+        .collect();
+    let faces = Hull::group_faces(&hulls.iter().collect::<Vec<_>>());
+    for (joint, top) in [(64.0, 128.0), (128.0, 192.0)] {
+        let risers: Vec<_> = faces
+            .iter()
+            .filter(|face| {
+                face.iter().all(|p| {
+                    let x = (p[0] - 1024.123) * 0.8 + (p[1] + 912.345) * 0.6;
+                    (x - joint).abs() < 0.01
+                })
+            })
+            .collect();
+        assert_eq!(risers.len(), 1, "joint {joint}: {risers:?}");
+        assert!(risers[0].iter().all(|p| p[2] == joint || p[2] == top));
+    }
+}
+
+#[test]
 fn group_faces_all_lie_on_the_union_boundary() {
     // Deterministic pseudo-random overlapping / touching boxes.
     let mut seed = 12345u32;

@@ -593,7 +593,7 @@ if CLIENT then
         if points then mins, maxs = origin + hullMins, origin + hullMaxs; end
         -- A hull is drawn like the box: its bottom starts ContactDepth up, and a group is drawn
         -- without the joints between its hulls (the module cuts both).
-        if points and hullMins and type(faces) == "table" then faces = WLWater.GroupFaces(shapeHulls or {points}, shapeKey, faces, hullMins.z + WLWater.ContactDepth); end
+        if points and hullMins and type(faces) == "table" then faces = WLWater.GroupFaces(shapeHulls or {points}, shapeKey, shapeHulls and {} or faces, hullMins.z + WLWater.ContactDepth); end
         if WLWater.DrawVolume then
             local function str(name, default)
                 local cv = handle(name);
@@ -611,6 +611,7 @@ if CLIENT then
                 solid = solid,
                 color = previewFill,
                 faces = points and faces or nil,
+                grouped = shapeHulls ~= nil,
                 surface = points and shapeSurface or nil,
                 origin = origin,
                 shapeKey = shapeKey,

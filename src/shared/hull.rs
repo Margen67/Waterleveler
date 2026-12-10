@@ -162,7 +162,11 @@ const MIN_AREA: f64 = 1e-3;
 fn cut(poly: &[[f64; 3]], normal: [f64; 3], dist: f64, outside: bool) -> Vec<[f64; 3]> {
     let side = |p: &[f64; 3]| {
         let d = dot(normal, *p) - dist;
-        if outside {
+        // Adjacent hulls store their planes independently as f32. Treat a shared edge
+        // as on the plane before splitting, or rounding leaves narrow strips at joints.
+        if d.abs() <= CUT_SLACK {
+            0.0
+        } else if outside {
             d
         } else {
             -d
@@ -174,7 +178,7 @@ fn cut(poly: &[[f64; 3]], normal: [f64; 3], dist: f64, outside: bool) -> Vec<[f6
         if sa >= 0.0 {
             out.push(*a);
         }
-        if (sa >= 0.0) != (sb >= 0.0) {
+        if (sa < 0.0 && sb > 0.0) || (sa > 0.0 && sb < 0.0) {
             let t = sa / (sa - sb);
             out.push([0, 1, 2].map(|k| t.mul_add(b[k] - a[k], a[k])));
         }
