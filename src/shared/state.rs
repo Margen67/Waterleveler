@@ -273,6 +273,12 @@ impl VolumeList {
         self.refresh_bounds();
     }
 
+    /// Append several volumes with a single index rebuild.
+    pub(crate) fn extend(&mut self, volumes: impl IntoIterator<Item = Volume>) {
+        self.list.extend(volumes);
+        self.refresh_bounds();
+    }
+
     pub(crate) fn clear(&mut self) {
         self.list.clear();
         self.refresh_bounds();

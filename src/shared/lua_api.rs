@@ -307,15 +307,13 @@ pub(crate) unsafe fn l_add_hull_group(l: State) -> i32 {
             let mut vols = volumes();
             let id = (vols.len() + built.len() <= MAX_VOLUMES).then(|| {
                 let id = NEXT_VOLUME_ID.fetch_add(1, Ordering::Relaxed) + 1;
-                for (hull, min, max) in built {
-                    vols.push(Volume {
-                        id,
-                        min,
-                        max,
-                        contents,
-                        hull: Some(Arc::new(hull)),
-                    });
-                }
+                vols.extend(built.into_iter().map(|(hull, min, max)| Volume {
+                    id,
+                    min,
+                    max,
+                    contents,
+                    hull: Some(Arc::new(hull)),
+                }));
                 id
             });
             drop(vols);
