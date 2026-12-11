@@ -24,7 +24,7 @@ bitflags::bitflags! {
 }
 
 /// How far outside a volume a point may be and still count as inside it (units).
-pub(crate) const POINT_TOLERANCE: f32 = 0.01;
+pub(crate) const POINT_TOLERANCE: f32 = 0.1;
 
 pub(crate) const MAX_VOLUMES: usize = 256;
 

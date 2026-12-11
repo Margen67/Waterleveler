@@ -29,7 +29,6 @@ TOOL.ClientConVar = {
     fluid_currenty = "0",
     fluid_currentz = "0",
     material = "nature/water_movingplane",
-    beneath = "0", -- the inside shows the material's _beneath texture; off: the material, double-sided
     color_r = "90", -- the liquid's colour: blue for water, green for slime (reset when the liquid changes)
     color_g = "190",
     color_b = "255",
@@ -200,7 +199,6 @@ function TOOL:LeftClick(trace)
             currentz = math.Clamp(self:GetClientNumber("fluid_currentz", 0), -maxCurrent, maxCurrent),
         },
         material = isSolid(self:GetClientInfo("material")) and "" or self:GetClientInfo("material"),
-        beneath = self:GetClientNumber("beneath", 0) ~= 0,
         solid = isSolid(self:GetClientInfo("material")),
         color = readColor(get, "color"),
         outline = self:GetClientNumber("outline", 0) ~= 0,
@@ -441,7 +439,6 @@ if CLIENT then
         end
 
         showWhen(colorMixer("color"), solid);
-        showWhen(panel:CheckBox("Inside shows the material's _beneath texture", "waterleveler_beneath"), function() return not solid() and string.Trim(GetConVar("waterleveler_material"):GetString()) ~= ""; end);
         local outline = panel:CheckBox("Outline", "waterleveler_outline");
         showWhen(colorMixer("outline"), function() return flag("outline"); end);
         local warp = panel:CheckBox("Underwater screen warp", "waterleveler_underwater_warp");
@@ -607,7 +604,6 @@ if CLIENT then
                 mins = mins,
                 maxs = maxs,
                 material = solid and "" or material,
-                beneath = convar("waterleveler_beneath", 0) ~= 0,
                 solid = solid,
                 color = previewFill,
                 faces = points and faces or nil,
