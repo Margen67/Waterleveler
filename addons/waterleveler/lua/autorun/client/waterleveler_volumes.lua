@@ -1180,6 +1180,7 @@ drawFill = function(bx, fill)
         render.PushFilterMag(TEXFILTER.ANISOTROPIC);
         render.PushFilterMin(TEXFILTER.ANISOTROPIC);
     end
+
     -- Every volume is drawn from static meshes. Rebuilding them as immediate meshes every
     -- frame shares the dynamic vertex buffer with the particles and sprites a gunshot
     -- creates, which corrupted the faces (and made the preview flicker). The preview moves
@@ -1253,6 +1254,7 @@ drawFill = function(bx, fill)
         render.PopFilterMin();
         render.PopFilterMag();
     end
+
     render.CullMode(MATERIAL_CULLMODE_CCW);
     render.SetColorModulation(1, 1, 1);
     render.SetBlend(1);
