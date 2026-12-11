@@ -513,7 +513,7 @@ fn a_ray_starting_in_the_box_above_a_sloped_face_still_enters() {
 }
 
 #[test]
-fn a_point_a_hair_outside_a_face_counts_as_inside() {
+fn a_point_a_hair_below_a_volume_counts_as_inside_but_not_beside_or_above_it() {
     let mut list = VolumeList::new();
     list.push(water(1, [0.0; 3], [64.0; 3]));
     list.push(hull_volume(2, &corners([200.0; 3], [264.0; 3])));
@@ -526,9 +526,9 @@ fn a_point_a_hair_outside_a_face_counts_as_inside() {
         well_below[2] -= 0.5;
         assert!(list.contents_near(well_below).is_empty());
     }
-    // Beside a side wall as well.
-    assert_eq!(list.contents_near([64.001, 32.0, 32.0]), Contents::WATER);
-    assert!(list.contents_near([64.5, 32.0, 32.0]).is_empty());
+    // Beside a side wall or above the top face it does not: a hit there is outside the volume.
+    assert!(list.contents_near([64.001, 32.0, 32.0]).is_empty());
+    assert!(list.contents_near([32.0, 32.0, 64.001]).is_empty());
 }
 
 /// A roof: a triangular prism whose ridge runs along y at x = 0, so it has two upward faces.
@@ -874,23 +874,15 @@ fn rng(seed: &mut u32) -> f32 {
     (*seed >> 8) as f32 / (1u32 << 24) as f32
 }
 
-/// The query `contents_near` replaced: the exact test, then six nudged ones.
+/// The query `contents_near` is meant to be: the exact test, then one nudged up.
 fn contents_near_reference(list: &VolumeList, p: [f32; 3]) -> Contents {
     let exact = list.contents_at(p);
     if !exact.is_empty() {
         return exact;
     }
-    for axis in 0..3 {
-        for step in [-POINT_TOLERANCE, POINT_TOLERANCE] {
-            let mut nudged = p;
-            nudged[axis] += step;
-            let found = list.contents_at(nudged);
-            if !found.is_empty() {
-                return found;
-            }
-        }
-    }
-    Contents::empty()
+    let mut nudged = p;
+    nudged[2] += POINT_TOLERANCE;
+    list.contents_at(nudged)
 }
 
 fn random_list(seed: &mut u32, with_hulls: bool) -> (Vec<Volume>, VolumeList) {

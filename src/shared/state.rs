@@ -23,8 +23,8 @@ bitflags::bitflags! {
     }
 }
 
-/// How far outside a volume a point may be and still count as inside it (units).
-pub(crate) const POINT_TOLERANCE: f32 = 0.005;
+/// How far below a volume a point may be and still count as inside it (units).
+pub(crate) const POINT_TOLERANCE: f32 = 0.01;
 
 pub(crate) const MAX_VOLUMES: usize = 256;
 
@@ -391,13 +391,15 @@ impl VolumeList {
             .is_some_and(|(lo, hi)| (0..3).all(|i| p[i] >= lo[i] && p[i] <= hi[i]))
     }
 
-    /// The contents at `p`, where a point within `POINT_TOLERANCE` of a face counts as inside.
-    /// The engine asks about points that lie on a surface (a bullet's impact on the floor a
-    /// volume rests on); float rounding puts about half of them a hair outside the volume.
+    /// The contents at `p`, where a point just below a volume (within `POINT_TOLERANCE`) counts
+    /// as inside. The engine asks about impact points that lie on the floor a volume rests on;
+    /// float rounding puts about half of them a hair below its bottom face. Only that
+    /// direction is tolerated: a hit on the floor or wall beside a volume, or on the air above
+    /// its surface, is outside it, and answering "water" there leaves neither a decal nor a
+    /// splash.
     pub(crate) fn contents_near(&self, p: [f32; 3]) -> Contents {
-        // A nudged point can only be inside a volume if `p` is within the tolerance of the box
-        // around all of them; twice the tolerance leaves room for float rounding in the nudge.
-        // A point farther out is inside nothing, nudged or not.
+        // Only a point within the tolerance of the box around all the volumes can be inside
+        // one once nudged up; twice the tolerance leaves room for float rounding in the nudge.
         if !self.near(p, POINT_TOLERANCE * 2.0) {
             return Contents::empty();
         }
@@ -405,17 +407,9 @@ impl VolumeList {
         if !exact.is_empty() {
             return exact;
         }
-        for axis in 0..3 {
-            for step in [-POINT_TOLERANCE, POINT_TOLERANCE] {
-                let mut nudged = p;
-                nudged[axis] += step;
-                let found = self.contents_at(nudged);
-                if !found.is_empty() {
-                    return found;
-                }
-            }
-        }
-        Contents::empty()
+        let mut nudged = p;
+        nudged[2] += POINT_TOLERANCE;
+        self.contents_at(nudged)
     }
 
     /// True if `p` is inside the box around every volume grown by `margin` (the debug log
