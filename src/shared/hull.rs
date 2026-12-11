@@ -389,6 +389,10 @@ impl Hull {
                 let mut parts: Vec<Vec<[f64; 3]>> =
                     vec![face.iter().map(|c| c.map(f64::from)).collect()];
                 for (j, other) in hulls.iter().enumerate() {
+                    // Fully hidden by the hulls so far: the rest cannot bring it back.
+                    if parts.is_empty() {
+                        break;
+                    }
                     if i == j {
                         continue;
                     }
