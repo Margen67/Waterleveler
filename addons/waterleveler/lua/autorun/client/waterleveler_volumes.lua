@@ -543,22 +543,26 @@ end
 
 -- One triangle fan for a convex polygon (corners counter-clockwise seen from outside), with the
 -- texture laid out in world units along the face. `reverse` winds it clockwise from outside.
+local function emitVertex(p, s, t, n, cr, cg, cb, ca)
+    mesh.Position(p);
+    mesh.Color(cr, cg, cb, ca);
+    mesh.Normal(n);
+    mesh.TangentS(s);
+    mesh.TangentT(t);
+    mesh.UserData(s.x, s.y, s.z, 1);
+    -- Measured from the world origin, so faces on the same plane share one texture layout.
+    mesh.TexCoord(0, p:Dot(s) / tile, p:Dot(t) / tile);
+    mesh.AdvanceVertex();
+end
+
 local function emitFan(corners, s, t, n, cr, cg, cb, ca, reverse)
     local origin = corners[1];
     for i = 2, #corners - 1 do
-        local tri = reverse and {origin, corners[i + 1], corners[i]} or {origin, corners[i], corners[i + 1]};
-        for _, p in ipairs(tri) do
-            -- Measured from the world origin, so faces on the same plane share one texture layout.
-            local rel = p;
-            mesh.Position(p);
-            mesh.Color(cr, cg, cb, ca);
-            mesh.Normal(n);
-            mesh.TangentS(s);
-            mesh.TangentT(t);
-            mesh.UserData(s.x, s.y, s.z, 1);
-            mesh.TexCoord(0, rel:Dot(s) / tile, rel:Dot(t) / tile);
-            mesh.AdvanceVertex();
-        end
+        local second, third = corners[i], corners[i + 1];
+        if reverse then second, third = third, second; end
+        emitVertex(origin, s, t, n, cr, cg, cb, ca);
+        emitVertex(second, s, t, n, cr, cg, cb, ca);
+        emitVertex(third, s, t, n, cr, cg, cb, ca);
     end
 end
 
@@ -1170,9 +1174,12 @@ drawFill = function(bx, fill)
     -- asked to: once per volume, before any face, so no face refracts another one
     -- (that flickered), and never stale.
     if top.refract then render.UpdateRefractTexture(); end
-    -- Smooth filtering with mipmaps (anisotropic = trilinear + aniso).
-    render.PushFilterMag(TEXFILTER.ANISOTROPIC);
-    render.PushFilterMin(TEXFILTER.ANISOTROPIC);
+    -- Smooth filtering with mipmaps (anisotropic = trilinear + aniso); the draw hook sets it
+    -- once for all the volumes it draws, anything else (the tool's preview) sets it here.
+    if not batching then
+        render.PushFilterMag(TEXFILTER.ANISOTROPIC);
+        render.PushFilterMin(TEXFILTER.ANISOTROPIC);
+    end
     -- Every volume is drawn from static meshes. Rebuilding them as immediate meshes every
     -- frame shares the dynamic vertex buffer with the particles and sprites a gunshot
     -- creates, which corrupted the faces (and made the preview flicker). The preview moves
@@ -1234,14 +1241,18 @@ drawFill = function(bx, fill)
         owner.built = built;
     end
 
-    for _, f in ipairs(built.list) do
+    local list = built.list;
+    for i = 1, #list do
+        local f = list[i];
         setFaceState(f.entry);
         f.mesh:Draw();
     end
 
     if moved then cam.PopModelMatrix(); end
-    render.PopFilterMin();
-    render.PopFilterMag();
+    if not batching then
+        render.PopFilterMin();
+        render.PopFilterMag();
+    end
     render.CullMode(MATERIAL_CULLMODE_CCW);
     render.SetColorModulation(1, 1, 1);
     render.SetBlend(1);
@@ -1277,7 +1288,8 @@ hook.Add("PreDrawTranslucentRenderables", "wl_volumes_draw", function(depth, sky
     local ex, ey, ez = eye.x, eye.y, eye.z;
     local fx, fy, fz = forward.x, forward.y, forward.z;
     local count = 0;
-    for _, bx in ipairs(boxes) do
+    for i = 1, #boxes do
+        local bx = boxes[i];
         if bx.persist then
             -- A persistent volume never moves or changes size, so these are made once.
             local radius = bx.radius;
@@ -1307,13 +1319,19 @@ hook.Add("PreDrawTranslucentRenderables", "wl_volumes_draw", function(depth, sky
         drawOrder[i] = nil;
     end
 
+    if count == 0 then return; end
     -- Nothing to order with fewer than two.
     if count > 1 then table.sort(drawOrder, farther); end
     batching, flatLit = true, false;
-    for _, entry in ipairs(drawOrder) do
-        drawVolume(entry.box);
+    -- Filtering is set once for the pass, not once per volume.
+    render.PushFilterMag(TEXFILTER.ANISOTROPIC);
+    render.PushFilterMin(TEXFILTER.ANISOTROPIC);
+    for i = 1, count do
+        drawVolume(drawOrder[i].box);
     end
 
+    render.PopFilterMin();
+    render.PopFilterMag();
     batching = false;
 end);
 

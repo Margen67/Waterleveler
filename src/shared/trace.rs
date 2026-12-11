@@ -773,9 +773,11 @@ pub(crate) unsafe fn hook_trace_ray(
             return;
         }
         let wanted = Contents::from_bits_retain(mask as c_int);
+        // Read once for both paths below.
+        let debug = DEBUG.load(Ordering::Relaxed);
         if !wanted.intersects(Contents::WATER | Contents::SLIME) {
             note_small_hull(ray, mask, trace);
-            if DEBUG.load(Ordering::Relaxed) {
+            if debug {
                 // A trace that never asks about water (a melee hit, a decal's) is not
                 // rewritten; log the ones that end near a volume so a hit that gets no effect
                 // can be told apart from one that never reached the hook.
@@ -804,9 +806,7 @@ pub(crate) unsafe fn hook_trace_ray(
             segment_misses_bounds(v.bounds, fields.start, fields.delta, fields.extents)
         };
         if let Some(vols) = snapshot_if(|v| !far(v)) {
-            let before = DEBUG
-                .load(Ordering::Relaxed)
-                .then(|| trace_summary(trace));
+            let before = debug.then(|| trace_summary(trace));
             // Only the volumes whose contents the trace's mask asks for are considered.
             let swept = ray.add(RAY_SWEPT_OFFSET.load(Ordering::Relaxed)).read() != 0;
             let hit = swept
