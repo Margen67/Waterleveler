@@ -255,14 +255,15 @@ local function wrapGeneric(m)
         local um = CreateMaterial("wl_unlit_" .. unlitCount, "UnlitGeneric", inherit(m, params));
         local frames = tex:GetNumAnimationFrames();
         local sv = scaled and m:GetVector("$texscale") or Vector(1, 1, 0);
+        local scrollX, scrollY = math.cos(math.rad(45)) * 0.025, math.sin(math.rad(45)) * 0.025;
+        local scrollMatrix, scrollScale, scrollMove = Matrix(), Vector(sv.x, sv.y, 1), Vector(0, 0, 0);
+        scrollMatrix:SetScale(scrollScale);
         animate = function(t)
             if frames > 1 then um:SetInt("$frame", math.floor(t * 20) % frames); end
             if scaled then
-                local a = math.rad(45);
-                local m2 = Matrix();
-                m2:SetScale(Vector(sv.x, sv.y, 1));
-                m2:SetTranslation(Vector(math.cos(a) * 0.025 * t, math.sin(a) * 0.025 * t, 0));
-                um:SetMatrix("$basetexturetransform", m2);
+                scrollMove.x, scrollMove.y = scrollX * t, scrollY * t;
+                scrollMatrix:SetTranslation(scrollMove);
+                um:SetMatrix("$basetexturetransform", scrollMatrix);
             end
         end;
 

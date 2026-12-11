@@ -476,6 +476,7 @@ pub(crate) fn plan_trace(
     // the entity's own height.
     // One pass: a volume the ray starts in decides the result (and beats any entry found
     // before it), otherwise the nearest entry wins, the first volume on equal distances.
+    let span = segment_span(s, d);
     let mut started_inside = false;
     let mut left_at = 1.0f32;
     let mut best: Option<Entry> = None;
@@ -486,7 +487,7 @@ pub(crate) fn plan_trace(
     {
         // A volume whose box (grown by the ray's extents) the segment's own box does not
         // reach can be neither started in nor entered: skip it before the finer tests.
-        if segment_misses_bounds(Some((v.min, v.max)), s, d, ext) {
+        if span_misses_bounds(Some((v.min, v.max)), span, ext) {
             continue;
         }
         let lo = [v.min[0] - ext[0], v.min[1] - ext[1], v.min[2] - ext[2]];
@@ -701,18 +702,36 @@ pub(crate) fn segment_misses_bounds(
     delta: [f32; 3],
     extents: [f32; 3],
 ) -> bool {
+    span_misses_bounds(bounds, segment_span(start, delta), extents)
+}
+
+/// The segment's own axis-aligned box as (min, max), ordered the way the NaN-tolerant
+/// comparisons in `span_misses_bounds` expect.
+pub(crate) fn segment_span(start: [f32; 3], delta: [f32; 3]) -> ([f32; 3], [f32; 3]) {
+    let mut lo = start;
+    let mut hi = start;
+    for i in 0..3 {
+        let e = start[i] + delta[i];
+        if e < start[i] {
+            lo[i] = e;
+        } else {
+            hi[i] = e;
+        }
+    }
+    (lo, hi)
+}
+
+/// `segment_misses_bounds` for a segment box already prepared by `segment_span`, so a loop
+/// over many volumes computes it once.
+pub(crate) fn span_misses_bounds(
+    bounds: Option<([f32; 3], [f32; 3])>,
+    (smin, smax): ([f32; 3], [f32; 3]),
+    extents: [f32; 3],
+) -> bool {
     let Some((lo, hi)) = bounds else {
         return true; // no volumes
     };
-    (0..3).any(|i| {
-        let e = start[i] + delta[i];
-        let (smin, smax) = if e < start[i] {
-            (e, start[i])
-        } else {
-            (start[i], e)
-        };
-        smax < lo[i] - extents[i] || smin > hi[i] + extents[i]
-    })
+    (0..3).any(|i| smax[i] < lo[i] - extents[i] || smin[i] > hi[i] + extents[i])
 }
 
 engine_abi_item! {
