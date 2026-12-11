@@ -761,6 +761,26 @@ pub(crate) unsafe fn hook_trace_ray(
         let wanted = Contents::from_bits_retain(mask as c_int);
         if !wanted.intersects(Contents::WATER | Contents::SLIME) {
             note_small_hull(ray, mask, trace);
+            if DEBUG.load(Ordering::Relaxed) {
+                // A trace that never asks about water (a melee hit, a decal's) is not
+                // rewritten; log the ones that end near a volume so a hit that gets no effect
+                // can be told apart from one that never reached the hook.
+                let f = read_ray_fields(ray);
+                let end = [
+                    f.start[0] + f.delta[0],
+                    f.start[1] + f.delta[1],
+                    f.start[2] + f.delta[2],
+                ];
+                if snapshot_if(|v| v.near(end, 64.0)).is_some() {
+                    let (fraction, ent) = trace_summary(trace);
+                    debug_log(format!(
+                        "trace mask {mask:#x} (no water bit) from ({:.3}, {:.3}, {:.3}) by ({:.3}, {:.3}, {:.3}) extents ({:.3}, {:.3}, {:.3}): fraction {fraction:.5} entity {ent:#x}",
+                        f.start[0], f.start[1], f.start[2],
+                        f.delta[0], f.delta[1], f.delta[2],
+                        f.extents[0], f.extents[1], f.extents[2],
+                    ));
+                }
+            }
             return;
         }
         // Never block inside an engine callback.
