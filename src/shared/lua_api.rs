@@ -519,6 +519,19 @@ pub(crate) fn l_clear_volumes(_l: State) {
     volumes().clear();
 }
 
+/// `waterleveler.BeginBatch()`: the volumes added from now on are indexed (and published to the
+/// engine hooks) once, by `EndBatch`, instead of one by one. Always follow it with `EndBatch`.
+#[gmod::lua_function]
+pub(crate) fn l_begin_batch(_l: State) {
+    volumes().begin_batch();
+}
+
+/// `waterleveler.EndBatch()`: indexes and publishes what was added since `BeginBatch`.
+#[gmod::lua_function]
+pub(crate) fn l_end_batch(_l: State) {
+    volumes().end_batch();
+}
+
 /// `waterleveler.VolumeCount()`
 #[gmod::lua_function]
 pub(crate) unsafe fn l_volume_count(l: State) -> i32 {

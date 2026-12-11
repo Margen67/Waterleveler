@@ -1011,3 +1011,31 @@ fn contains_point_is_contains_with_no_extents() {
         }
     }
 }
+
+#[test]
+fn a_batch_indexes_once_and_matches_adding_one_by_one() {
+    let boxes: Vec<Volume> = (0..40)
+        .map(|i| {
+            let x = i as f32 * 100.0;
+            water(i, [x, 0.0, 0.0], [x + 64.0, 64.0, 64.0])
+        })
+        .collect();
+    let mut one_by_one = VolumeList::new();
+    for v in &boxes {
+        one_by_one.push(v.clone());
+    }
+    let mut batched = VolumeList::new();
+    batched.begin_batch();
+    for v in &boxes {
+        batched.push(v.clone());
+    }
+    // Mid-batch the index is not built yet: only the list changed.
+    assert_eq!(batched.len(), 40);
+    assert!(batched.bounds.is_none());
+    batched.end_batch();
+    assert_eq!(batched.bounds, one_by_one.bounds);
+    for x in [-10.0, 10.0, 70.0, 1010.0, 3910.0, 3990.0, 5000.0] {
+        let p = [x, 32.0, 32.0];
+        assert_eq!(batched.contents_at(p), one_by_one.contents_at(p), "{p:?}");
+    }
+}
