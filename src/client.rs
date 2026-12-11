@@ -54,6 +54,8 @@ pub(crate) unsafe fn open_client(l: State) -> i32 {
             set_fn(l, t, c"GroupFaces", l_group_faces);
             set_fn(l, t, c"HullFaces", l_hull_faces);
             set_fn(l, t, c"ClearVolumes", l_clear_volumes);
+            set_fn(l, t, c"BeginBatch", l_begin_batch);
+            set_fn(l, t, c"EndBatch", l_end_batch);
             set_fn(l, t, c"VolumeCount", l_volume_count);
             set_fn(l, t, c"PointInVolume", l_point_in_volume);
             set_fn(l, t, c"IsContentsHooked", l_is_contents_hooked);

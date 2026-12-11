@@ -52,8 +52,12 @@ local function readBox()
         end
     end
 
-    b.color = Color(net.ReadUInt(8), net.ReadUInt(8), net.ReadUInt(8), net.ReadUInt(8));
-    b.outlineColor = Color(net.ReadUInt(8), net.ReadUInt(8), net.ReadUInt(8), net.ReadUInt(8));
+    -- Only a solid volume uses its colour and only an outlined one its outline colour; the
+    -- others skip the bytes without making a Color.
+    local r, g, bl, a = net.ReadUInt(8), net.ReadUInt(8), net.ReadUInt(8), net.ReadUInt(8);
+    if b.solid then b.color = Color(r, g, bl, a); end
+    r, g, bl, a = net.ReadUInt(8), net.ReadUInt(8), net.ReadUInt(8), net.ReadUInt(8);
+    if b.outline then b.outlineColor = Color(r, g, bl, a); end
     return b;
 end
 
@@ -111,19 +115,26 @@ net.Receive("wl_volumes", function()
         boxes, byId = {}, {};
         if waterlevelercore then waterlevelercore.ClearVolumes(); end
     elseif mode == modeAdd then
-        for _ = 1, net.ReadUInt(8) do
-            local b = readBox();
-            if byId[b.id] then removeVolumeEntity(byId[b.id]); end
-            boxes[#boxes + 1] = b;
-            byId[b.id] = b;
-            if b.flats then
-                makeHull(b);
-            elseif waterlevelercore then
-                b.moduleId = waterlevelercore.AddVolume(b.mins.x, b.mins.y, b.mins.z, b.maxs.x, b.maxs.y, b.maxs.z, b.liquid);
-            end
+        -- The module rebuilds its index once for the whole message, not once per volume.
+        if waterlevelercore then waterlevelercore.BeginBatch(); end
+        local ok, err = pcall(function()
+            for _ = 1, net.ReadUInt(8) do
+                local b = readBox();
+                if byId[b.id] then removeVolumeEntity(byId[b.id]); end
+                boxes[#boxes + 1] = b;
+                byId[b.id] = b;
+                if b.flats then
+                    makeHull(b);
+                elseif waterlevelercore then
+                    b.moduleId = waterlevelercore.AddVolume(b.mins.x, b.mins.y, b.mins.z, b.maxs.x, b.maxs.y, b.maxs.z, b.liquid);
+                end
 
-            addVolumeEntity(b);
-        end
+                addVolumeEntity(b);
+            end
+        end);
+
+        if waterlevelercore then waterlevelercore.EndBatch(); end
+        if not ok then error(err, 0); end
     elseif mode == modeRemove then
         local b = byId[net.ReadUInt(32)];
         if not b then return; end
@@ -755,6 +766,8 @@ end
 -- like any other translucent thing (origin = the box centre).
 local preview = {}; -- the tool's preview volume: the mesh of its current size, around the origin
 local previewMatrix = Matrix(); -- reused: only its translation changes
+local previewCentre, previewMins, previewMaxs = Vector(), Vector(), Vector(); -- reused each frame
+preview.mins, preview.maxs = previewMins, previewMaxs;
 local noLights = {}; -- reused: SetLocalModelLights only reads it
 -- The Debug section of the tool menu (client-only settings). The debug colours are fixed:
 -- they ignore the colours a volume was made with.
@@ -901,11 +914,11 @@ local function buildHullOutlineMesh(bx, r, g, b, a)
             for i, p in ipairs(poly) do
                 local q = poly[i % #poly + 1];
                 local along = q - p;
-                local length = along:Length();
+                local lengthSqr = along:LengthSqr();
                 local cuts = {};
                 for _, c in ipairs(corners) do
-                    local t = (c - p):Dot(along) / (length * length);
-                    if t > 0.001 and t < 0.999 and (p + along * t - c):Length() < 0.02 then cuts[#cuts + 1] = {t, c}; end
+                    local t = (c - p):Dot(along) / lengthSqr;
+                    if t > 0.001 and t < 0.999 and (p + along * t - c):LengthSqr() < 0.0004 then cuts[#cuts + 1] = {t, c}; end
                 end
 
                 table.sort(cuts, function(l, m) return l[1] < m[1]; end);
@@ -1168,16 +1181,24 @@ drawFill = function(bx, fill)
     local moved = false;
     if not bx.persist then
         -- A shape's faces are around its own origin, which is not always the middle of its box.
-        local centre = bx.origin or (bx.mins + bx.maxs) * 0.5;
+        local mins, maxs, origin = bx.mins, bx.maxs, bx.origin;
+        local cx, cy, cz;
+        if origin then
+            cx, cy, cz = origin.x, origin.y, origin.z;
+        else
+            cx, cy, cz = (mins.x + maxs.x) * 0.5, (mins.y + maxs.y) * 0.5, (mins.z + maxs.z) * 0.5;
+        end
+
+        previewCentre.x, previewCentre.y, previewCentre.z = cx, cy, cz;
+        previewMins.x, previewMins.y, previewMins.z = mins.x - cx, mins.y - cy, mins.z - cz;
+        previewMaxs.x, previewMaxs.y, previewMaxs.z = maxs.x - cx, maxs.y - cy, maxs.z - cz;
         owner = preview;
-        owner.mins = bx.mins - centre;
-        owner.maxs = bx.maxs - centre;
         owner.material = bx.material;
         owner.faces = bx.faces;
         owner.grouped = bx.grouped;
         owner.surface = bx.surface;
         owner.shapeKey = bx.shapeKey;
-        previewMatrix:SetTranslation(centre);
+        previewMatrix:SetTranslation(previewCentre);
         cam.PushModelMatrix(previewMatrix);
         moved = true;
     end

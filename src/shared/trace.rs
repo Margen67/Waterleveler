@@ -31,6 +31,8 @@ pub(crate) unsafe fn hook_get_point_contents(
             std::mem::transmute(ORIGINAL_GPC.load(Ordering::Relaxed));
         let mut contents = Contents::from_bits_retain(original(this, pos, a3, a4));
         bump(&CONTENTS_CALLS);
+        // Read once: every debug-only branch below tests this copy.
+        let debug = DEBUG.load(Ordering::Relaxed);
         if !pos.is_null() {
             // Never block inside an engine callback.
             let p = read_vec3(pos);
@@ -54,7 +56,7 @@ pub(crate) unsafe fn hook_get_point_contents(
                         {
                             inside = found;
                         }
-                        if DEBUG.load(Ordering::Relaxed) {
+                        if debug {
                             debug_log(format!(
                                 "hull pellet end ({:.4}, {:.4}, {:.4}): its line reaches the surface at ({:.4}, {:.4}, {:.4}) -> {}",
                                 p[0], p[1], p[2], probe[0], probe[1], probe[2],
@@ -64,7 +66,7 @@ pub(crate) unsafe fn hook_get_point_contents(
                     }
                 }
             }
-            if DEBUG.load(Ordering::Relaxed) && LOG_NEXT_POINTS.with(Cell::get) > 0 {
+            if debug && LOG_NEXT_POINTS.with(Cell::get) > 0 {
                 LOG_NEXT_POINTS.with(|c| c.set(c.get() - 1));
                 debug_log(format!(
                     "point query after a hull trace: ({:.4}, {:.4}, {:.4}) -> {}",
@@ -72,7 +74,7 @@ pub(crate) unsafe fn hook_get_point_contents(
                     if inside.is_empty() { "not water" } else { "water" }
                 ));
             }
-            if DEBUG.load(Ordering::Relaxed) {
+            if debug {
                 if let Some(end) = LAST_REWRITE.with(Cell::get) {
                     let gap = (0..3).map(|i| (p[i] - end[i]).powi(2)).sum::<f32>().sqrt();
                     if gap < 1.5 {
@@ -84,7 +86,7 @@ pub(crate) unsafe fn hook_get_point_contents(
                     }
                 }
             }
-            if !inside.is_empty() && DEBUG.load(Ordering::Relaxed) {
+            if !inside.is_empty() && debug {
                 // A point answered as water only because it is within the tolerance of a face
                 // (it is outside the volume itself): the engine treats it as an impact in water.
                 if let Some(vols) = snapshot_if(|v| v.near(p, 1.0)) {
@@ -100,7 +102,7 @@ pub(crate) unsafe fn hook_get_point_contents(
                 contents |= inside;
                 bump(&VOLUME_HITS);
             }
-            if inside.is_empty() && DEBUG.load(Ordering::Relaxed) {
+            if inside.is_empty() && debug {
                 // A point just outside every volume: a bullet's impact point that lands
                 // here is not "in the water", so it gets no splash.
                 if let Some(vols) = snapshot_if(|v| v.near(p, 2.0)) {

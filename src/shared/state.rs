@@ -75,6 +75,9 @@ pub(crate) struct VolumeList {
     pub(crate) hull_ids: Vec<u32>,
     /// A tree over the boxes, for lists too long to scan.
     pub(crate) tree: Bvh,
+    /// While set, edits leave the index above (and the published copy) stale; `end_batch`
+    /// rebuilds it once. A script adding many volumes in a row sets it around the adds.
+    pub(crate) batching: bool,
 }
 
 /// Lists up to this long are scanned (the array copy); longer ones go through the tree.
@@ -224,6 +227,7 @@ impl VolumeList {
                 contents: Vec::new(),
             },
             tree: Bvh::new(),
+            batching: false,
         }
     }
 
@@ -268,25 +272,43 @@ impl VolumeList {
         };
     }
 
+    /// Rebuilds the index after an edit, unless a batch is open.
+    fn settle(&mut self) {
+        if !self.batching {
+            self.refresh_bounds();
+        }
+    }
+
+    /// Starts a batch: edits skip the index rebuild until `end_batch`.
+    pub(crate) const fn begin_batch(&mut self) {
+        self.batching = true;
+    }
+
+    /// Ends the batch and rebuilds the index once.
+    pub(crate) fn end_batch(&mut self) {
+        self.batching = false;
+        self.refresh_bounds();
+    }
+
     pub(crate) fn push(&mut self, volume: Volume) {
         self.list.push(volume);
-        self.refresh_bounds();
+        self.settle();
     }
 
     /// Append several volumes with a single index rebuild.
     pub(crate) fn extend(&mut self, volumes: impl IntoIterator<Item = Volume>) {
         self.list.extend(volumes);
-        self.refresh_bounds();
+        self.settle();
     }
 
     pub(crate) fn clear(&mut self) {
         self.list.clear();
-        self.refresh_bounds();
+        self.settle();
     }
 
     pub(crate) fn retain(&mut self, keep: impl FnMut(&Volume) -> bool) {
         self.list.retain(keep);
-        self.refresh_bounds();
+        self.settle();
     }
 
     /// Replaces every volume.
@@ -471,7 +493,7 @@ impl std::ops::DerefMut for VolumesGuard {
 
 impl Drop for VolumesGuard {
     fn drop(&mut self) {
-        if self.changed {
+        if self.changed && !self.guard.batching {
             // Runs before the mutex is released, so copies are published in edit order.
             let copy = (!self.guard.is_empty()).then(|| Arc::new((*self.guard).clone()));
             SNAPSHOT.store(copy);
