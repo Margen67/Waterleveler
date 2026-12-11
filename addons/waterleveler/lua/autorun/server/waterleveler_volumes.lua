@@ -437,7 +437,12 @@ concommand.Add("waterleveler_debug", function(caller, _, args)
     if IsValid(ply) and not ply:IsSuperAdmin() then return; end
     -- No argument toggles; 0 and 1 set it.
     local on;
-    if args[1] == nil then on = not timer.Exists("wl_debug"); else on = args[1] ~= "0"; end
+    if args[1] == nil then
+        on = not timer.Exists("wl_debug");
+    else
+        on = args[1] ~= "0";
+    end
+
     -- The status, from both realms, before the log starts and after it ends.
     local function status()
         printStatus(caller);
