@@ -49,15 +49,15 @@ pub(crate) enum BubbleClip {
 
 #[cfg(test)]
 pub(crate) fn clip_bubble_trail(vols: &[Volume], from: [f32; 3], to: [f32; 3]) -> BubbleClip {
-    clip_bubble_trail_by(vols, from, [to[0] - from[0], to[1] - from[1], to[2] - from[2]])
+    clip_bubble_trail_by(
+        vols,
+        from,
+        [to[0] - from[0], to[1] - from[1], to[2] - from[2]],
+    )
 }
 
 /// `clip_bubble_trail` for a caller that already has the trail's delta `d` (`to - from`).
-pub(crate) fn clip_bubble_trail_by(
-    vols: &[Volume],
-    from: [f32; 3],
-    d: [f32; 3],
-) -> BubbleClip {
+pub(crate) fn clip_bubble_trail_by(vols: &[Volume], from: [f32; 3], d: [f32; 3]) -> BubbleClip {
     let len = d[2].mul_add(d[2], d[1].mul_add(d[1], d[0] * d[0])).sqrt();
     if len.is_nan() || len <= 1e-3 {
         return BubbleClip::Keep;
