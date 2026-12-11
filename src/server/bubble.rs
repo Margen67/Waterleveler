@@ -47,7 +47,7 @@ pub(crate) enum BubbleClip {
     Clipped([f32; 3], [f32; 3], f32),
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 pub(crate) fn clip_bubble_trail(vols: &[Volume], from: [f32; 3], to: [f32; 3]) -> BubbleClip {
     clip_bubble_trail_by(
         vols,
