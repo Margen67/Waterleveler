@@ -33,7 +33,6 @@ local function readBox()
         maxs = maxs,
         material = net.ReadString(),
         liquid = net.ReadString(),
-        beneath = net.ReadBool(),
         solid = net.ReadBool(),
         outline = net.ReadBool(),
         tool = net.ReadBool()
@@ -416,17 +415,6 @@ local function mat(name)
             end
         end
 
-        -- The material water uses when seen from inside (a map brush's $bottommaterial).
-        -- GetString cannot see $bottommaterial of a loaded material (compile-time only), so the
-        -- naming convention is used when it comes back empty: <material>_beneath.
-        local beneath = "";
-        if not m:IsError() then beneath = m:GetString("$bottommaterial") or ""; end
-        if not isImage and not m:IsError() and beneath == "" then
-            local guess = name .. "_beneath";
-            if not Material(guess):IsError() then beneath = guess; end
-        end
-
-        if beneath and beneath ~= "" then entry.beneath = beneath; end
         entry.cull = true; -- always culled; backfaces are added by emitFace unless the material is oneSided
         cache[name] = entry;
     end
@@ -686,44 +674,9 @@ local function shell(mn, mx, top, body)
 end
 
 local function boxFaces(bx, top, body)
-    -- The outer layer is the collision box, except that its bottom starts ContactDepth up
-    -- (the box reaches that far into the floor it rests on). Only the inner layer (the
-    -- _beneath faces seen from inside) is inset further, from the bottom and sides, so it
-    -- does not z-fight with the floor or walls the volume rests against.
-    local outer = shell(Vector(bx.mins.x, bx.mins.y, bx.mins.z + (WLWater.ContactDepth or 0)), bx.maxs, top, body);
-    if not (bx.beneath ~= false and top.sided and top.beneath) then return outer; end
-    -- Single-sided water: the outside of every face shows the water, the inside shows its
-    -- $bottommaterial, like the two sides of a brush.
-    local under = oneSided(mat(top.beneath));
-    local e = 0.5;
-    local inner = shell(Vector(bx.mins.x + e, bx.mins.y + e, bx.mins.z + e), Vector(bx.maxs.x - e, bx.maxs.y - e, bx.maxs.z), top, body);
-    local both = {};
-    for _, f in ipairs(inner) do
-        both[#both + 1] = {
-            entry = under,
-            a = f.a,
-            b = f.b,
-            c = f.c,
-            d = f.d,
-            uLen = f.uLen,
-            vLen = f.vLen,
-            outward = -f.outward
-        };
-    end
-
-    for _, f in ipairs(outer) do
-        both[#both + 1] = {
-            entry = oneSided(f.entry),
-            a = f.a,
-            b = f.b,
-            c = f.c,
-            d = f.d,
-            uLen = f.uLen,
-            vLen = f.vLen,
-            outward = f.outward
-        };
-    end
-    return both;
+    -- The collision box, except that its bottom starts ContactDepth up (the box reaches that
+    -- far into the floor it rests on).
+    return shell(Vector(bx.mins.x, bx.mins.y, bx.mins.z + (WLWater.ContactDepth or 0)), bx.maxs, top, body);
 end
 
 -- The faces of a hull volume like boxFaces: sides first, the surface (the face the engine treats
@@ -756,17 +709,15 @@ local function hullFaces(bx, top, body)
     local faces = table.Add(sides, surface);
     if bx.grouped then
         -- Build both sides of the group's outer boundary with opposite winding.
-        local under = bx.beneath ~= false and top.sided and top.beneath and oneSided(mat(top.beneath));
         local both = {};
         for _, f in ipairs(faces) do
             local inner = {};
-            local offset = under and not f.isSurface and f.outward * 0.5 or vector_origin;
             for i = #f.corners, 1, -1 do
-                inner[#inner + 1] = f.corners[i] - offset;
+                inner[#inner + 1] = f.corners[i];
             end
 
             both[#both + 1] = {
-                entry = under or oneSided(f.entry),
+                entry = oneSided(f.entry),
                 corners = inner,
                 outward = -f.outward
             };
@@ -779,35 +730,7 @@ local function hullFaces(bx, top, body)
         return both;
     end
 
-    if not (bx.beneath ~= false and top.sided and top.beneath) then return faces; end
-    -- Single-sided water, as boxFaces: the inside shows the _beneath texture. The inner layer is
-    -- every face except the surface moved half a unit inwards along its own normal (like the
-    -- box's inset), so it does not z-fight with the floor or walls the volume rests against.
-    -- Shrinking towards the centre would push a concave shape's faces through its own body.
-    local under = oneSided(mat(top.beneath));
-    local both = {};
-    for _, f in ipairs(faces) do
-        local inner = {};
-        local shift = f.entry == top and 0 or 0.5;
-        for i, p in ipairs(f.corners) do
-            inner[i] = p - f.outward * shift;
-        end
-
-        both[#both + 1] = {
-            entry = under,
-            corners = inner,
-            outward = -f.outward
-        };
-    end
-
-    for _, f in ipairs(faces) do
-        both[#both + 1] = {
-            entry = oneSided(f.entry),
-            corners = f.corners,
-            outward = f.outward
-        };
-    end
-    return both;
+    return faces;
 end
 
 local function destroyBuilt(bx)
@@ -1251,7 +1174,6 @@ drawFill = function(bx, fill)
         owner.mins = bx.mins - centre;
         owner.maxs = bx.maxs - centre;
         owner.material = bx.material;
-        owner.beneath = bx.beneath;
         owner.faces = bx.faces;
         owner.grouped = bx.grouped;
         owner.surface = bx.surface;
@@ -1261,7 +1183,7 @@ drawFill = function(bx, fill)
         moved = true;
     end
 
-    -- The meshes are rebuilt only when the material, the size or the _beneath option
+    -- The meshes are rebuilt only when the material, or the size
     -- changed: compared as plain numbers, so a frame allocates nothing for the check.
     -- Rounded to 0.01: the preview's size is a difference of positions that move with the
     -- aim point, and float noise must not rebuild its meshes every frame.
@@ -1272,16 +1194,15 @@ drawFill = function(bx, fill)
         owner.sizeX, owner.sizeY, owner.sizeZ = sizeX, sizeY, sizeZ;
     end
 
-    local material, beneath = owner.material or "", owner.beneath ~= false;
+    local material = owner.material or "";
     if fill then material = ""; end
     local built = owner.built;
-    if not built or built.material ~= material or built.pack ~= pack or built.beneath ~= beneath or built.shapeKey ~= owner.shapeKey or built.faces ~= owner.faces or built.sizeX ~= sizeX or built.sizeY ~= sizeY or built.sizeZ ~= sizeZ then
+    if not built or built.material ~= material or built.pack ~= pack or built.shapeKey ~= owner.shapeKey or built.faces ~= owner.faces or built.sizeX ~= sizeX or built.sizeY ~= sizeY or built.sizeZ ~= sizeZ then
         destroyBuilt(owner);
         local list = owner.faces and hullMeshes(owner, top, body) or boxMeshes(owner, top, body);
         built = {
             material = material,
             pack = pack,
-            beneath = beneath,
             shapeKey = owner.shapeKey,
             sizeX = sizeX,
             sizeY = sizeY,
@@ -1448,7 +1369,8 @@ end);
 
 concommand.Add("waterleveler_client_debug", function(_, _, args)
     if not waterlevelercore then return print("[waterleveler] client module not loaded"); end
-    if args[1] == "0" then
+    local off = args[1] == "0" or args[1] == nil and timer.Exists("wl_client_debug");
+    if off then
         waterlevelercore.SetDebug(0);
         timer.Remove("wl_client_debug");
         local lines = waterlevelercore.TakeDebugLog();
@@ -1462,7 +1384,7 @@ concommand.Add("waterleveler_client_debug", function(_, _, args)
         if lines ~= "" then print("[client]\n" .. lines); end
     end);
 
-    print("[waterleveler] client debug log on: point queries just outside or inside a volume are printed (waterleveler_client_debug 0 stops it)");
+    print("[waterleveler] client debug log on: point queries just outside or inside a volume are printed (waterleveler_client_debug again, or waterleveler_client_debug 0, stops it)");
 end);
 
 local watching, lastContents, lastTraces = false, 0, 0;

@@ -130,7 +130,6 @@ local function writeBox(id, b)
     net.WriteFloat(b.maxs.z);
     net.WriteString(b.material or ""); -- "" = none: the client draws nothing
     net.WriteString(b.liquid or "water");
-    net.WriteBool(b.beneath ~= false);
     net.WriteBool(b.solid);
     net.WriteBool(b.outline);
     net.WriteBool(b.tool == true);
@@ -241,7 +240,6 @@ local function finish(ply, id, box, opts)
     end
 
     box.material = opts.material;
-    box.beneath = opts.beneath ~= false;
     box.liquid = opts.liquid;
     box.solid = opts.solid == true;
     box.color = colorOf(opts.color, WLWater.LiquidAlpha(opts.liquid));
@@ -335,7 +333,6 @@ end
 ---   fluid         true (buoyancy for props; false = engine water only)
 ---   material      "" (none: the volume is real to the engine but nothing is drawn, unless it has a
 ---                 solid colour or an outline)
----   beneath       true (the inside shows the material's _beneath texture)
 ---   solid         false (true: drawn as one translucent colour instead of the material)
 ---   color         the liquid's colour (WLWater.LiquidColor) with alpha WLWater.LiquidAlpha:
 ---                 the solid colour (a Color)
@@ -438,7 +435,9 @@ concommand.Add("waterleveler_status", printStatus);
 concommand.Add("waterleveler_debug", function(caller, _, args)
     local ply = resolve(caller);
     if IsValid(ply) and not ply:IsSuperAdmin() then return; end
-    local on = args[1] ~= "0";
+    -- No argument toggles; 0 and 1 set it.
+    local on;
+    if args[1] == nil then on = not timer.Exists("wl_debug"); else on = args[1] ~= "0"; end
     -- The status, from both realms, before the log starts and after it ends.
     local function status()
         printStatus(caller);
@@ -454,7 +453,7 @@ concommand.Add("waterleveler_debug", function(caller, _, args)
             if lines ~= "" then print(lines); end
         end);
 
-        print("[waterleveler] debug log on: every water trace near a volume, every small hull trace (shotgun pellets) and every point just outside one is printed (waterleveler_debug 0 stops it)");
+        print("[waterleveler] debug log on: every water trace near a volume, every small hull trace (shotgun pellets) and every point just outside one is printed (waterleveler_debug again, or waterleveler_debug 0, stops it)");
     else
         waterleveler.SetDebug(0);
         if IsValid(ply) then ply:ConCommand("waterleveler_client_debug 0"); end

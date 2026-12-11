@@ -78,7 +78,6 @@ local id = WLWater.Spawn(ply, mins, maxs, {
     liquid = "slime",                       -- default "water"
     fluid = false,                          -- default true: buoyancy for props
     material = "nature/water_movingplane",  -- default "": nothing is drawn
-    beneath = false,                        -- default true: _beneath texture on the inside
     solid = true,                           -- default false: one color instead of the material
     color = Color(90, 190, 255, 110),       -- the solid color (default: blue or green)
     outline = true,                         -- default false: draw the edges
