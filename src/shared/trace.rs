@@ -84,6 +84,18 @@ pub(crate) unsafe fn hook_get_point_contents(
                     }
                 }
             }
+            if !inside.is_empty() && DEBUG.load(Ordering::Relaxed) {
+                // A point answered as water only because it is within the tolerance of a face
+                // (it is outside the volume itself): the engine treats it as an impact in water.
+                if let Some(vols) = snapshot_if(|v| v.near(p, 1.0)) {
+                    if vols.contents_at(p).is_empty() {
+                        debug_log(format!(
+                            "point ({:.4}, {:.4}, {:.4}) is outside every volume but within the tolerance of one: answered water",
+                            p[0], p[1], p[2]
+                        ));
+                    }
+                }
+            }
             if !inside.is_empty() {
                 contents |= inside;
                 bump(&VOLUME_HITS);
