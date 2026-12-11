@@ -729,7 +729,6 @@ local function hullFaces(bx, top, body)
         end
         return both;
     end
-
     return faces;
 end
 
