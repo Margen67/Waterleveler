@@ -1343,7 +1343,6 @@ hook.Add("PreDrawTranslucentRenderables", "wl_volumes_draw", function(depth, sky
                 coneSec = math.sqrt(1 + coneTan * coneTan);
             end
         end
-
         local tanR, secR = coneTan, coneSec;
 
         local count = 0;
