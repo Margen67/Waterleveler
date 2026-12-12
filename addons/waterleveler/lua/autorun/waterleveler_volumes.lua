@@ -35,7 +35,6 @@ WLWater = WLWater or {};
 --- it rests on. The client draws the bottom of the volume this much shorter. The engine tests
 --- for water 0.1 below where a bullet hit the floor (1/32 above it), so this must exceed 0.13.
 WLWater.ContactDepth = 0.25;
-
 --- Whether `liquid` names slime (any other value is water).
 function WLWater.IsSlime(liquid)
     return tostring(liquid or ""):lower() == "slime";
