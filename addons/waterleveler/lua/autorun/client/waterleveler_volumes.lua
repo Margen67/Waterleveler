@@ -1116,6 +1116,7 @@ local function settleFaceState()
         resetFaceState();
     end
 end
+
 local function drawVolume(bx)
     if bx.flats and not bx.faces then -- a hull without the client module
         return;
