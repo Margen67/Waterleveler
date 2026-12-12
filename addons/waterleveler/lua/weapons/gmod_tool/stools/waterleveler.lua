@@ -9,7 +9,7 @@ cleanup.Register("waterleveler");
 TOOL.Category = "Construction";
 TOOL.Name = "#tool.waterleveler.name";
 TOOL.ClientConVar = {
-    shape = "box", -- "box" or "triangle" (WLWater.Shapes)
+    shape = "box", -- one of WLWater.Shapes
     pitch = "0", -- degrees: the shape is turned by pitch, yaw and roll like an Angle
     yaw = "0",
     roll = "0",
@@ -297,7 +297,7 @@ if CLIENT then
                     sl:SetMin(-max);
                     sl:SetMax(max);
                     local cur = GetConVar("waterleveler_offset" .. axis):GetFloat();
-                    if math.abs(cur) > max then RunConsoleCommand("waterleveler_offset" .. axis, tostring(math.Clamp(cur, -max, max))); end
+                    if math.abs(cur) > max then RunConsoleCommand("waterleveler_offset" .. axis, math.Clamp(cur, -max, max)); end
                 end
             end
         end
@@ -330,7 +330,7 @@ if CLIENT then
         all.OnValueChanged = function(_, value)
             value = math.Round(value);
             for _, axis in ipairs({"x", "y", "z"}) do
-                if GetConVar("waterleveler_size" .. axis):GetInt() ~= value then RunConsoleCommand("waterleveler_size" .. axis, tostring(value)); end
+                if GetConVar("waterleveler_size" .. axis):GetInt() ~= value then RunConsoleCommand("waterleveler_size" .. axis, value); end
             end
 
             timer.Simple(0, updateOffsetRange);
@@ -391,10 +391,10 @@ if CLIENT then
                 color = WLWater.LiquidAlpha(data),
                 outline = 255
             }) do
-                RunConsoleCommand("waterleveler_" .. prefix .. "_r", tostring(r));
-                RunConsoleCommand("waterleveler_" .. prefix .. "_g", tostring(g));
-                RunConsoleCommand("waterleveler_" .. prefix .. "_b", tostring(b));
-                RunConsoleCommand("waterleveler_" .. prefix .. "_a", tostring(alpha));
+                RunConsoleCommand("waterleveler_" .. prefix .. "_r", r);
+                RunConsoleCommand("waterleveler_" .. prefix .. "_g", g);
+                RunConsoleCommand("waterleveler_" .. prefix .. "_b", b);
+                RunConsoleCommand("waterleveler_" .. prefix .. "_a", alpha);
             end
         end;
 
@@ -482,15 +482,15 @@ if CLIENT then
         local reset = panel:Button("Reset to defaults");
         ---@diagnostic disable-next-line: inject-field
         reset.DoClick = function()
-            for name, default in pairs(defaults) do
-                RunConsoleCommand("waterleveler_" .. name, default);
+            for name in pairs(defaults) do
+                GetConVar("waterleveler_" .. name):Revert();
             end
 
-            RunConsoleCommand("waterleveler_underwater_warp", "1");
-            RunConsoleCommand("waterleveler_envmap_strength", "0.2");
-            RunConsoleCommand("waterleveler_envmap_contrast", "0.9");
+            GetConVar("waterleveler_underwater_warp"):Revert();
+            GetConVar("waterleveler_envmap_strength"):Revert();
+            GetConVar("waterleveler_envmap_contrast"):Revert();
             for _, name in ipairs(debugOptions) do
-                RunConsoleCommand("waterleveler_" .. name, "0");
+                GetConVar("waterleveler_" .. name):Revert();
             end
 
             all:SetValue(tonumber(defaults.sizex) or 128);

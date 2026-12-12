@@ -418,13 +418,9 @@ impl VolumeList {
     /// float rounding puts about half of them a hair below its bottom face. Only that
     /// direction is tolerated: a hit on the floor or wall beside a volume, or on the air above
     /// its surface, is outside it, and answering "water" there leaves neither a decal nor a
-    /// splash.
+    /// splash. Callers first reject points far from every volume with
+    /// `near(p, POINT_TOLERANCE)`, so this does not test the bounds again.
     pub(crate) fn contents_near(&self, p: [f32; 3]) -> Contents {
-        // Only a point within the tolerance of the box around all the volumes can be inside
-        // one once nudged up; twice the tolerance leaves room for float rounding in the nudge.
-        if !self.near(p, POINT_TOLERANCE * 2.0) {
-            return Contents::empty();
-        }
         let exact = self.contents_at(p);
         if !exact.is_empty() {
             return exact;
