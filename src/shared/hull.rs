@@ -474,7 +474,7 @@ impl Hull {
             }
             return vec![(corners, self.surface)];
         }
-        let hull_planes: Vec<([f64; 3], f64)> = self
+        let mut planes: Vec<([f64; 3], f64)> = self
             .planes
             .iter()
             .map(|p| {
@@ -484,10 +484,11 @@ impl Hull {
                 )
             })
             .collect();
+        // One buffer: each face's walls go on after the hull's own planes and come off again.
+        let base = planes.len();
         let mut pieces = Vec::new();
         for i in up {
             let face = &self.faces[i];
-            let mut planes = hull_planes.clone();
             // The column over the face: a vertical wall along each edge, as seen from above.
             for (k, a) in face.iter().enumerate() {
                 let b = face[(k + 1) % face.len()];
@@ -503,6 +504,7 @@ impl Hull {
                 .iter()
                 .map(|c| c.map(|v| v as f32))
                 .collect();
+            planes.truncate(base);
             // A sliver (a nearly vertical face) is not a body: it is skipped.
             if Self::from_points(&corners).is_ok() {
                 pieces.push((corners, self.planes[i]));

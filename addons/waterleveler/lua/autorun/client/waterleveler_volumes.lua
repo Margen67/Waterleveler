@@ -1314,7 +1314,9 @@ local function farther(a, b)
 end
 
 -- The order is rebuilt only when the volumes or the view changed.
-local drawCount, lastEx, lastEy, lastEz, lastFx, lastFy, lastFz, lastFov, lastW = 0, 0, 0, 0, 0, 0, 0, 0, 0;
+local drawCount, lastEx, lastEy, lastEz, lastFx, lastFy, lastFz, lastFov, lastW, lastH = 0, 0, 0, 0, 0, 0, 0, 0, 0, 0;
+-- The view cone depends on the field of view and the screen size only, so it is kept until they change.
+local coneFov, coneW, coneH, coneTan, coneSec = -1, 0, 0, math.huge, math.huge;
 -- Culling needs the view's field of view, which costs a table per frame to read: only with
 -- enough volumes for it to pay off.
 local cullMinVolumes = 4;
@@ -1324,20 +1326,25 @@ hook.Add("PreDrawTranslucentRenderables", "wl_volumes_draw", function(depth, sky
     local ex, ey, ez = eye.x, eye.y, eye.z;
     local fx, fy, fz = forward.x, forward.y, forward.z;
     local cull = #boxes >= cullMinVolumes;
-    local fov, screenW = cull and render.GetViewSetup().fov or 0, ScrW();
-    if drawDirty or ex ~= lastEx or ey ~= lastEy or ez ~= lastEz or fx ~= lastFx or fy ~= lastFy or fz ~= lastFz or fov ~= lastFov or screenW ~= lastW then
+    local fov, screenW, screenH = cull and render.GetViewSetup().fov or 0, ScrW(), ScrH();
+    if drawDirty or ex ~= lastEx or ey ~= lastEy or ez ~= lastEz or fx ~= lastFx or fy ~= lastFy or fz ~= lastFz or fov ~= lastFov or screenW ~= lastW or screenH ~= lastH then
         drawDirty = false;
-        lastEx, lastEy, lastEz, lastFx, lastFy, lastFz, lastFov, lastW = ex, ey, ez, fx, fy, fz, fov, screenW;
+        lastEx, lastEy, lastEz, lastFx, lastFy, lastFz, lastFov, lastW, lastH = ex, ey, ez, fx, fy, fz, fov, screenW, screenH;
         -- The view as a cone around the forward direction, wide enough to hold the whole
         -- screen: the fov is for 4:3, so a wider screen sees more sideways (a larger or already
         -- true horizontal fov only makes the cone wider, never too narrow), and a little extra.
-        local tanR, secR = math.huge, math.huge;
-        if cull and fov > 0 then
-            local aspect = math.max(screenW / ScrH(), 16 / 9);
-            local tanSide = math.tan(math.rad(fov) * 0.5) * 0.75;
-            tanR = tanSide * math.sqrt(aspect * aspect + 1) * 1.05;
-            secR = math.sqrt(1 + tanR * tanR);
+        if fov ~= coneFov or screenW ~= coneW or screenH ~= coneH then
+            coneFov, coneW, coneH = fov, screenW, screenH;
+            coneTan, coneSec = math.huge, math.huge;
+            if cull and fov > 0 then
+                local aspect = math.max(screenW / screenH, 16 / 9);
+                local tanSide = math.tan(math.rad(fov) * 0.5) * 0.75;
+                coneTan = tanSide * math.sqrt(aspect * aspect + 1) * 1.05;
+                coneSec = math.sqrt(1 + coneTan * coneTan);
+            end
         end
+
+        local tanR, secR = coneTan, coneSec;
 
         local count = 0;
         for i = 1, #boxes do
