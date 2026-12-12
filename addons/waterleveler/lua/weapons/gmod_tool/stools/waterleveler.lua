@@ -100,7 +100,7 @@ end
 -- The shape's points around the origin (nil for an axis-aligned box, which needs none), and
 -- the key that changes when the shape does.
 local function readShape(shape, size, pitch, yaw, roll)
-    shape = tostring(shape):lower();
+    shape = shape:lower();
     if not WLWater.ShapeNames[shape] then shape = "box"; end
     pitch, yaw, roll = math.Clamp(pitch, -180, 180), math.Clamp(yaw, -180, 180), math.Clamp(roll, -180, 180);
     if shape == "box" and pitch == 0 and yaw == 0 and roll == 0 then return nil, "box"; end

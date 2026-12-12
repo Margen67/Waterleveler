@@ -467,9 +467,22 @@ fn entry_into(
 /// The water logic, on plain values: what `ray` does to a trace whose fraction is
 /// `current`, counting only the volumes whose contents `mask` asks for. `None` leaves
 /// the trace alone.
+#[cfg(all(test, target_os = "linux"))]
 pub(crate) fn plan_trace(
     vols: &[Volume],
     ray: &RayFields,
+    current: f32,
+    mask: Contents,
+) -> Option<TraceOutcome> {
+    plan_trace_in(vols, ray, segment_span(ray.start, ray.delta), current, mask)
+}
+
+/// `plan_trace` for a caller that already has the ray's box (`segment_span` of its start and
+/// delta), so the hook's check against all the volumes and this one share it.
+pub(crate) fn plan_trace_in(
+    vols: &[Volume],
+    ray: &RayFields,
+    span: ([f32; 3], [f32; 3]),
     current: f32,
     mask: Contents,
 ) -> Option<TraceOutcome> {
@@ -490,7 +503,6 @@ pub(crate) fn plan_trace(
     // the entity's own height.
     // One pass: a volume the ray starts in decides the result (and beats any entry found
     // before it), otherwise the nearest entry wins, the first volume on equal distances.
-    let span = segment_span(s, d);
     let mut started_inside = false;
     let mut left_at = 1.0f32;
     let mut best: Option<Entry> = None;
@@ -597,7 +609,14 @@ pub(crate) unsafe fn apply_water_to_trace_at(
             return false; // not swept: nothing travels
         }
         let fields = read_ray_fields(ray);
-        apply_water_to_trace_planned(vols, &fields, trace, || world, mask)
+        apply_water_to_trace_planned(
+            vols,
+            &fields,
+            segment_span(fields.start, fields.delta),
+            trace,
+            || world,
+            mask,
+        )
     }
 }
 
@@ -619,13 +638,14 @@ pub(crate) unsafe fn read_ray_fields(ray: *const u8) -> RayFields {
 pub(crate) unsafe fn apply_water_to_trace_planned(
     vols: &[Volume],
     fields: &RayFields,
+    span: ([f32; 3], [f32; 3]),
     trace: *mut u8,
     world: impl FnOnce() -> usize,
     mask: Contents,
 ) -> bool {
     unsafe {
         let mut head: TraceHead = read_struct(trace);
-        let Some(outcome) = plan_trace(vols, fields, head.fraction, mask) else {
+        let Some(outcome) = plan_trace_in(vols, fields, span, head.fraction, mask) else {
             return false;
         };
         // A trace that reports a hit must name the entity it hit: callers
@@ -802,15 +822,20 @@ pub(crate) unsafe fn hook_trace_ray(
         // Never block inside an engine callback.
         // A ray far from every volume changes nothing (and needs no world entity).
         let fields = read_ray_fields(ray);
-        let far = |v: &VolumeList| {
-            segment_misses_bounds(v.bounds, fields.start, fields.delta, fields.extents)
-        };
-        if let Some(vols) = snapshot_if(|v| !far(v)) {
+        let span = segment_span(fields.start, fields.delta);
+        if let Some(vols) = snapshot_if(|v| !span_misses_bounds(v.bounds, span, fields.extents)) {
             let before = debug.then(|| trace_summary(trace));
             // Only the volumes whose contents the trace's mask asks for are considered.
             let swept = ray.add(RAY_SWEPT_OFFSET.load(Ordering::Relaxed)).read() != 0;
             let hit = swept
-                && apply_water_to_trace_planned(&vols, &fields, trace, || world_entity(), wanted);
+                && apply_water_to_trace_planned(
+                    &vols,
+                    &fields,
+                    span,
+                    trace,
+                    || world_entity(),
+                    wanted,
+                );
             if hit {
                 bump(&TRACE_HITS);
                 if before.is_some() {

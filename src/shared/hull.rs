@@ -342,7 +342,7 @@ impl Hull {
                 hi[i] = hi[i].max(p[i]);
             }
         }
-        let surface = Self::surface_of(&planes).unwrap_or([0.0, 0.0, 1.0, hi[2]]);
+        let surface = Self::surface_of(planes.iter().copied()).unwrap_or([0.0, 0.0, 1.0, hi[2]]);
         Ok((
             Self {
                 planes,
@@ -355,26 +355,21 @@ impl Hull {
     }
 
     /// The most upward-facing plane (highest `normal.z`, above zero), the higher one on a tie.
-    fn surface_of(planes: &[[f32; 4]]) -> Option<[f32; 4]> {
-        planes
-            .iter()
-            .filter(|p| p[2] > 0.0)
-            .copied()
-            .reduce(|best, p| {
-                let tie = (p[2] - best[2]).abs() < 1e-6;
-                if p[2] > best[2] + 1e-6 || (tie && p[3] > best[3]) {
-                    p
-                } else {
-                    best
-                }
-            })
+    fn surface_of(planes: impl IntoIterator<Item = [f32; 4]>) -> Option<[f32; 4]> {
+        planes.into_iter().filter(|p| p[2] > 0.0).reduce(|best, p| {
+            let tie = (p[2] - best[2]).abs() < 1e-6;
+            if p[2] > best[2] + 1e-6 || (tie && p[3] > best[3]) {
+                p
+            } else {
+                best
+            }
+        })
     }
 
     /// The most upward-facing plane of a group of hulls: one connected body of water has
     /// one surface plane.
     pub(crate) fn group_surface<'a>(hulls: impl IntoIterator<Item = &'a Self>) -> Option<[f32; 4]> {
-        let planes: Vec<[f32; 4]> = hulls.into_iter().map(|h| h.surface).collect();
-        Self::surface_of(&planes)
+        Self::surface_of(hulls.into_iter().map(|h| h.surface))
     }
 
     /// The faces of a group of hulls that make up one body (an L is two boxes) as seen from
@@ -489,6 +484,9 @@ impl Hull {
 
     /// True if `p` is inside, or touching, the hull grown by a box of half-size `ext`.
     pub(crate) fn contains(&self, p: [f32; 3], ext: [f32; 3]) -> bool {
+        if ext.iter().all(|&e| e == 0.0) {
+            return self.contains_point(p);
+        }
         self.planes
             .iter()
             .all(|pl| dot32(pl, p) - pl[3] <= reach(pl, ext))
@@ -501,7 +499,22 @@ impl Hull {
     }
 
     /// Where the segment `s + t*d` crosses the hull grown by `ext`, `None` if it never does.
+    /// A point ray (no extents) takes a copy of the loop that skips how far the box reaches
+    /// along each plane, which is always 0.
     pub(crate) fn clip(&self, s: [f32; 3], d: [f32; 3], ext: [f32; 3]) -> Option<HullClip> {
+        if ext.iter().all(|&e| e == 0.0) {
+            self.clip_by::<true>(s, d, ext)
+        } else {
+            self.clip_by::<false>(s, d, ext)
+        }
+    }
+
+    fn clip_by<const POINT: bool>(
+        &self,
+        s: [f32; 3],
+        d: [f32; 3],
+        ext: [f32; 3],
+    ) -> Option<HullClip> {
         let mut clip = HullClip {
             enter: f32::NEG_INFINITY,
             exit: f32::INFINITY,
@@ -509,7 +522,11 @@ impl Hull {
             dist: 0.0,
         };
         for pl in &self.planes {
-            let dist = dot32(pl, s) - pl[3] - reach(pl, ext);
+            let dist = if POINT {
+                dot32(pl, s) - pl[3]
+            } else {
+                dot32(pl, s) - pl[3] - reach(pl, ext)
+            };
             let slope = dot32(pl, d);
             if slope.abs() < 1e-9 {
                 if dist > 0.0 {
