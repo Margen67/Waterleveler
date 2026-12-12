@@ -461,7 +461,7 @@ concommand.Add("waterleveler_material_info", function(_, _, args)
     local e = mat(name);
     -- GetString returns nothing at all for a parameter the material does not have.
     local function param(m, key)
-        return tostring(m:GetString(key) or "(not set)");
+        return m:GetString(key) or "(not set)";
     end
 
     print(("[waterleveler] %s: shader %s, wrapped as %s"):format(name, original:GetShader(), e.mat:GetShader()));
@@ -595,7 +595,12 @@ local function emitPolygon(entry, corners, outward)
     if not entry.oneSided then emitFan(corners, s, t, outward * -1, r, g, b, a, false); end
 end
 
+-- The entry whose render state is set now; nil when it is not known (after a reset, a model
+-- drawn, ...), so a volume drawn right after one with the same entry skips setting it again.
+local lastFaceEntry;
 local function setFaceState(entry)
+    if entry == lastFaceEntry then return; end
+    lastFaceEntry = entry;
     render.SetMaterial(entry.mat);
     render.CullMode(entry.cull and MATERIAL_CULLMODE_CCW or MATERIAL_CULLMODE_NONE);
     local col = entry.color;
@@ -607,6 +612,13 @@ local function setFaceState(entry)
         render.SetColorModulation(col.r / 255, col.g / 255, col.b / 255);
         render.SetBlend(col.a / 255);
     end
+end
+
+local function resetFaceState()
+    lastFaceEntry = nil;
+    render.CullMode(MATERIAL_CULLMODE_CCW);
+    render.SetColorModulation(1, 1, 1);
+    render.SetBlend(1);
 end
 
 -- A copy of a material entry that draws only the outward quad of a face.
@@ -1095,6 +1107,15 @@ local drawFill;
 -- True while the draw hook draws the volumes in one go, and whether the flat lighting is
 -- already set in that pass.
 local batching, flatLit = false, false;
+-- In a pass the reset of the face state waits for whatever needs it (an outline, the end of the
+-- pass) instead of running after every volume; CurTime is read once.
+local pendingReset, passTime = false, 0;
+local function settleFaceState()
+    if pendingReset then
+        pendingReset = false;
+        resetFaceState();
+    end
+end
 local function drawVolume(bx)
     if bx.flats and not bx.faces then -- a hull without the client module
         return;
@@ -1106,8 +1127,10 @@ local function drawVolume(bx)
     if fill or bx.material and bx.material ~= "" then drawFill(bx, fill); end
     if bx.persist then
         if debugOn.outline then
+            settleFaceState();
             drawOutline(bx, debugColor(bx.liquid, 255), debugOn.top, true);
         elseif bx.outline then
+            settleFaceState();
             drawOutline(bx, bx.outlineColor, false);
         end
     end
@@ -1117,7 +1140,7 @@ end
 -- last thing drawn before the volume (the viewmodel after a shot, a translucent prop, ...), so
 -- the reflection changed with whatever was on screen and where one looked. Drawing a model that
 -- shows nothing at the volume's surface binds the map nearest to it, every time.
-local probe;
+local probe, probePos = nil, Vector();
 local function bindCubemap(bx)
     local model = probe;
     if not model or not IsValid(model) then
@@ -1128,19 +1151,30 @@ local function bindCubemap(bx)
         probe = model;
     end
 
-    model:SetPos(Vector((bx.mins.x + bx.maxs.x) * 0.5, (bx.mins.y + bx.maxs.y) * 0.5, bx.maxs.z));
+    probePos.x, probePos.y, probePos.z = (bx.mins.x + bx.maxs.x) * 0.5, (bx.mins.y + bx.maxs.y) * 0.5, bx.maxs.z;
+    model:SetPos(probePos);
     model:DrawModel();
 end
 
 drawFill = function(bx, fill)
     local top, pack;
     if fill then
-        top, pack = solidEntry(fill);
+        if bx.persist then
+            -- A volume's colour does not change, so its entry is looked up once.
+            if bx.fillSrc ~= fill then
+                bx.fillSrc = fill;
+                bx.fillTop, bx.fillPack = solidEntry(fill);
+            end
+
+            top, pack = bx.fillTop, bx.fillPack;
+        else
+            top, pack = solidEntry(fill);
+        end
     else
         top, pack = mat(bx.material), -1;
     end
 
-    local now = CurTime();
+    local now = batching and passTime or CurTime();
     -- Animated once per distinct time, however many volumes share the material.
     if top.animate and top.lastAnimated ~= now then
         top.lastAnimated = now;
@@ -1148,7 +1182,11 @@ drawFill = function(bx, fill)
     end
 
     -- Before the lighting below: drawing a model sets the engine's own.
-    if top.directional then bindCubemap(bx); end
+    if top.directional then
+        bindCubemap(bx);
+        lastFaceEntry = nil; -- drawing a model may have changed the render state
+    end
+
     if top.directional then
         -- A bump map only shows under uneven light (a brush gets the map's lightmap): light
         -- from above, dimmer from the sides.
@@ -1169,7 +1207,11 @@ drawFill = function(bx, fill)
     -- Refract materials sample a copy of the frame, which is only updated when
     -- asked to: once per volume, before any face, so no face refracts another one
     -- (that flickered), and never stale.
-    if top.refract then render.UpdateRefractTexture(); end
+    if top.refract then
+        render.UpdateRefractTexture();
+        lastFaceEntry = nil;
+    end
+
     -- Every volume is drawn from static meshes. Rebuilding them as immediate meshes every
     -- frame shares the dynamic vertex buffer with the particles and sprites a gunshot
     -- creates, which corrupted the faces (and made the preview flicker). The preview moves
@@ -1239,9 +1281,11 @@ drawFill = function(bx, fill)
     end
 
     if moved then cam.PopModelMatrix(); end
-    render.CullMode(MATERIAL_CULLMODE_CCW);
-    render.SetColorModulation(1, 1, 1);
-    render.SetBlend(1);
+    if batching then
+        pendingReset = true;
+    else
+        resetFaceState();
+    end
 end;
 
 -- Also used by the Water Volume tool for its preview.
@@ -1315,11 +1359,12 @@ hook.Add("PreDrawTranslucentRenderables", "wl_volumes_draw", function(depth, sky
         drawCount = count;
     end
 
-    batching, flatLit = true, false;
+    batching, flatLit, passTime = true, false, CurTime();
     for i = 1, drawCount do
         drawVolume(drawOrder[i].box);
     end
 
+    settleFaceState();
     batching = false;
 end);
 
