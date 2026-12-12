@@ -20,6 +20,8 @@ scripted_ents.Register({
 }, "wl_fluid");
 
 local boxes = {}; -- in the order the server sent them; also by id in `byId`
+-- Set whenever the volumes change; the draw hook then rebuilds its order even if the view is the same.
+local drawDirty = true;
 local byId = {};
 local syncVolumeEntities, addVolumeEntity, removeVolumeEntity; -- defined with the drawing code below
 local modeReset, modeAdd, modeRemove = 0, 1, 2;
@@ -113,6 +115,7 @@ net.Receive("wl_volumes", function()
         end
 
         boxes, byId = {}, {};
+        drawDirty = true;
         if waterlevelercore then waterlevelercore.ClearVolumes(); end
     elseif mode == modeAdd then
         -- The module rebuilds its index once for the whole message, not once per volume.
@@ -122,6 +125,7 @@ net.Receive("wl_volumes", function()
                 local b = readBox();
                 if byId[b.id] then removeVolumeEntity(byId[b.id]); end
                 boxes[#boxes + 1] = b;
+                drawDirty = true;
                 byId[b.id] = b;
                 if b.flats then
                     makeHull(b);
@@ -142,6 +146,7 @@ net.Receive("wl_volumes", function()
         if waterlevelercore and b.moduleId then waterlevelercore.RemoveVolume(b.moduleId); end
         byId[b.id] = nil;
         table.RemoveByValue(boxes, b);
+        drawDirty = true;
     end
 end);
 
@@ -218,21 +223,30 @@ local function wrapLightmappedWater(m, base, bump)
     local baseFrames = baseTex and baseTex:GetNumAnimationFrames() or 1;
     local bumpFrames = bumpTex and bumpTex:GetNumAnimationFrames() or 1;
     local wrapped = CreateMaterial("wl_water_lit_" .. unlitCount, "VertexLitGeneric", params);
+    local lastStrength, lastContrast;
     return {
         mat = wrapped,
         color = color_white,
         vcol = false,
         directional = true,
-        cull = true, -- single-sided: the inside is drawn with the $bottommaterial (see boxFaces)
-        sided = true,
+        cull = true,
         info = {
             baseFrames = baseFrames,
             bumpFrames = bumpFrames
         },
         animate = function(t)
-            local strength = envStrength:GetFloat();
-            wrapped:SetVector("$envmaptint", Vector(strength, strength, strength));
-            wrapped:SetFloat("$envmapcontrast", envContrast:GetFloat());
+            -- Written only when a setting changed.
+            local strength, contrast = envStrength:GetFloat(), envContrast:GetFloat();
+            if strength ~= lastStrength then
+                lastStrength = strength;
+                wrapped:SetVector("$envmaptint", Vector(strength, strength, strength));
+            end
+
+            if contrast ~= lastContrast then
+                lastContrast = contrast;
+                wrapped:SetFloat("$envmapcontrast", contrast);
+            end
+
             if baseFrames > 1 then wrapped:SetInt("$frame", math.floor(t * 21) % baseFrames); end
             if bumpFrames > 1 then wrapped:SetInt("$bumpframe", math.floor(t * 21) % bumpFrames); end
         end
@@ -616,7 +630,7 @@ local function oneSided(entry)
 end
 
 -- The six faces of the box from mn to mx; the surface (top) is last so it blends over the rest.
-local function shell(mn, mx, top, body)
+local function shell(mn, mx, top)
     local dx, dy, dz = mx.x - mn.x, mx.y - mn.y, mx.z - mn.z;
     local p000, p100 = Vector(mn.x, mn.y, mn.z), Vector(mx.x, mn.y, mn.z);
     local p110, p010 = Vector(mx.x, mx.y, mn.z), Vector(mn.x, mx.y, mn.z);
@@ -635,7 +649,7 @@ local function shell(mn, mx, top, body)
     -- Sides and bottom first, surface last, so the surface blends over them.
     return {
         {
-            entry = body, -- bottom
+            entry = top, -- bottom
             a = p000,
             b = p100,
             c = p110,
@@ -645,7 +659,7 @@ local function shell(mn, mx, top, body)
             outward = Vector(0, 0, -1)
         },
         {
-            entry = body, -- -Y side
+            entry = top, -- -Y side
             a = p000,
             b = p100,
             c = p101,
@@ -655,7 +669,7 @@ local function shell(mn, mx, top, body)
             outward = Vector(0, -1, 0)
         },
         {
-            entry = body, -- +Y side
+            entry = top, -- +Y side
             a = p010,
             b = p110,
             c = p111,
@@ -665,7 +679,7 @@ local function shell(mn, mx, top, body)
             outward = Vector(0, 1, 0)
         },
         {
-            entry = body, -- -X side
+            entry = top, -- -X side
             a = p000,
             b = p010,
             c = p011,
@@ -675,7 +689,7 @@ local function shell(mn, mx, top, body)
             outward = Vector(-1, 0, 0)
         },
         {
-            entry = body, -- +X side
+            entry = top, -- +X side
             a = p100,
             b = p110,
             c = p111,
@@ -688,10 +702,10 @@ local function shell(mn, mx, top, body)
     };
 end
 
-local function boxFaces(bx, top, body)
+local function boxFaces(bx, top)
     -- The collision box, except that its bottom starts ContactDepth up (the box reaches that
     -- far into the floor it rests on).
-    return shell(Vector(bx.mins.x, bx.mins.y, bx.mins.z + (WLWater.ContactDepth or 0)), bx.maxs, top, body);
+    return shell(Vector(bx.mins.x, bx.mins.y, bx.mins.z + (WLWater.ContactDepth or 0)), bx.maxs, top);
 end
 
 -- The faces of a hull volume like boxFaces: sides first, the surface (the face the engine treats
@@ -705,7 +719,7 @@ local function hullFaceNormal(corners)
     return vector_origin;
 end
 
-local function hullFaces(bx, top, body)
+local function hullFaces(bx, top)
     local sn = Vector(bx.surface[1], bx.surface[2], bx.surface[3]);
     local sides, surface = {}, {};
     for _, corners in ipairs(bx.faces) do
@@ -714,10 +728,9 @@ local function hullFaces(bx, top, body)
         local isSurface = n:Dot(sn) > 0.99999;
         local list = isSurface and surface or sides;
         list[#list + 1] = {
-            entry = isSurface and top or body,
+            entry = top,
             corners = corners,
-            outward = n,
-            isSurface = isSurface
+            outward = n
         };
     end
 
@@ -922,7 +935,7 @@ local function buildHullOutlineMesh(bx, r, g, b, a)
                 local cuts = {};
                 for _, c in ipairs(corners) do
                     local t = (c - p):Dot(along) / lengthSqr;
-                    if t > 0.001 and t < 0.999 and (p + along * t - c):LengthSqr() < 0.0004 then cuts[#cuts + 1] = {t, c}; end
+                    if t > 0.001 and t < 0.999 and (p + along * t):DistToSqr(c) < 0.0004 then cuts[#cuts + 1] = {t, c}; end
                 end
 
                 table.sort(cuts, function(l, m) return l[1] < m[1]; end);
@@ -1031,15 +1044,14 @@ end
 
 -- Neighbouring faces that share a material go into one mesh (one draw call). The faces stay in
 -- the same order, so the surface still blends over the sides.
-local function boxMeshes(owner, top, body)
-    local list = {};
-    local run, quads;
+local function buildMeshes(faces, primitive, emit, size)
+    local list, run, total = {}, nil, 0;
     local function flush()
         if not run then return; end
         local m = Mesh(run[1].entry.mat);
-        mesh.Begin(m, MATERIAL_QUADS, quads);
+        mesh.Begin(m, primitive, total);
         for _, f in ipairs(run) do
-            emitFace(f.entry, f.a, f.b, f.c, f.d, f.uLen, f.vLen, f.outward);
+            emit(f);
         end
 
         mesh.End();
@@ -1051,47 +1063,32 @@ local function boxMeshes(owner, top, body)
         run = nil;
     end
 
-    for _, f in ipairs(boxFaces(owner, top, body)) do
+    for _, f in ipairs(faces) do
         if run and run[1].entry ~= f.entry then flush(); end
-        if not run then run, quads = {}, 0; end
+        if not run then run, total = {}, 0; end
         run[#run + 1] = f;
-        quads = quads + (f.entry.cull and not f.entry.oneSided and 2 or 1);
+        total = total + size(f) * (f.entry.cull and not f.entry.oneSided and 2 or 1);
     end
 
     flush();
     return list;
 end
 
--- The same for a hull: triangle fans instead of quads.
-local function hullMeshes(owner, top, body)
-    local list = {};
-    local run, triangles;
-    local function flush()
-        if not run then return; end
-        local m = Mesh(run[1].entry.mat);
-        mesh.Begin(m, MATERIAL_TRIANGLES, triangles);
-        for _, f in ipairs(run) do
-            emitPolygon(f.entry, f.corners, f.outward);
-        end
+-- A box is quads (one each), a hull triangle fans.
+local function emitBoxFace(f)
+    emitFace(f.entry, f.a, f.b, f.c, f.d, f.uLen, f.vLen, f.outward);
+end
 
-        mesh.End();
-        list[#list + 1] = {
-            entry = run[1].entry,
-            mesh = m
-        };
+local function emitHullFace(f)
+    emitPolygon(f.entry, f.corners, f.outward);
+end
 
-        run = nil;
-    end
+local function oneQuad()
+    return 1;
+end
 
-    for _, f in ipairs(hullFaces(owner, top, body)) do
-        if run and run[1].entry ~= f.entry then flush(); end
-        if not run then run, triangles = {}, 0; end
-        run[#run + 1] = f;
-        triangles = triangles + (#f.corners - 2) * (f.entry.cull and not f.entry.oneSided and 2 or 1);
-    end
-
-    flush();
-    return list;
+local function fanTriangles(f)
+    return #f.corners - 2;
 end
 
 local drawFill;
@@ -1143,7 +1140,6 @@ drawFill = function(bx, fill)
         top, pack = mat(bx.material), -1;
     end
 
-    local body = top;
     local now = CurTime();
     -- Animated once per distinct time, however many volumes share the material.
     if top.animate and top.lastAnimated ~= now then
@@ -1174,13 +1170,6 @@ drawFill = function(bx, fill)
     -- asked to: once per volume, before any face, so no face refracts another one
     -- (that flickered), and never stale.
     if top.refract then render.UpdateRefractTexture(); end
-    -- Smooth filtering with mipmaps (anisotropic = trilinear + aniso); the draw hook sets it
-    -- once for all the volumes it draws, anything else (the tool's preview) sets it here.
-    if not batching then
-        render.PushFilterMag(TEXFILTER.ANISOTROPIC);
-        render.PushFilterMin(TEXFILTER.ANISOTROPIC);
-    end
-
     -- Every volume is drawn from static meshes. Rebuilding them as immediate meshes every
     -- frame shares the dynamic vertex buffer with the particles and sprites a gunshot
     -- creates, which corrupted the faces (and made the preview flicker). The preview moves
@@ -1227,7 +1216,7 @@ drawFill = function(bx, fill)
     local built = owner.built;
     if not built or built.material ~= material or built.pack ~= pack or built.shapeKey ~= owner.shapeKey or built.faces ~= owner.faces or built.sizeX ~= sizeX or built.sizeY ~= sizeY or built.sizeZ ~= sizeZ then
         destroyBuilt(owner);
-        local list = owner.faces and hullMeshes(owner, top, body) or boxMeshes(owner, top, body);
+        local list = owner.faces and buildMeshes(hullFaces(owner, top), MATERIAL_TRIANGLES, emitHullFace, fanTriangles) or buildMeshes(boxFaces(owner, top), MATERIAL_QUADS, emitBoxFace, oneQuad);
         built = {
             material = material,
             pack = pack,
@@ -1250,11 +1239,6 @@ drawFill = function(bx, fill)
     end
 
     if moved then cam.PopModelMatrix(); end
-    if not batching then
-        render.PopFilterMin();
-        render.PopFilterMag();
-    end
-
     render.CullMode(MATERIAL_CULLMODE_CCW);
     render.SetColorModulation(1, 1, 1);
     render.SetBlend(1);
@@ -1284,56 +1268,58 @@ local function farther(a, b)
     return a.dist > b.dist;
 end
 
+-- The order is rebuilt only when the volumes or the view changed.
+local drawCount, lastEx, lastEy, lastEz, lastFx, lastFy, lastFz = 0, 0, 0, 0, 0, 0, 0;
 hook.Add("PreDrawTranslucentRenderables", "wl_volumes_draw", function(depth, skybox)
     if depth or skybox or #boxes == 0 then return; end
     local eye, forward = EyePos(), EyeAngles():Forward();
     local ex, ey, ez = eye.x, eye.y, eye.z;
     local fx, fy, fz = forward.x, forward.y, forward.z;
-    local count = 0;
-    for i = 1, #boxes do
-        local bx = boxes[i];
-        if bx.persist then
-            -- A persistent volume never moves or changes size, so these are made once.
-            local radius = bx.radius;
-            if not radius then
-                local centre = (bx.mins + bx.maxs) * 0.5;
-                radius = (bx.maxs - bx.mins):Length() * 0.5;
-                bx.centreX, bx.centreY, bx.centreZ, bx.radius = centre.x, centre.y, centre.z, radius;
-            end
-
-            local dx, dy, dz = bx.centreX - ex, bx.centreY - ey, bx.centreZ - ez;
-            -- Behind the view, nothing to draw.
-            if dx * fx + dy * fy + dz * fz > -radius then
-                count = count + 1;
-                local entry = drawOrder[count];
-                if not entry then
-                    entry = {};
-                    drawOrder[count] = entry;
+    if drawDirty or ex ~= lastEx or ey ~= lastEy or ez ~= lastEz or fx ~= lastFx or fy ~= lastFy or fz ~= lastFz then
+        drawDirty = false;
+        lastEx, lastEy, lastEz, lastFx, lastFy, lastFz = ex, ey, ez, fx, fy, fz;
+        local count = 0;
+        for i = 1, #boxes do
+            local bx = boxes[i];
+            if bx.persist then
+                -- A persistent volume never moves or changes size, so these are made once.
+                local radius = bx.radius;
+                if not radius then
+                    local centre = (bx.mins + bx.maxs) * 0.5;
+                    radius = (bx.maxs - bx.mins):Length() * 0.5;
+                    bx.centreX, bx.centreY, bx.centreZ, bx.radius = centre.x, centre.y, centre.z, radius;
                 end
 
-                entry.box = bx;
-                entry.dist = dx * dx + dy * dy + dz * dz;
+                local dx, dy, dz = bx.centreX - ex, bx.centreY - ey, bx.centreZ - ez;
+                -- Behind the view, nothing to draw.
+                if dx * fx + dy * fy + dz * fz > -radius then
+                    count = count + 1;
+                    local entry = drawOrder[count];
+                    if not entry then
+                        entry = {};
+                        drawOrder[count] = entry;
+                    end
+
+                    entry.box = bx;
+                    entry.dist = dx * dx + dy * dy + dz * dz;
+                end
             end
         end
+
+        for i = count + 1, #drawOrder do
+            drawOrder[i] = nil;
+        end
+
+        -- Nothing to order with fewer than two.
+        if count > 1 then table.sort(drawOrder, farther); end
+        drawCount = count;
     end
 
-    for i = count + 1, #drawOrder do
-        drawOrder[i] = nil;
-    end
-
-    if count == 0 then return; end
-    -- Nothing to order with fewer than two.
-    if count > 1 then table.sort(drawOrder, farther); end
     batching, flatLit = true, false;
-    -- Filtering is set once for the pass, not once per volume.
-    render.PushFilterMag(TEXFILTER.ANISOTROPIC);
-    render.PushFilterMin(TEXFILTER.ANISOTROPIC);
-    for i = 1, count do
+    for i = 1, drawCount do
         drawVolume(drawOrder[i].box);
     end
 
-    render.PopFilterMin();
-    render.PopFilterMag();
     batching = false;
 end);
 
@@ -1355,12 +1341,14 @@ addVolumeEntity = function(bx)
     e:SetPos(centre);
     e:Spawn();
     bx.persist = true;
+    drawDirty = true;
     e.WLBox = bx;
     e:SetRenderBounds(bx.mins - centre, bx.maxs - centre);
     bx.ent = e;
 end;
 
 removeVolumeEntity = function(bx)
+    drawDirty = true;
     destroyBuilt(bx);
     if IsValid(bx.ent) then bx.ent:Remove(); end
     bx.ent = nil;

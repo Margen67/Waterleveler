@@ -203,9 +203,9 @@ fn area(poly: &[[f64; 3]]) -> f64 {
 
 /// The parts of the convex polygon `poly` that are outside the convex shape of `planes`:
 /// one piece for each plane the polygon crosses, cut from what the earlier planes left.
-fn outside_of(poly: &[[f64; 3]], planes: &[[f32; 4]]) -> Vec<Vec<[f64; 3]>> {
+fn outside_of(poly: Vec<[f64; 3]>, planes: &[[f32; 4]]) -> Vec<Vec<[f64; 3]>> {
     let mut pieces = Vec::new();
-    let mut rest = poly.to_vec();
+    let mut rest = poly;
     for plane in planes {
         let normal = [
             f64::from(plane[0]),
@@ -407,7 +407,7 @@ impl Hull {
                         continue;
                     }
                     parts = parts
-                        .iter()
+                        .into_iter()
                         .flat_map(|part| outside_of(part, &other.planes))
                         .collect();
                 }
