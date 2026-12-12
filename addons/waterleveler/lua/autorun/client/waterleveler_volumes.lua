@@ -1317,13 +1317,13 @@ end
 local drawCount, lastEx, lastEy, lastEz, lastFx, lastFy, lastFz, lastFov, lastW = 0, 0, 0, 0, 0, 0, 0, 0, 0;
 -- Culling needs the view's field of view, which costs a table per frame to read: only with
 -- enough volumes for it to pay off.
-local CULL_MIN_VOLUMES = 4;
+local cullMinVolumes = 4;
 hook.Add("PreDrawTranslucentRenderables", "wl_volumes_draw", function(depth, skybox)
     if depth or skybox or #boxes == 0 then return; end
     local eye, forward = EyePos(), EyeAngles():Forward();
     local ex, ey, ez = eye.x, eye.y, eye.z;
     local fx, fy, fz = forward.x, forward.y, forward.z;
-    local cull = #boxes >= CULL_MIN_VOLUMES;
+    local cull = #boxes >= cullMinVolumes;
     local fov, screenW = cull and render.GetViewSetup().fov or 0, ScrW();
     if drawDirty or ex ~= lastEx or ey ~= lastEy or ez ~= lastEz or fx ~= lastFx or fy ~= lastFy or fz ~= lastFz or fov ~= lastFov or screenW ~= lastW then
         drawDirty = false;
