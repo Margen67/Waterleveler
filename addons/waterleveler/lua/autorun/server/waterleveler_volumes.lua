@@ -68,8 +68,8 @@ do
         if GetConVar("developer"):GetInt() > 0 then
             print(("[waterleveler] fluid controller #%d attached (surface plane %.3f %.3f %.3f, %.1f)"):format(id, surface[1], surface[2], surface[3], top));
             -- State of the fluid object right after the engine made it a fluid.
-            print(("[waterleveler] fluid object: material=%s collisions=%s motion=%s solid=%d group=%d"):format(tostring(phys:GetMaterial()), tostring(phys:IsCollisionEnabled()), tostring(phys:IsMotionEnabled()), self:GetSolid(), self:GetCollisionGroup()));
-            print(("[waterleveler] fluid shape: volume=%.0f convexes=%d vertices=%d bounds=%s"):format(phys:GetVolume() or 0, #phys:GetMeshConvexes(), #phys:GetMesh(), tostring(phys:GetAABB())));
+            print(("[waterleveler] fluid object: material=%s collisions=%s motion=%s solid=%d group=%d"):format(phys:GetMaterial(), phys:IsCollisionEnabled(), phys:IsMotionEnabled(), self:GetSolid(), self:GetCollisionGroup()));
+            print(("[waterleveler] fluid shape: volume=%.0f convexes=%d vertices=%d bounds=%s"):format(phys:GetVolume(), #phys:GetMeshConvexes(), #phys:GetMesh(), phys:GetAABB()));
         end
     end
 
@@ -129,10 +129,10 @@ local function writeBox(id, b)
     net.WriteFloat(b.maxs.y);
     net.WriteFloat(b.maxs.z);
     net.WriteString(b.material or ""); -- "" = none: the client draws nothing
-    net.WriteString(b.liquid or "water");
+    net.WriteString(b.liquid);
     net.WriteBool(b.solid);
     net.WriteBool(b.outline);
-    net.WriteBool(b.tool == true);
+    net.WriteBool(b.tool);
     -- The corners of a hull follow (the box above is the box around it): the number of hulls (0
     -- for a box, more than one for a group), then each hull's corners.
     net.WriteUInt(b.hulls and #b.hulls or 0, 6);
@@ -344,7 +344,7 @@ end
 --- Returns the volume id, or nil, err.
 function WLWater.Spawn(ply, mins, maxs, opts)
     opts = opts or {};
-    opts.liquid = tostring(opts.liquid or ""):lower() == "slime" and "slime" or "water";
+    opts.liquid = WLWater.IsSlime(opts.liquid) and "slime" or "water";
     mins, maxs = Vector(mins), Vector(maxs);
     OrderVectors(mins, maxs);
     local id, err = waterleveler.AddVolume(mins.x, mins.y, mins.z, maxs.x, maxs.y, maxs.z, opts.liquid);
@@ -372,7 +372,7 @@ end
 function WLWater.SpawnHullGroup(ply, hulls, opts, caller)
     opts = opts or {};
     caller = caller or "SpawnHullGroup";
-    opts.liquid = tostring(opts.liquid or ""):lower() == "slime" and "slime" or "water";
+    opts.liquid = WLWater.IsSlime(opts.liquid) and "slime" or "water";
     if not istable(hulls) or #hulls == 0 then return nil, caller .. " needs a table of tables of Vectors"; end
     local flats, lists = {}, {};
     local mins, maxs;
@@ -421,13 +421,13 @@ local allowed = WLWater.Allowed;
 --- Prints the server's status, and asks the caller's client to print its own.
 local function printStatus(caller)
     print("[waterleveler] " .. waterleveler.HookStatus());
-    print(("[waterleveler] contents hook: %s | volumes: %d | point queries answered with water: %d | traces stopped at the surface: %d | bubble trails clipped: %d | explosives forced into water: %d"):format(tostring(waterleveler.IsContentsHooked()), waterleveler.VolumeCount(), waterleveler.ContentsHits(), waterleveler.TraceHits(), waterleveler.BubbleClips(), waterleveler.ExplosionFixes()));
+    print(("[waterleveler] contents hook: %s | volumes: %d | point queries answered with water: %d | traces stopped at the surface: %d | bubble trails clipped: %d | explosives forced into water: %d"):format(waterleveler.IsContentsHooked(), waterleveler.VolumeCount(), waterleveler.ContentsHits(), waterleveler.TraceHits(), waterleveler.BubbleClips(), waterleveler.ExplosionFixes()));
     print(("[waterleveler] explosion events sent as the water explosion: %d"):format(waterleveler.ExplosionsRedirected()));
     print(("[waterleveler] fluid controllers: %d"):format(waterleveler.FluidCount()));
     local ply = resolve(caller);
     if IsValid(ply) then
         local p = ply:GetPos();
-        print(("[waterleveler] %s: WaterLevel() = %d, feet inside a volume: %s"):format(ply:Nick(), ply:WaterLevel(), tostring(waterleveler.PointInVolume(p.x, p.y, p.z))));
+        print(("[waterleveler] %s: WaterLevel() = %d, feet inside a volume: %s"):format(ply:Nick(), ply:WaterLevel(), waterleveler.PointInVolume(p.x, p.y, p.z)));
     end
 end
 
@@ -487,16 +487,16 @@ concommand.Add("waterleveler_probe", function(caller)
         if not bestDistance or distance < bestDistance then best, bestDistance = b, distance; end
     end
 
-    print(("[waterleveler] %s: WaterLevel() = %d, hull %s to %s, ducking: %s"):format(ply:Nick(), ply:WaterLevel(), tostring(mins), tostring(maxs), tostring(ply:Crouching())));
+    print(("[waterleveler] %s: WaterLevel() = %d, hull %s to %s, ducking: %s"):format(ply:Nick(), ply:WaterLevel(), mins, maxs, ply:Crouching()));
     if not best then
         print("[waterleveler] no volumes");
         return;
     end
 
-    print(("[waterleveler] nearest volume: mins %s, maxs %s (surface z = %.2f)"):format(tostring(best.mins), tostring(best.maxs), best.maxs.z));
+    print(("[waterleveler] nearest volume: mins %s, maxs %s (surface z = %.2f)"):format(best.mins, best.maxs, best.maxs.z));
     for _, point in ipairs(points) do
         local p = point[2];
-        print(("[waterleveler]   %-5s z = %.2f, %.2f below the surface, inside a volume (module): %s, inside this box (script): %s"):format(point[1], p.z, best.maxs.z - p.z, tostring(waterleveler.PointInVolume(p.x, p.y, p.z)), tostring(p:WithinAABox(best.mins, best.maxs))));
+        print(("[waterleveler]   %-5s z = %.2f, %.2f below the surface, inside a volume (module): %s, inside this box (script): %s"):format(point[1], p.z, best.maxs.z - p.z, waterleveler.PointInVolume(p.x, p.y, p.z), p:WithinAABox(best.mins, best.maxs)));
     end
 end);
 
@@ -584,7 +584,7 @@ concommand.Add("waterleveler_explode", function(caller)
     e:Spawn();
     e:Fire("Explode", "", 0);
     e:Fire("Kill", "", 1);
-    print(("[waterleveler] env_explosion at %s, inside a volume: %s, redirected so far: %d"):format(tostring(pos), tostring(waterleveler.PointInVolume(pos.x, pos.y, pos.z)), waterleveler.ExplosionsRedirected()));
+    print(("[waterleveler] env_explosion at %s, inside a volume: %s, redirected so far: %d"):format(pos, waterleveler.PointInVolume(pos.x, pos.y, pos.z), waterleveler.ExplosionsRedirected()));
 end);
 
 -- "Clean up everything" (game.CleanUpMap) removes the fluid entities; the volumes

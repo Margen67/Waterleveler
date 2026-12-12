@@ -3,7 +3,7 @@
 -- The client half of the Water Volume script (drawing, materials,
 -- the debug commands). Shared parts: autorun/waterleveler_volumes.lua.
 -- The server sends the volumes (the "wl_volumes" net message); each one is drawn as a
--- translucent box with its material (or as one solid colour, with an optional outline), and
+-- translucent mesh with its material (or as one solid colour, with an optional outline), and
 -- one with none of these is not drawn at all. The Debug section of the tool's menu draws every
 -- volume as a solid colour and/or outlined (blue water, green slime), whatever it looks like.
 -- The engine side of the volumes on this client is the client module (waterlevelercore),
@@ -81,7 +81,7 @@ local function makeHull(b)
     -- Each face as a list of Vectors, counter-clockwise seen from outside.
     b.faces = {};
     -- The bottom starts ContactDepth up, like a box's (the module cuts the hull there).
-    for i, flat in ipairs(waterlevelercore.HullFaces(id, b.mins.z + (WLWater.ContactDepth or 0))) do
+    for i, flat in ipairs(waterlevelercore.HullFaces(id, b.mins.z + WLWater.ContactDepth)) do
         local corners = {};
         for k = 1, #flat, 3 do
             corners[#corners + 1] = Vector(flat[k], flat[k + 1], flat[k + 2]);
@@ -223,7 +223,7 @@ local function wrapLightmappedWater(m, base, bump)
     local baseFrames = baseTex and baseTex:GetNumAnimationFrames() or 1;
     local bumpFrames = bumpTex and bumpTex:GetNumAnimationFrames() or 1;
     local wrapped = CreateMaterial("wl_water_lit_" .. unlitCount, "VertexLitGeneric", params);
-    local lastStrength, lastContrast;
+    local lastStrength, lastContrast, lastBase, lastBump;
     return {
         mat = wrapped,
         color = color_white,
@@ -247,8 +247,18 @@ local function wrapLightmappedWater(m, base, bump)
                 wrapped:SetFloat("$envmapcontrast", contrast);
             end
 
-            if baseFrames > 1 then wrapped:SetInt("$frame", math.floor(t * 21) % baseFrames); end
-            if bumpFrames > 1 then wrapped:SetInt("$bumpframe", math.floor(t * 21) % bumpFrames); end
+            -- The frame index changes about 21 times a second; written only when it does.
+            local step = math.floor(t * 21);
+            local base, bump = step % baseFrames, step % bumpFrames;
+            if base ~= lastBase and baseFrames > 1 then
+                lastBase = base;
+                wrapped:SetInt("$frame", base);
+            end
+
+            if bump ~= lastBump and bumpFrames > 1 then
+                lastBump = bump;
+                wrapped:SetInt("$bumpframe", bump);
+            end
         end
     };
 end
@@ -282,8 +292,14 @@ local function wrapGeneric(m)
         local scrollX, scrollY = math.cos(math.rad(45)) * 0.025, math.sin(math.rad(45)) * 0.025;
         local scrollMatrix, scrollScale, scrollMove = Matrix(), Vector(sv.x, sv.y, 1), Vector(0, 0, 0);
         scrollMatrix:SetScale(scrollScale);
+        local lastFrame;
         animate = function(t)
-            if frames > 1 then um:SetInt("$frame", math.floor(t * 20) % frames); end
+            local frame = math.floor(t * 20) % frames;
+            if frame ~= lastFrame and frames > 1 then
+                lastFrame = frame;
+                um:SetInt("$frame", frame);
+            end
+
             if scaled then
                 scrollMove.x, scrollMove.y = scrollX * t, scrollY * t;
                 scrollMatrix:SetTranslation(scrollMove);
@@ -378,8 +394,8 @@ local function mat(name)
                 unlitCount = unlitCount + 1;
                 local params = {
                     ["$normalmap"] = nm,
-                    ["$refractamount"] = m:GetFloat("$refractamount") or 0.25,
-                    ["$bluramount"] = m:GetInt("$bluramount") or 1,
+                    ["$refractamount"] = m:GetFloat("$refractamount"),
+                    ["$bluramount"] = m:GetInt("$bluramount"),
                     ["$scale"] = "[1 1]",
                     ["$nocull"] = 0,
                     Proxies = {
@@ -469,7 +485,7 @@ concommand.Add("waterleveler_material_info", function(_, _, args)
         print(("[waterleveler]   %s: original %s | wrapper %s"):format(key, param(original, key), param(e.mat, key)));
     end
 
-    print(("[waterleveler]   flags as integers: $translucent %s, $nocull %s, $normalmapalphaenvmapmask %s"):format(tostring(original:GetInt("$translucent") or "(not set)"), tostring(original:GetInt("$nocull") or "(not set)"), tostring(original:GetInt("$normalmapalphaenvmapmask") or "(not set)")));
+    print(("[waterleveler]   flags as integers: $translucent %s, $nocull %s, $normalmapalphaenvmapmask %s"):format(original:GetInt("$translucent"), original:GetInt("$nocull"), original:GetInt("$normalmapalphaenvmapmask")));
     if e.info then print(("[waterleveler]   animation frames: base texture %d, bump map %d"):format(e.info.baseFrames, e.info.bumpFrames)); end
     local function frames(label)
         print(("[waterleveler]   %s: wrapper $frame = %s, $bumpframe = %s"):format(label, param(e.mat, "$frame"), param(e.mat, "$bumpframe")));
@@ -717,7 +733,7 @@ end
 local function boxFaces(bx, top)
     -- The collision box, except that its bottom starts ContactDepth up (the box reaches that
     -- far into the floor it rests on).
-    return shell(Vector(bx.mins.x, bx.mins.y, bx.mins.z + (WLWater.ContactDepth or 0)), bx.maxs, top);
+    return shell(Vector(bx.mins.x, bx.mins.y, bx.mins.z + WLWater.ContactDepth), bx.maxs, top);
 end
 
 -- The faces of a hull volume like boxFaces: sides first, the surface (the face the engine treats
@@ -1186,9 +1202,6 @@ drawFill = function(bx, fill)
     if top.directional then
         bindCubemap(bx);
         lastFaceEntry = nil; -- drawing a model may have changed the render state
-    end
-
-    if top.directional then
         -- A bump map only shows under uneven light (a brush gets the map's lightmap): light
         -- from above, dimmer from the sides.
         render.ResetModelLighting(0.45, 0.45, 0.45);
@@ -1448,8 +1461,8 @@ local function describe()
     local eye = ply:EyePos();
     local idx, depth = volumeAt(eye);
     local contents = util.PointContents(eye);
-    local line = ("eye %s | in volume: %s | eye depth below its surface: %s | util.PointContents(eye) = 0x%x (water %s, slime %s) | WaterLevel() = %d"):format(tostring(eye), idx and "#" .. idx or "no", depth and ("%.1f"):format(depth) or "-", contents, tostring(bit.band(contents, CONTENTS_WATER) ~= 0), tostring(bit.band(contents, CONTENTS_SLIME) ~= 0), ply:WaterLevel());
-    if waterlevelercore then line = line .. (" | module point-in-volume: %s"):format(tostring(waterlevelercore.PointInVolume(eye.x, eye.y, eye.z))); end
+    local line = ("eye %s | in volume: %s | eye depth below its surface: %s | util.PointContents(eye) = 0x%x (water %s, slime %s) | WaterLevel() = %d"):format(eye, idx and "#" .. idx or "no", depth and ("%.1f"):format(depth) or "-", contents, bit.band(contents, CONTENTS_WATER) ~= 0, bit.band(contents, CONTENTS_SLIME) ~= 0, ply:WaterLevel());
+    if waterlevelercore then line = line .. (" | module point-in-volume: %s"):format(waterlevelercore.PointInVolume(eye.x, eye.y, eye.z)); end
     return line;
 end
 
@@ -1458,9 +1471,9 @@ concommand.Add("waterleveler_client_status", function()
     if not waterlevelercore then return print("[waterleveler] client module not loaded (gmcl_waterlevelercore missing or failed): the client's water queries do not see volumes"); end
     print("[waterleveler] " .. waterlevelercore.HookStatus());
     local hits, calls = waterlevelercore.ContentsHits();
-    print(("[waterleveler] contents hook: %s | volumes: %d (script knows %d) | point queries answered with water: %d of %d seen | traces stopped at the surface: %d"):format(tostring(waterlevelercore.IsContentsHooked()), waterlevelercore.VolumeCount(), #boxes, hits, calls or 0, waterlevelercore.TraceHits()));
+    print(("[waterleveler] contents hook: %s | volumes: %d (script knows %d) | point queries answered with water: %d of %d seen | traces stopped at the surface: %d"):format(waterlevelercore.IsContentsHooked(), waterlevelercore.VolumeCount(), #boxes, hits, calls or 0, waterlevelercore.TraceHits()));
     for i, b in ipairs(boxes) do
-        print(("[waterleveler] volume #%d %s .. %s (%s) depth %.0f"):format(i, tostring(b.mins), tostring(b.maxs), b.liquid, b.maxs.z - b.mins.z));
+        print(("[waterleveler] volume #%d %s .. %s (%s) depth %.0f"):format(i, b.mins, b.maxs, b.liquid, b.maxs.z - b.mins.z));
     end
 
     print("[waterleveler] " .. describe());

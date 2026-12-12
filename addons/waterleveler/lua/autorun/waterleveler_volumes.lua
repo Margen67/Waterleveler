@@ -35,10 +35,16 @@ WLWater = WLWater or {};
 --- it rests on. The client draws the bottom of the volume this much shorter. The engine tests
 --- for water 0.1 below where a bullet hit the floor (1/32 above it), so this must exceed 0.13.
 WLWater.ContactDepth = 0.25;
+
+--- Whether `liquid` names slime (any other value is water).
+function WLWater.IsSlime(liquid)
+    return tostring(liquid or ""):lower() == "slime";
+end
+
 --- The colour of a liquid when it is drawn as a solid colour or outlined (also the Water Volume
 --- tool's defaults): blue for water, murky green for slime. Returns r, g, b (0-255).
 function WLWater.LiquidColor(liquid)
-    if tostring(liquid or ""):lower() == "slime" then return 45, 47, 27; end
+    if WLWater.IsSlime(liquid) then return 45, 47, 27; end
     return 90, 190, 255;
 end
 
@@ -46,14 +52,14 @@ end
 WLWater.FillAlpha = 110;
 --- Alpha of a liquid's solid colour by default (slime is far more opaque than water).
 function WLWater.LiquidAlpha(liquid)
-    if tostring(liquid or ""):lower() == "slime" then return 210; end
+    if WLWater.IsSlime(liquid) then return 210; end
     return WLWater.FillAlpha;
 end
 
 --- The debug view's colours, which ignore the colours a volume was made with: blue for water,
 --- green for slime. `outline` asks for the outline's colour. Returns r, g, b (0-255).
 function WLWater.DebugColor(liquid, outline)
-    if tostring(liquid or ""):lower() == "slime" then
+    if WLWater.IsSlime(liquid) then
         if outline then return 0, 255, 0; end
         return 90, 255, 120;
     end
@@ -62,7 +68,7 @@ end
 
 --- The material a liquid starts with: what a map's water brush of that liquid uses.
 function WLWater.DefaultMaterial(liquid)
-    if tostring(liquid or ""):lower() == "slime" then return "nature/water_movingplane_dx70"; end
+    if WLWater.IsSlime(liquid) then return "nature/water_movingplane_dx70"; end
     return "nature/water_movingplane";
 end
 
