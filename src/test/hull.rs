@@ -1039,3 +1039,25 @@ fn a_batch_indexes_once_and_matches_adding_one_by_one() {
         assert_eq!(batched.contents_at(p), one_by_one.contents_at(p), "{p:?}");
     }
 }
+
+#[test]
+fn group_faces_of_far_apart_hulls_are_each_hulls_own_faces() {
+    let boxes = [
+        ([0.0, 0.0, 0.0], [10.0, 10.0, 10.0]),
+        ([50.0, 0.0, 0.0], [60.0, 10.0, 10.0]),
+        ([0.0, 80.0, 5.0], [10.0, 90.0, 15.0]),
+    ];
+    let hulls: Vec<Hull> = boxes.iter().map(|(a, b)| box_hull(*a, *b)).collect();
+    let all: Vec<&Hull> = hulls.iter().collect();
+    let together = Hull::group_faces(&all);
+    let alone: Vec<_> = hulls.iter().flat_map(|h| Hull::group_faces(&[h])).collect();
+    assert_eq!(together, alone);
+    assert_eq!(together.len(), 18);
+    // Touching boxes still lose the faces they share.
+    let near = [
+        box_hull([0.0; 3], [10.0; 3]),
+        box_hull([10.0, 0.0, 0.0], [20.0, 10.0, 10.0]),
+    ];
+    let refs: Vec<&Hull> = near.iter().collect();
+    assert!(Hull::group_faces(&refs).len() < 12);
+}

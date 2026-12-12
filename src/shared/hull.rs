@@ -102,6 +102,26 @@ fn reach(plane: &[f32; 4], ext: [f32; 3]) -> f32 {
     )
 }
 
+/// The box around a set of corners as (min, max).
+fn corner_bounds<'a>(corners: impl IntoIterator<Item = &'a [f32; 3]>) -> ([f32; 3], [f32; 3]) {
+    corners.into_iter().fold(
+        ([f32::INFINITY; 3], [f32::NEG_INFINITY; 3]),
+        |(lo, hi), c| {
+            (
+                [0, 1, 2].map(|k| lo[k].min(c[k])),
+                [0, 1, 2].map(|k| hi[k].max(c[k])),
+            )
+        },
+    )
+}
+
+/// True if two boxes are further apart than the clipping tolerances (`CUT_SLACK` and the 0.05
+/// of a flush face), so neither can clip the other.
+fn apart(a: ([f32; 3], [f32; 3]), b: ([f32; 3], [f32; 3])) -> bool {
+    const GAP: f32 = 0.1;
+    (0..3).any(|k| a.1[k] + GAP < b.0[k] || b.1[k] + GAP < a.0[k])
+}
+
 /// The corners of the face on the plane `normal . p = dist`: the points on it, without
 /// repeats, in counter-clockwise order seen from outside (along `-normal`).
 fn polygon(points: &[[f64; 3]], normal: [f64; 3], dist: f64) -> Vec<[f32; 3]> {
@@ -378,9 +398,14 @@ impl Hull {
     /// facing the same way (flush tops that overlap), the earlier hull keeps it. Each face may
     /// come back as several convex polygons.
     pub(crate) fn group_faces(hulls: &[&Self]) -> Vec<Vec<[f32; 3]>> {
+        let bounds: Vec<_> = hulls
+            .iter()
+            .map(|h| corner_bounds(h.faces.iter().flatten()))
+            .collect();
         let mut out = Vec::new();
         for (i, hull) in hulls.iter().enumerate() {
             for (face, plane) in hull.faces.iter().zip(&hull.planes) {
+                let face_bounds = corner_bounds(face);
                 let mut parts: Vec<Vec<[f64; 3]>> =
                     vec![face.iter().map(|c| c.map(f64::from)).collect()];
                 for (j, other) in hulls.iter().enumerate() {
@@ -389,6 +414,10 @@ impl Hull {
                         break;
                     }
                     if i == j {
+                        continue;
+                    }
+                    // Too far from the other hull to touch it: nothing of the face is inside it.
+                    if apart(face_bounds, bounds[j]) {
                         continue;
                     }
                     // Flush with one of the other's faces and facing the same way: the earlier

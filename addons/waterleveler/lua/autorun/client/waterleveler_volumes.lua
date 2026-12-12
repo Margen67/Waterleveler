@@ -1314,15 +1314,31 @@ local function farther(a, b)
 end
 
 -- The order is rebuilt only when the volumes or the view changed.
-local drawCount, lastEx, lastEy, lastEz, lastFx, lastFy, lastFz = 0, 0, 0, 0, 0, 0, 0;
+local drawCount, lastEx, lastEy, lastEz, lastFx, lastFy, lastFz, lastFov, lastW = 0, 0, 0, 0, 0, 0, 0, 0, 0;
+-- Culling needs the view's field of view, which costs a table per frame to read: only with
+-- enough volumes for it to pay off.
+local CULL_MIN_VOLUMES = 4;
 hook.Add("PreDrawTranslucentRenderables", "wl_volumes_draw", function(depth, skybox)
     if depth or skybox or #boxes == 0 then return; end
     local eye, forward = EyePos(), EyeAngles():Forward();
     local ex, ey, ez = eye.x, eye.y, eye.z;
     local fx, fy, fz = forward.x, forward.y, forward.z;
-    if drawDirty or ex ~= lastEx or ey ~= lastEy or ez ~= lastEz or fx ~= lastFx or fy ~= lastFy or fz ~= lastFz then
+    local cull = #boxes >= CULL_MIN_VOLUMES;
+    local fov, screenW = cull and render.GetViewSetup().fov or 0, ScrW();
+    if drawDirty or ex ~= lastEx or ey ~= lastEy or ez ~= lastEz or fx ~= lastFx or fy ~= lastFy or fz ~= lastFz or fov ~= lastFov or screenW ~= lastW then
         drawDirty = false;
-        lastEx, lastEy, lastEz, lastFx, lastFy, lastFz = ex, ey, ez, fx, fy, fz;
+        lastEx, lastEy, lastEz, lastFx, lastFy, lastFz, lastFov, lastW = ex, ey, ez, fx, fy, fz, fov, screenW;
+        -- The view as a cone around the forward direction, wide enough to hold the whole
+        -- screen: the fov is for 4:3, so a wider screen sees more sideways (a larger or already
+        -- true horizontal fov only makes the cone wider, never too narrow), and a little extra.
+        local tanR, secR = math.huge, math.huge;
+        if cull and fov > 0 then
+            local aspect = math.max(screenW / ScrH(), 16 / 9);
+            local tanSide = math.tan(math.rad(fov) * 0.5) * 0.75;
+            tanR = tanSide * math.sqrt(aspect * aspect + 1) * 1.05;
+            secR = math.sqrt(1 + tanR * tanR);
+        end
+
         local count = 0;
         for i = 1, #boxes do
             local bx = boxes[i];
@@ -1336,8 +1352,11 @@ hook.Add("PreDrawTranslucentRenderables", "wl_volumes_draw", function(depth, sky
                 end
 
                 local dx, dy, dz = bx.centreX - ex, bx.centreY - ey, bx.centreZ - ez;
-                -- Behind the view, nothing to draw.
-                if dx * fx + dy * fy + dz * fz > -radius then
+                -- Behind the view, or beside it outside the cone around it: nothing to draw.
+                local along = dx * fx + dy * fy + dz * fz;
+                local distSqr = dx * dx + dy * dy + dz * dz;
+                local reach = along * tanR + radius * secR;
+                if along > -radius and (along <= 0 or distSqr - along * along <= reach * reach) then
                     count = count + 1;
                     local entry = drawOrder[count];
                     if not entry then
@@ -1346,7 +1365,7 @@ hook.Add("PreDrawTranslucentRenderables", "wl_volumes_draw", function(depth, sky
                     end
 
                     entry.box = bx;
-                    entry.dist = dx * dx + dy * dy + dz * dz;
+                    entry.dist = distSqr;
                 end
             end
         end
