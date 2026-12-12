@@ -41,6 +41,7 @@ TOOL.ClientConVar = {
 };
 
 local defaults = TOOL.ClientConVar; -- the menu's reset button needs them after TOOL is gone
+local debugOptions = {"debug_fill", "debug_outline", "debug_outline_top"};
 local minSize, maxSize = 1, 32768;
 -- The material that means "no material: one translucent colour" (color_*).
 local solidMaterial = "Solid color";
@@ -54,36 +55,36 @@ local maxFluid, maxCurrent = 10, 1000;
 -- otherwise create them without limits.)
 if CLIENT then
     local limits = {
-        pitch = {0, -180, 180},
-        yaw = {0, -180, 180},
-        roll = {0, -180, 180},
-        sizex = {128, minSize, maxSize},
-        sizey = {128, minSize, maxSize},
-        sizez = {128, minSize, maxSize},
-        offsetx = {0, -maxSize, maxSize},
-        offsety = {0, -maxSize, maxSize},
-        offsetz = {0, -maxSize, maxSize},
-        fluid = {1, 0, 1},
-        fluid_damping = {0.01, 0, maxFluid},
-        fluid_torque = {0, 0, maxFluid},
-        fluid_viscosity = {0, 0, maxFluid},
-        fluid_aero = {0, 0, 1},
-        fluid_currentx = {0, -maxCurrent, maxCurrent},
-        fluid_currenty = {0, -maxCurrent, maxCurrent},
-        fluid_currentz = {0, -maxCurrent, maxCurrent},
-        color_r = {90, 0, 255},
-        color_g = {190, 0, 255},
-        color_b = {255, 0, 255},
-        color_a = {110, 0, 255},
-        outline = {0, 0, 1},
-        outline_r = {90, 0, 255},
-        outline_g = {190, 0, 255},
-        outline_b = {255, 0, 255},
-        outline_a = {255, 0, 255},
+        pitch = {-180, 180},
+        yaw = {-180, 180},
+        roll = {-180, 180},
+        sizex = {minSize, maxSize},
+        sizey = {minSize, maxSize},
+        sizez = {minSize, maxSize},
+        offsetx = {-maxSize, maxSize},
+        offsety = {-maxSize, maxSize},
+        offsetz = {-maxSize, maxSize},
+        fluid = {0, 1},
+        fluid_damping = {0, maxFluid},
+        fluid_torque = {0, maxFluid},
+        fluid_viscosity = {0, maxFluid},
+        fluid_aero = {0, 1},
+        fluid_currentx = {-maxCurrent, maxCurrent},
+        fluid_currenty = {-maxCurrent, maxCurrent},
+        fluid_currentz = {-maxCurrent, maxCurrent},
+        color_r = {0, 255},
+        color_g = {0, 255},
+        color_b = {0, 255},
+        color_a = {0, 255},
+        outline = {0, 1},
+        outline_r = {0, 255},
+        outline_g = {0, 255},
+        outline_b = {0, 255},
+        outline_a = {0, 255},
     };
 
     for name, l in pairs(limits) do
-        CreateClientConVar("waterleveler_" .. name, tostring(l[1]), true, true, "", l[2], l[3]);
+        CreateClientConVar("waterleveler_" .. name, defaults[name], true, true, "", l[1], l[2]);
     end
 end
 
@@ -447,7 +448,7 @@ if CLIENT then
         local debugForm = vgui.Create("DForm", panel);
         debugForm:SetLabel("Debug");
         local function debugActive()
-            for _, name in ipairs({"debug_fill", "debug_outline", "debug_outline_top"}) do
+            for _, name in ipairs(debugOptions) do
                 if GetConVar("waterleveler_" .. name):GetBool() then return true; end
             end
             return false;
@@ -462,7 +463,7 @@ if CLIENT then
             baseToggle(self);
         end;
 
-        for _, name in ipairs({"debug_fill", "debug_outline", "debug_outline_top"}) do
+        for _, name in ipairs(debugOptions) do
             cvars.AddChangeCallback("waterleveler_" .. name, function() timer.Simple(0, function() if IsValid(debugForm) and debugActive() then debugForm:SetExpanded(true); end end); end, "waterleveler_debug_panel_" .. name);
         end
 
@@ -488,7 +489,7 @@ if CLIENT then
             RunConsoleCommand("waterleveler_underwater_warp", "1");
             RunConsoleCommand("waterleveler_envmap_strength", "0.2");
             RunConsoleCommand("waterleveler_envmap_contrast", "0.9");
-            for _, name in ipairs({"debug_fill", "debug_outline", "debug_outline_top"}) do
+            for _, name in ipairs(debugOptions) do
                 RunConsoleCommand("waterleveler_" .. name, "0");
             end
 
