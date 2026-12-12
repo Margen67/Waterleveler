@@ -493,6 +493,10 @@ if CLIENT then
                 GetConVar("waterleveler_" .. name):Revert();
             end
 
+            -- A server setting: like its checkbox, this only takes effect where the player may change it.
+            local removeAnyVar = GetConVar("waterleveler_debug_remove_any");
+            if removeAnyVar then RunConsoleCommand("waterleveler_debug_remove_any", removeAnyVar:GetDefault()); end
+
             all:SetValue(tonumber(defaults.sizex) or 128);
             liquid:ChooseOptionID(1);
             shape:ChooseOptionID(1);
