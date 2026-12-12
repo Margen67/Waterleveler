@@ -249,15 +249,15 @@ local function wrapLightmappedWater(m, base, bump)
 
             -- The frame index changes about 21 times a second; written only when it does.
             local step = math.floor(t * 21);
-            local base, bump = step % baseFrames, step % bumpFrames;
-            if base ~= lastBase and baseFrames > 1 then
-                lastBase = base;
-                wrapped:SetInt("$frame", base);
+            local baseFrame, bumpFrame = step % baseFrames, step % bumpFrames;
+            if baseFrame ~= lastBase and baseFrames > 1 then
+                lastBase = baseFrame;
+                wrapped:SetInt("$frame", baseFrame);
             end
 
-            if bump ~= lastBump and bumpFrames > 1 then
-                lastBump = bump;
-                wrapped:SetInt("$bumpframe", bump);
+            if bumpFrame ~= lastBump and bumpFrames > 1 then
+                lastBump = bumpFrame;
+                wrapped:SetInt("$bumpframe", bumpFrame);
             end
         end
     };
