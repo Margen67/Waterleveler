@@ -269,10 +269,7 @@ if CLIENT then
     local function bindDropdown(combo, convar, parse)
         local syncing = false;
         ---@diagnostic disable-next-line: inject-field
-        combo.OnSelect = function(_, _, _, data)
-            if not syncing then RunConsoleCommand(convar, data); end
-        end;
-
+        combo.OnSelect = function(_, _, _, data) if not syncing then RunConsoleCommand(convar, data); end end;
         cvars.AddChangeCallback(convar, function(_, _, value)
             if not IsValid(combo) then return; end
             value = parse(value);

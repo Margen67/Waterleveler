@@ -603,6 +603,7 @@ end
 -- The entry whose render state is set now; nil when it is not known (after a reset, a model
 -- drawn, ...), so a volume drawn right after one with the same entry skips setting it again.
 local lastFaceEntry;
+---@param entry table
 local function setFaceState(entry)
     if entry == lastFaceEntry then return; end
     lastFaceEntry = entry;
