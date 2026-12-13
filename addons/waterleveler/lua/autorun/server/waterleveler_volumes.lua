@@ -148,21 +148,13 @@ end
 -- A batch ends at batchSize volumes or when its hull points (12 bytes each) reach this many,
 -- so it stays well under the 64 KB net message limit.
 local batchPoints = 2000;
-local function pointCount(b)
-    local count = 0;
-    for _, points in ipairs(b.hulls or {}) do
-        count = count + #points;
-    end
-    return count;
-end
-
 local function sendAdded(ids, ply)
     local from = 1;
     while from <= #ids do
-        local to, points = from, pointCount(boxes[ids[from]]);
-        while to < #ids and to - from + 1 < batchSize and points + pointCount(boxes[ids[to + 1]]) <= batchPoints do
+        local to, points = from, boxes[ids[from]].points or 0;
+        while to < #ids and to - from + 1 < batchSize and points + (boxes[ids[to + 1]].points or 0) <= batchPoints do
             to = to + 1;
-            points = points + pointCount(boxes[ids[to]]);
+            points = points + (boxes[ids[to]].points or 0);
         end
 
         net.Start("wl_volumes");
@@ -400,6 +392,7 @@ function WLWater.SpawnHullGroup(ply, hulls, opts, caller)
         mins = mins,
         maxs = maxs,
         hulls = lists,
+        points = total, -- what the net message holds (see sendAdded)
         surface = {nx, ny, nz, d}
     }, opts);
 end

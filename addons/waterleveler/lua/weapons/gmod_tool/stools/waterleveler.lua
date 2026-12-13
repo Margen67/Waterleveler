@@ -364,7 +364,7 @@ if CLIENT then
 
         -- The shape: a full row like Liquid.
         local shapeRow, shape = comboRow("Shape");
-        local chosen = GetConVar("waterleveler_shape"):GetString();
+        local chosen = GetConVar("waterleveler_shape"):GetString():lower();
         for _, name in ipairs(WLWater.Shapes) do
             shape:AddChoice(WLWater.ShapeNames[name], name, name == chosen);
         end
@@ -412,7 +412,7 @@ if CLIENT then
         showWhen(numSlider("Current (Y)", "waterleveler_fluid_current_y", -maxCurrent, maxCurrent, 0), buoyant);
         showWhen(numSlider("Current (Z)", "waterleveler_fluid_current_z", -maxCurrent, maxCurrent, 0), buoyant);
         local liquidRow, liquid = comboRow("Liquid");
-        local isSlime = GetConVar("waterleveler_liquid"):GetString() == "slime";
+        local isSlime = WLWater.IsSlime(GetConVar("waterleveler_liquid"):GetString());
         liquid:AddChoice("Water", "water", not isSlime);
         liquid:AddChoice("Slime", "slime", isSlime);
         bindDropdown(liquid, "waterleveler_liquid", function(value) return WLWater.IsSlime(value) and "slime" or "water"; end);
