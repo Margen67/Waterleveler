@@ -262,6 +262,9 @@ if CLIENT then
     end
 
     -- Shows a convar's value in a dropdown whose options carry it as their data, however it was set.
+    ---@param combo DComboBox
+    ---@param convar string
+    ---@param parse fun(value: string): any
     local function follow(combo, convar, parse)
         cvars.AddChangeCallback(convar, function(_, _, value)
             if not IsValid(combo) then return; end
