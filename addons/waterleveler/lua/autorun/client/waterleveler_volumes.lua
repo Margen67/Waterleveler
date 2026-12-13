@@ -14,7 +14,6 @@
 -- Client half of the networked fluid entity (invisible; the volume is drawn below).
 scripted_ents.Register({
     Type = "anim",
-    Base = "base_anim",
     Draw = function() end
 }, "wl_fluid");
 
@@ -816,22 +815,16 @@ local noLights = {}; -- reused: SetLocalModelLights only reads it
 -- The Debug section of the tool menu (client-only settings). The debug colours are fixed:
 -- they ignore the colours a volume was made with.
 local debugFill = CreateClientConVar("waterleveler_debug_fill", "0", true, false, "Draw every water volume as a solid colour (blue water, green slime)", 0, 1);
-local debugOutline = CreateClientConVar("waterleveler_debug_outline", "0", true, false, "Draw an outline around every water volume", 0, 1);
-local debugOutlineTop = CreateClientConVar("waterleveler_debug_outline_top", "0", true, false, "The debug outline is drawn over everything else", 0, 1);
+-- 0 off, 1 always visible, 2 fades behind geometry, 3 hidden when blocked.
+local debugOutline = CreateClientConVar("waterleveler_debug_outline", "0", true, false, "Outline every water volume: 0 off, 1 always visible, 2 fade behind geometry, 3 hide when blocked", 0, 3);
 -- The debug settings are read for every volume of every frame: kept here, updated when they change.
 local debugOn = {
     fill = debugFill:GetBool(),
-    outline = debugOutline:GetBool(),
-    top = debugOutlineTop:GetBool()
+    outline = debugOutline:GetInt()
 };
 
-for key, convar in pairs({
-    fill = "waterleveler_debug_fill",
-    outline = "waterleveler_debug_outline",
-    top = "waterleveler_debug_outline_top"
-}) do
-    cvars.AddChangeCallback(convar, function(_, _, value) debugOn[key] = tobool(value); end, "waterleveler_debug_cache");
-end
+cvars.AddChangeCallback("waterleveler_debug_fill", function(_, _, value) debugOn.fill = tobool(value); end, "waterleveler_debug_cache");
+cvars.AddChangeCallback("waterleveler_debug_outline", function(_, _, value) debugOn.outline = math.floor(tonumber(value) or 0); end, "waterleveler_debug_cache");
 
 local debugColors = {
     water = {},
@@ -839,7 +832,7 @@ local debugColors = {
 };
 
 local function debugColor(liquid, alpha)
-    local byAlpha = debugColors[liquid == "slime" and "slime" or "water"];
+    local byAlpha = debugColors[liquid];
     local c = byAlpha[alpha];
     if not c then
         local r, g, b = WLWater.DebugColor(liquid, alpha == 255);
@@ -1146,34 +1139,15 @@ local function drawVolume(bx)
     local fill = dbgFill and debugColor(bx.liquid, WLWater.FillAlpha) or bx.solid and bx.color or nil;
     if fill or bx.material and bx.material ~= "" then drawFill(bx, fill); end
     if bx.persist then
-        if debugOn.outline then
+        local mode = debugOn.outline;
+        if mode > 0 then
             settleFaceState();
-            drawOutline(bx, debugColor(bx.liquid, 255), debugOn.top, true);
+            drawOutline(bx, debugColor(bx.liquid, 255), mode == 1, mode == 2);
         elseif bx.outline then
             settleFaceState();
             drawOutline(bx, bx.outlineColor, false);
         end
     end
-end
-
--- A material's "env_cubemap" is the cubemap the engine last bound for a model: it follows the
--- last thing drawn before the volume (the viewmodel after a shot, a translucent prop, ...), so
--- the reflection changed with whatever was on screen and where one looked. Drawing a model that
--- shows nothing at the volume's surface binds the map nearest to it, every time.
-local probe, probePos = nil, Vector();
-local function bindCubemap(bx)
-    local model = probe;
-    if not model or not IsValid(model) then
-        model = ClientsideModel("models/error.mdl");
-        if not model or not IsValid(model) then return; end
-        model:SetNoDraw(true);
-        model:SetMaterial("engine/occlusionproxy");
-        probe = model;
-    end
-
-    probePos.x, probePos.y, probePos.z = (bx.mins.x + bx.maxs.x) * 0.5, (bx.mins.y + bx.maxs.y) * 0.5, bx.maxs.z;
-    model:SetPos(probePos);
-    model:DrawModel();
 end
 
 drawFill = function(bx, fill)
@@ -1201,10 +1175,7 @@ drawFill = function(bx, fill)
         top.animate(now);
     end
 
-    -- Before the lighting below: drawing a model sets the engine's own.
     if top.directional then
-        bindCubemap(bx);
-        lastFaceEntry = nil; -- drawing a model may have changed the render state
         -- A bump map only shows under uneven light (a brush gets the map's lightmap): light
         -- from above, dimmer from the sides.
         render.ResetModelLighting(0.45, 0.45, 0.45);
@@ -1216,8 +1187,8 @@ drawFill = function(bx, fill)
         flatLit = false;
     elseif not (batching and flatLit) then
         render.ResetModelLighting(1, 1, 1); -- VertexLitGeneric materials: even, full light
-        -- Nothing changes it until the next directional volume (only drawing a model does), so
-        -- the volumes drawn after this one in the same pass can skip setting it again.
+        -- Nothing changes it until the next directional volume, so the volumes drawn after this
+        -- one in the same pass can skip setting it again.
         flatLit = true;
     end
 
@@ -1270,7 +1241,7 @@ drawFill = function(bx, fill)
         owner.sizeX, owner.sizeY, owner.sizeZ = sizeX, sizeY, sizeZ;
     end
 
-    local material = owner.material or "";
+    local material = owner.material;
     if fill then material = ""; end
     local built = owner.built;
     if not built or built.material ~= material or built.pack ~= pack or built.shapeKey ~= owner.shapeKey or built.faces ~= owner.faces or built.sizeX ~= sizeX or built.sizeY ~= sizeY or built.sizeZ ~= sizeZ then
@@ -1413,7 +1384,6 @@ end);
 -- nothing: the hook above does.
 scripted_ents.Register({
     Type = "anim",
-    Base = "base_anim",
     Draw = function() end,
 }, "wl_volume_draw");
 

@@ -41,7 +41,7 @@ TOOL.ClientConVar = {
 };
 
 local defaults = TOOL.ClientConVar; -- the menu's reset button needs them after TOOL is gone
-local debugOptions = {"debug_fill", "debug_outline", "debug_outline_top"};
+local debugOptions = {"debug_fill", "debug_outline"};
 local minSize, maxSize = 1, 32768;
 -- The material that means "no material: one translucent colour" (color_*).
 local solidMaterial = "Solid color";
@@ -188,7 +188,7 @@ function TOOL:LeftClick(trace)
     local mins, maxs = WLWater.Placement(trace, size, readOffset(get, size));
     local localPoints, _, _, _, _, _, localHulls = readShape(self:GetClientInfo("shape"), size, get("pitch"), get("yaw"), get("roll"));
     local opts = {
-        liquid = self:GetClientInfo("liquid"):lower() == "slime" and "slime" or "water",
+        liquid = self:GetClientInfo("liquid"), -- the spawn functions normalize it
         fluid = self:GetClientNumber("fluid", 1) ~= 0,
         fluidOptions = {
             damping = math.Clamp(self:GetClientNumber("fluid_damping", 0.01), 0, maxFluid),
@@ -244,6 +244,23 @@ end
 if CLIENT then
     local rowHeight = 20;
     local controlHeight = 22; -- the Liquid and Material rows
+    -- A full row: a label and a dropdown (not the form's label and control pair, which sizes the
+    -- control itself).
+    local function comboRow(text)
+        local row = vgui.Create("DPanel");
+        row:SetPaintBackground(false);
+        row:SetTall(controlHeight);
+        local label = vgui.Create("DLabel", row);
+        label:SetText(text);
+        label:SetDark(true);
+        label:Dock(LEFT);
+        label:SetWide(100);
+        local combo = vgui.Create("DComboBox", row);
+        combo:Dock(FILL);
+        combo:SetSortItems(false);
+        return row, combo;
+    end
+
     ---@param panel ControlPanel
     function TOOL.BuildCPanel(panel)
         local function numSlider(label, convar, min, max, decimals)
@@ -303,19 +320,8 @@ if CLIENT then
         end
 
         -- The shape: a full row like Liquid.
-        local shapeRow = vgui.Create("DPanel");
-        shapeRow:SetPaintBackground(false);
-        shapeRow:SetTall(controlHeight);
-        local shapeLabel = vgui.Create("DLabel", shapeRow);
-        shapeLabel:SetText("Shape");
-        shapeLabel:SetDark(true);
-        shapeLabel:Dock(LEFT);
-        shapeLabel:SetWide(100);
-        local shape = vgui.Create("DComboBox", shapeRow);
-        shape:Dock(FILL);
-        shape:SetSortItems(false);
-        local shapeNow = GetConVar("waterleveler_shape");
-        local chosen = shapeNow and shapeNow:GetString() or "box";
+        local shapeRow, shape = comboRow("Shape");
+        local chosen = GetConVar("waterleveler_shape"):GetString();
         for _, name in ipairs(WLWater.Shapes) do
             shape:AddChoice(WLWater.ShapeNames[name], name, name == chosen);
         end
@@ -364,20 +370,8 @@ if CLIENT then
         showWhen(numSlider("Current (X)", "waterleveler_fluid_currentx", -maxCurrent, maxCurrent, 0), buoyant);
         showWhen(numSlider("Current (Y)", "waterleveler_fluid_currenty", -maxCurrent, maxCurrent, 0), buoyant);
         showWhen(numSlider("Current (Z)", "waterleveler_fluid_currentz", -maxCurrent, maxCurrent, 0), buoyant);
-        -- A full row (not the form's label and control pair, which sizes the control itself).
-        local liquidRow = vgui.Create("DPanel");
-        liquidRow:SetPaintBackground(false);
-        liquidRow:SetTall(controlHeight);
-        local liquidLabel = vgui.Create("DLabel", liquidRow);
-        liquidLabel:SetText("Liquid");
-        liquidLabel:SetDark(true);
-        liquidLabel:Dock(LEFT);
-        liquidLabel:SetWide(100);
-        local liquid = vgui.Create("DComboBox", liquidRow);
-        liquid:Dock(FILL);
-        liquid:SetSortItems(false);
-        local current = GetConVar("waterleveler_liquid");
-        local isSlime = current and current:GetString() == "slime";
+        local liquidRow, liquid = comboRow("Liquid");
+        local isSlime = GetConVar("waterleveler_liquid"):GetString() == "slime";
         liquid:AddChoice("Water", "water", not isSlime);
         liquid:AddChoice("Slime", "slime", isSlime);
         ---@diagnostic disable-next-line: inject-field
@@ -473,10 +467,17 @@ if CLIENT then
         end
 
         debugForm:CheckBox("Draw every volume as a solid color", "waterleveler_debug_fill");
-        debugForm:CheckBox("Draw an outline around every volume", "waterleveler_debug_outline");
-        local overBox = debugForm:CheckBox("The outline draws over everything else", "waterleveler_debug_outline_top");
+        local outlineRow, debugOutline = comboRow("Outline");
+        local outlineNow = GetConVar("waterleveler_debug_outline"):GetInt();
+        for mode, name in ipairs({"Disabled", "Always visible", "Fade behind geometry", "Hide when blocked"}) do
+            debugOutline:AddChoice(name, mode - 1, mode - 1 == outlineNow);
+        end
+
+        ---@diagnostic disable-next-line: inject-field
+        debugOutline.OnSelect = function(_, _, _, data) RunConsoleCommand("waterleveler_debug_outline", data); end;
+        debugForm:AddItem(outlineRow);
         -- A server setting (replicated): changing it needs the server console (rcon on a dedicated server).
-        local removeAny = debugForm:CheckBox("Reload may remove volumes created by Lua too", "waterleveler_debug_remove_any");
+        local removeAny = debugForm:CheckBox("Reload can remove Lua-created volumes", "waterleveler_debug_remove_any");
         removeAny:SetTooltip("waterleveler_debug_remove_any: by default the tool only removes volumes it created");
         panel:AddItem(debugForm);
         local reset = panel:Button("Reset to defaults");
@@ -496,9 +497,10 @@ if CLIENT then
             -- A server setting: like its checkbox, this only takes effect where the player may change it.
             local removeAnyVar = GetConVar("waterleveler_debug_remove_any");
             if removeAnyVar then RunConsoleCommand("waterleveler_debug_remove_any", removeAnyVar:GetDefault()); end
-            all:SetValue(tonumber(defaults.sizex) or 128);
+            all:SetValue(tonumber(defaults.sizex));
             liquid:ChooseOptionID(1);
             shape:ChooseOptionID(1);
+            debugOutline:ChooseOptionID(1);
         end;
 
         for _, convar in ipairs({"material", "outline", "fluid"}) do
@@ -523,29 +525,17 @@ if CLIENT then
             local row = ctrl:GetParent();
             if IsValid(row) then row:DockPadding(10, 8, 10, 0); end
         end
-
-        -- The "over everything else" option only means something while the debug outline is on.
-        local function syncOverBox()
-            if not IsValid(debugForm) then return; end
-            local row = overBox:GetParent();
-            local target = IsValid(row) and row ~= debugForm and row or overBox;
-            target:SetVisible(flag("debug_outline"));
-            debugForm:InvalidateLayout(true);
-            refresh();
-        end
-
-        cvars.AddChangeCallback("waterleveler_debug_outline", function() timer.Simple(0, syncOverBox); end, "waterleveler_panel_debug_outline");
-        syncOverBox();
     end
 
     -- Preview: the volume drawn with the selected materials, plus an outline, where the player is looking.
     -- Handles are looked up once; a missing ConVar is retried on the next draw.
+    local shapeCache = {};
     local handles = {};
     local function handle(name)
         local cv = handles[name];
         if not cv then
             cv = GetConVar(name);
-            handles[name] = cv or nil;
+            handles[name] = cv;
         end
         return cv;
     end
@@ -571,7 +561,7 @@ if CLIENT then
         local used = ply:GetEntityInUse();
         if IsValid(used) and used ~= ply and used:GetClass() ~= "worldspawn" then return true; end
         local ent = tr.Entity;
-        if ent == nil or not IsValid(ent) then return false; end
+        if not IsValid(ent) then return false; end
         return ent.IsPlayerHolding ~= nil and ent:IsPlayerHolding();
     end
 
@@ -588,13 +578,22 @@ if CLIENT then
         local size = readSize(function(name) return convar("waterleveler_" .. name, 128); end);
         local mins, maxs = WLWater.Placement(tr, size, readOffset(function(name) return convar("waterleveler_" .. name, 0); end, size));
         -- A shape other than an upright box: its faces (around the origin) and the box around it.
+        -- Only the shape, size and angles decide them, so they are worked out again only when one
+        -- of those changes; the preview itself follows the aim point every frame.
         local shapeCvar = handle("waterleveler_shape");
-        local points, shapeKey, faces, hullMins, hullMaxs, shapeSurface, shapeHulls = readShape(shapeCvar and shapeCvar:GetString() or "box", size, convar("waterleveler_pitch", 0), convar("waterleveler_yaw", 0), convar("waterleveler_roll", 0));
+        local shapeName, pitch, yaw, roll = shapeCvar and shapeCvar:GetString() or "box", convar("waterleveler_pitch", 0), convar("waterleveler_yaw", 0), convar("waterleveler_roll", 0);
+        local c = shapeCache;
+        if c.shapeName ~= shapeName or c.sx ~= size.x or c.sy ~= size.y or c.sz ~= size.z or c.pitch ~= pitch or c.yaw ~= yaw or c.roll ~= roll then
+            c.shapeName, c.sx, c.sy, c.sz, c.pitch, c.yaw, c.roll = shapeName, size.x, size.y, size.z, pitch, yaw, roll;
+            c.points, c.key, c.faces, c.hullMins, c.hullMaxs, c.surface, c.hulls = readShape(shapeName, size, pitch, yaw, roll);
+            -- A hull is drawn like the box: its bottom starts ContactDepth up, and a group is drawn
+            -- without the joints between its hulls (the module cuts both).
+            if c.points and c.hullMins and type(c.faces) == "table" then c.faces = WLWater.GroupFaces(c.hulls or {c.points}, c.key, c.hulls and {} or c.faces, c.hullMins.z + WLWater.ContactDepth); end
+        end
+
+        local points, shapeKey, faces, hullMins, shapeSurface, shapeHulls = c.points, c.key, c.faces, c.hullMins, c.surface, c.hulls;
         local origin = (mins + maxs) * 0.5;
-        if points then mins, maxs = origin + hullMins, origin + hullMaxs; end
-        -- A hull is drawn like the box: its bottom starts ContactDepth up, and a group is drawn
-        -- without the joints between its hulls (the module cuts both).
-        if points and hullMins and type(faces) == "table" then faces = WLWater.GroupFaces(shapeHulls or {points}, shapeKey, shapeHulls and {} or faces, hullMins.z + WLWater.ContactDepth); end
+        if points then mins, maxs = origin + hullMins, origin + c.hullMaxs; end
         if WLWater.DrawVolume then
             local function str(name, default)
                 local cv = handle(name);

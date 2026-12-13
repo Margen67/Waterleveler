@@ -25,7 +25,7 @@ end
 lib.Core = core;
 --- true when the engine hooks are installed (volumes affect contents/traces).
 function lib.IsAvailable()
-    return core.IsContentsHooked() == true;
+    return core.IsContentsHooked();
 end
 
 --- Add a volume from two corner vectors (any order). `liquid` is "water" (default) or
