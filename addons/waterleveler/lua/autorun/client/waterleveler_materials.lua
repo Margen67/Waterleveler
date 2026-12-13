@@ -78,7 +78,8 @@ end
 --- always shown), then any other mounted game. `paths` are the search paths to look through.
 local function gamesToShow()
     local mounted = {};
-    for _, g in ipairs(engine.GetGames()) do
+    local engineGames = engine.GetGames();
+    for _, g in ipairs(engineGames) do
         if g.mounted and g.folder then mounted[g.folder] = g; end
     end
 

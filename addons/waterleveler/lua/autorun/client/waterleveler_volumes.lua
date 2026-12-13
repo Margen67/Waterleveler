@@ -825,7 +825,6 @@ local debugOn = {
 
 cvars.AddChangeCallback("waterleveler_debug_fill", function(_, _, value) debugOn.fill = tobool(value); end, "waterleveler_debug_cache");
 cvars.AddChangeCallback("waterleveler_debug_outline", function(_, _, value) debugOn.outline = math.floor(tonumber(value) or 0); end, "waterleveler_debug_cache");
-
 local debugColors = {
     water = {},
     slime = {}

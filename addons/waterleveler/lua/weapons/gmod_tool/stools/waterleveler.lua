@@ -497,7 +497,7 @@ if CLIENT then
             -- A server setting: like its checkbox, this only takes effect where the player may change it.
             local removeAnyVar = GetConVar("waterleveler_debug_remove_any");
             if removeAnyVar then RunConsoleCommand("waterleveler_debug_remove_any", removeAnyVar:GetDefault()); end
-            all:SetValue(tonumber(defaults.sizex));
+            all:SetValue(tonumber(defaults.sizex) or 128);
             liquid:ChooseOptionID(1);
             shape:ChooseOptionID(1);
             debugOutline:ChooseOptionID(1);
@@ -561,7 +561,7 @@ if CLIENT then
         local used = ply:GetEntityInUse();
         if IsValid(used) and used ~= ply and used:GetClass() ~= "worldspawn" then return true; end
         local ent = tr.Entity;
-        if not IsValid(ent) then return false; end
+        if ent == nil or not IsValid(ent) then return false; end
         return ent.IsPlayerHolding ~= nil and ent:IsPlayerHolding();
     end
 
@@ -585,10 +585,11 @@ if CLIENT then
         local c = shapeCache;
         if c.shapeName ~= shapeName or c.sx ~= size.x or c.sy ~= size.y or c.sz ~= size.z or c.pitch ~= pitch or c.yaw ~= yaw or c.roll ~= roll then
             c.shapeName, c.sx, c.sy, c.sz, c.pitch, c.yaw, c.roll = shapeName, size.x, size.y, size.z, pitch, yaw, roll;
-            c.points, c.key, c.faces, c.hullMins, c.hullMaxs, c.surface, c.hulls = readShape(shapeName, size, pitch, yaw, roll);
+            local points, key, faces, hullMins, hullMaxs, surface, hulls = readShape(shapeName, size, pitch, yaw, roll);
             -- A hull is drawn like the box: its bottom starts ContactDepth up, and a group is drawn
             -- without the joints between its hulls (the module cuts both).
-            if c.points and c.hullMins and type(c.faces) == "table" then c.faces = WLWater.GroupFaces(c.hulls or {c.points}, c.key, c.hulls and {} or c.faces, c.hullMins.z + WLWater.ContactDepth); end
+            if points and hullMins and type(faces) == "table" then faces = WLWater.GroupFaces(hulls or {points}, key, hulls and {} or faces, hullMins.z + WLWater.ContactDepth); end
+            c.points, c.key, c.faces, c.hullMins, c.hullMaxs, c.surface, c.hulls = points, key, faces, hullMins, hullMaxs, surface, hulls;
         end
 
         local points, shapeKey, faces, hullMins, shapeSurface, shapeHulls = c.points, c.key, c.faces, c.hullMins, c.surface, c.hulls;
