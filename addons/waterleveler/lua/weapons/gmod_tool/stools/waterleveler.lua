@@ -141,8 +141,8 @@ function TOOL:Reload(trace)
     if CLIENT then
         -- Only respond when something is in reach (the server removes it).
         if not WLWater or not WLWater.AnyInBox then return true; end
-        local size = readSize(function(name) return self:GetClientNumber(name, 0); end);
-        local mins, maxs = WLWater.Placement(trace, size, readOffset(function(name) return self:GetClientNumber(name, 0); end, size));
+        local size = readSize(function(name) return self:GetClientNumber(name); end);
+        local mins, maxs = WLWater.Placement(trace, size, readOffset(function(name) return self:GetClientNumber(name); end, size));
         return WLWater.AnyInBox(mins, maxs);
     end
 
@@ -158,7 +158,7 @@ function TOOL:Reload(trace)
     end
 
     local function get(name)
-        return self:GetClientNumber(name, 0);
+        return self:GetClientNumber(name);
     end
 
     local size = readSize(get);
@@ -181,7 +181,7 @@ function TOOL:LeftClick(trace)
     end
 
     local function get(name)
-        return self:GetClientNumber(name, 0);
+        return self:GetClientNumber(name);
     end
 
     local size = readSize(get);
@@ -192,17 +192,17 @@ function TOOL:LeftClick(trace)
         fluid = self:GetClientNumber("fluid", 1) ~= 0,
         fluidOptions = {
             damping = math.Clamp(self:GetClientNumber("fluid_damping", 0.01), 0, maxFluid),
-            torque = math.Clamp(self:GetClientNumber("fluid_torque", 0), 0, maxFluid),
-            viscosity = math.Clamp(self:GetClientNumber("fluid_viscosity", 0), 0, maxFluid),
-            aerodynamics = self:GetClientNumber("fluid_aero", 0) ~= 0,
-            currentx = math.Clamp(self:GetClientNumber("fluid_currentx", 0), -maxCurrent, maxCurrent),
-            currenty = math.Clamp(self:GetClientNumber("fluid_currenty", 0), -maxCurrent, maxCurrent),
-            currentz = math.Clamp(self:GetClientNumber("fluid_currentz", 0), -maxCurrent, maxCurrent),
+            torque = math.Clamp(self:GetClientNumber("fluid_torque"), 0, maxFluid),
+            viscosity = math.Clamp(self:GetClientNumber("fluid_viscosity"), 0, maxFluid),
+            aerodynamics = self:GetClientNumber("fluid_aero") ~= 0,
+            currentx = math.Clamp(self:GetClientNumber("fluid_currentx"), -maxCurrent, maxCurrent),
+            currenty = math.Clamp(self:GetClientNumber("fluid_currenty"), -maxCurrent, maxCurrent),
+            currentz = math.Clamp(self:GetClientNumber("fluid_currentz"), -maxCurrent, maxCurrent),
         },
         material = isSolid(self:GetClientInfo("material")) and "" or self:GetClientInfo("material"),
         solid = isSolid(self:GetClientInfo("material")),
         color = readColor(get, "color"),
-        outline = self:GetClientNumber("outline", 0) ~= 0,
+        outline = self:GetClientNumber("outline") ~= 0,
         outlineColor = readColor(get, "outline"),
     };
 
