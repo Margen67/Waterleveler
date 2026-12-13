@@ -896,7 +896,9 @@ local function buildOutlineMesh(dx, dy, dz, r, g, b, a)
     return m;
 end
 
-local function byT(l, m) return l[1] < m[1]; end
+local function byT(l, m)
+    return l[1] < m[1];
+end
 
 -- The edges of a hull, from the box's low corner. A group's faces are cut into pieces and
 -- meet along joints, so the outline is the boundary of what lies in each plane (edges that two
