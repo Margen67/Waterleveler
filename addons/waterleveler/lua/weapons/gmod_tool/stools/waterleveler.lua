@@ -65,9 +65,9 @@ if CLIENT then
         offset_y = {-maxSize, maxSize},
         offset_z = {-maxSize, maxSize},
         fluid = {0, 1},
-        fluid_damping = {0, maxFluid},
-        fluid_torque = {0, maxFluid},
-        fluid_viscosity = {0, maxFluid},
+        fluid_damping = {-maxFluid, maxFluid},
+        fluid_torque = {-maxFluid, maxFluid},
+        fluid_viscosity = {-maxFluid, maxFluid},
         fluid_aero = {0, 1},
         fluid_current_x = {-maxCurrent, maxCurrent},
         fluid_current_y = {-maxCurrent, maxCurrent},
@@ -194,9 +194,9 @@ function TOOL:LeftClick(trace)
         liquid = self:GetClientInfo("liquid"), -- the spawn functions normalize it
         fluid = self:GetClientNumber("fluid", 1) ~= 0,
         fluidOptions = {
-            damping = math.Clamp(self:GetClientNumber("fluid_damping", 0.01), 0, maxFluid),
-            torque = math.Clamp(self:GetClientNumber("fluid_torque"), 0, maxFluid),
-            viscosity = math.Clamp(self:GetClientNumber("fluid_viscosity"), 0, maxFluid),
+            damping = math.Clamp(self:GetClientNumber("fluid_damping", 0.01), -maxFluid, maxFluid),
+            torque = math.Clamp(self:GetClientNumber("fluid_torque"), -maxFluid, maxFluid),
+            viscosity = math.Clamp(self:GetClientNumber("fluid_viscosity"), -maxFluid, maxFluid),
             aerodynamics = self:GetClientNumber("fluid_aero") ~= 0,
             currentx = math.Clamp(self:GetClientNumber("fluid_current_x"), -maxCurrent, maxCurrent),
             currenty = math.Clamp(self:GetClientNumber("fluid_current_y"), -maxCurrent, maxCurrent),
@@ -404,9 +404,9 @@ if CLIENT then
             return flag("fluid");
         end
 
-        showWhen(numSlider("Damping (drag)", "waterleveler_fluid_damping", 0, maxFluid, 3), buoyant);
-        showWhen(numSlider("Torque factor", "waterleveler_fluid_torque", 0, maxFluid, 3), buoyant);
-        showWhen(numSlider("Viscosity factor", "waterleveler_fluid_viscosity", 0, maxFluid, 3), buoyant);
+        showWhen(numSlider("Damping (drag)", "waterleveler_fluid_damping", -maxFluid, maxFluid, 3), buoyant);
+        showWhen(numSlider("Torque factor", "waterleveler_fluid_torque", -maxFluid, maxFluid, 3), buoyant);
+        showWhen(numSlider("Viscosity factor", "waterleveler_fluid_viscosity", -maxFluid, maxFluid, 3), buoyant);
         showWhen(panel:CheckBox("Aerodynamic drag", "waterleveler_fluid_aero"), buoyant);
         showWhen(numSlider("Current (X)", "waterleveler_fluid_current_x", -maxCurrent, maxCurrent, 0), buoyant);
         showWhen(numSlider("Current (Y)", "waterleveler_fluid_current_y", -maxCurrent, maxCurrent, 0), buoyant);
