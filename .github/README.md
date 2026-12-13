@@ -111,7 +111,7 @@ A shape that is not convex is a group of hulls under one id: `AddHullGroup({poin
 
 | Option                         | Default | Notes                         |
 |--------------------------------|---------|-------------------------------|
-| `damping`                      | 0.01    | Drag                          |
+| `damping`                      | 0.01    | Drag (may be negative)        |
 | `torque`, `viscosity`          | 0       | Passed to vphysics unchanged  |
 | `aerodynamics`                 | false   | Aerodynamic drag              |
 | `currentx`, `currenty`, `currentz` | 0   | Flow in units per second      |
