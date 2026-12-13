@@ -128,11 +128,12 @@ fn polygon(points: &[[f64; 3]], normal: [f64; 3], dist: f64) -> Vec<[f32; 3]> {
     let mut corners: Vec<[f64; 3]> = Vec::new();
     for p in points {
         let on_plane = (dot(normal, *p) - dist).abs() <= ON_PLANE;
-        let repeat = corners.iter().any(|c| {
-            let gap = sub(*c, *p);
-            dot(gap, gap) < ON_PLANE * ON_PLANE
-        });
-        if on_plane && !repeat {
+        if on_plane
+            && !corners.iter().any(|c| {
+                let gap = sub(*c, *p);
+                dot(gap, gap) < ON_PLANE * ON_PLANE
+            })
+        {
             corners.push(*p);
         }
     }

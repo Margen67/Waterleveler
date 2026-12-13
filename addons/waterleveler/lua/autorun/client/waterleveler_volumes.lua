@@ -8,9 +8,6 @@
 -- volume as a solid colour and/or outlined (blue water, green slime), whatever it looks like.
 -- The engine side of the volumes on this client is the client module (waterlevelercore),
 -- loaded by autorun/client/waterleveler.lua.
--- The volume this entity draws.
----@class Entity
----@field WLBox table
 -- Client half of the networked fluid entity (invisible; the volume is drawn below).
 scripted_ents.Register({
     Type = "anim",
@@ -113,7 +110,6 @@ net.Receive("wl_volumes", function()
         end
 
         boxes, byId = {}, {};
-        drawDirty = true;
         if waterlevelercore then waterlevelercore.ClearVolumes(); end
     elseif mode == modeAdd then
         -- The module rebuilds its index once for the whole message, not once per volume.
@@ -144,7 +140,6 @@ net.Receive("wl_volumes", function()
         if waterlevelercore and b.moduleId then waterlevelercore.RemoveVolume(b.moduleId); end
         byId[b.id] = nil;
         table.RemoveByValue(boxes, b);
-        drawDirty = true;
     end
 end);
 
@@ -227,7 +222,6 @@ local function wrapLightmappedWater(m, base, bump)
         color = color_white,
         vcol = false,
         directional = true,
-        cull = true,
         info = {
             baseFrames = baseFrames,
             bumpFrames = bumpFrames
@@ -454,7 +448,6 @@ local function mat(name)
             end
         end
 
-        entry.cull = true; -- always culled; backfaces are added by emitFace unless the material is oneSided
         cache[name] = entry;
     end
     return entry;
@@ -559,14 +552,13 @@ local function emitQuad(a, b, c, d, uLen, vLen, cr, cg, cb, ca, outward)
     end
 end
 
--- A face is a quad, plus a second one facing the other way for culled materials
--- (their inside would otherwise be invisible).
+-- A face is a quad, plus a second one facing the other way (the volume is seen from inside as
+-- well), unless the material is oneSided.
 local function emitFace(entry, a, b, c, d, uLen, vLen, outward)
     local r, g, b2, a2 = 255, 255, 255, 255;
     if entry.vcol then r, g, b2, a2 = entry.color.r, entry.color.g, entry.color.b, entry.color.a; end
-    if not entry.cull then outward = nil; end
     emitQuad(a, b, c, d, uLen, vLen, r, g, b2, a2, outward);
-    if outward and not entry.oneSided then emitQuad(a, b, c, d, uLen, vLen, r, g, b2, a2, outward * -1); end
+    if not entry.oneSided then emitQuad(a, b, c, d, uLen, vLen, r, g, b2, a2, outward * -1); end
 end
 
 -- One triangle fan for a convex polygon (corners counter-clockwise seen from outside), with the
@@ -604,7 +596,6 @@ local function emitPolygon(entry, corners, outward)
     if math.abs(outward.x) >= math.abs(outward.y) and math.abs(outward.x) >= math.abs(outward.z) then ax = Vector(0, 1, 0); end
     local s = (ax - outward * ax:Dot(outward)):GetNormalized();
     local t = outward:Cross(s);
-    if not entry.cull then return emitFan(corners, s, t, outward, r, g, b, a, false); end
     emitFan(corners, s, t, outward, r, g, b, a, true);
     if not entry.oneSided then emitFan(corners, s, t, outward * -1, r, g, b, a, false); end
 end
@@ -616,7 +607,7 @@ local function setFaceState(entry)
     if entry == lastFaceEntry then return; end
     lastFaceEntry = entry;
     render.SetMaterial(entry.mat);
-    render.CullMode(entry.cull and MATERIAL_CULLMODE_CCW or MATERIAL_CULLMODE_NONE);
+    render.CullMode(MATERIAL_CULLMODE_CCW);
     local col = entry.color;
     if entry.vcol then
         -- Colour and alpha travel in the vertices.
@@ -644,7 +635,6 @@ local function oneSided(entry)
     local copy = oneSidedCache[entry];
     if not copy then
         copy = setmetatable({
-            cull = true,
             oneSided = true
         }, {
             __index = entry
@@ -789,24 +779,18 @@ end
 local function destroyBuilt(bx)
     if bx.lines then
         for _, lines in pairs(bx.lines) do
-            if lines.mesh and lines.mesh.Destroy then lines.mesh:Destroy(); end
+            if lines.mesh then lines.mesh:Destroy(); end
         end
 
         bx.lines = nil;
     end
 
     if bx.built then
-        for _, f in ipairs(bx.built.list) do
-            if f.mesh and f.mesh.Destroy then f.mesh:Destroy(); end
-        end
-
+        if bx.built.mesh then bx.built.mesh:Destroy(); end
         bx.built = nil;
     end
 end
 
--- Each volume is drawn by a client-side entity in the engine's translucent
--- sort, so it is ordered against splashes, sprites and shards by distance
--- like any other translucent thing (origin = the box centre).
 local preview = {}; -- the tool's preview volume: the mesh of its current size, around the origin
 local previewMatrix = Matrix(); -- reused: only its translation changes
 local previewCentre, previewMins, previewMaxs = Vector(), Vector(), Vector(); -- reused each frame
@@ -859,8 +843,7 @@ local function solidEntry(c)
         entry = {
             mat = solidMaterial,
             color = Color(c.r, c.g, c.b, c.a),
-            vcol = true,
-            cull = true
+            vcol = true
         };
 
         solidEntries[key] = entry;
@@ -1008,7 +991,7 @@ local function drawLines(bx, c, ignoreZ, slot)
 
     local lines = sets[slot];
     if not lines or lines.shapeKey ~= bx.shapeKey or lines.kx ~= kx or lines.ky ~= ky or lines.kz ~= kz or lines.r ~= r or lines.g ~= g or lines.b ~= b or lines.a ~= a then
-        if lines and lines.mesh and lines.mesh.Destroy then lines.mesh:Destroy(); end
+        if lines and lines.mesh then lines.mesh:Destroy(); end
         lines = {
             shapeKey = bx.shapeKey,
             kx = kx,
@@ -1065,36 +1048,25 @@ local function drawOutline(bx, c, over, ghost)
     end
 end
 
--- Neighbouring faces that share a material go into one mesh (one draw call). The faces stay in
--- the same order, so the surface still blends over the sides.
-local function buildMeshes(faces, primitive, emit, size)
-    local list, run, total = {}, nil, 0;
-    local function flush()
-        if not run then return; end
-        local m = Mesh(run[1].entry.mat);
-        mesh.Begin(m, primitive, total);
-        for _, f in ipairs(run) do
-            emit(f);
-        end
-
-        mesh.End();
-        list[#list + 1] = {
-            entry = run[1].entry,
-            mesh = m
-        };
-
-        run = nil;
-    end
-
+-- All the faces of a volume share one material entry, so they go into one mesh (one draw call),
+-- in order: the surface still blends over the sides. Each face is drawn twice (see emitFace)
+-- unless its material is oneSided. Returns the mesh and its entry, or nothing without faces.
+local function buildMesh(faces, primitive, emit, size)
+    local entry = faces[1] and faces[1].entry;
+    if not entry then return; end
+    local total = 0;
     for _, f in ipairs(faces) do
-        if run and run[1].entry ~= f.entry then flush(); end
-        if not run then run, total = {}, 0; end
-        run[#run + 1] = f;
-        total = total + size(f) * (f.entry.cull and not f.entry.oneSided and 2 or 1);
+        total = total + size(f) * (entry.oneSided and 1 or 2);
     end
 
-    flush();
-    return list;
+    local m = Mesh(entry.mat);
+    mesh.Begin(m, primitive, total);
+    for _, f in ipairs(faces) do
+        emit(f);
+    end
+
+    mesh.End();
+    return m, entry;
 end
 
 -- A box is quads (one each), a hull triangle fans.
@@ -1245,7 +1217,13 @@ drawFill = function(bx, fill)
     local built = owner.built;
     if not built or built.material ~= material or built.pack ~= pack or built.shapeKey ~= owner.shapeKey or built.faces ~= owner.faces or built.sizeX ~= sizeX or built.sizeY ~= sizeY or built.sizeZ ~= sizeZ then
         destroyBuilt(owner);
-        local list = owner.faces and buildMeshes(hullFaces(owner, top), MATERIAL_TRIANGLES, emitHullFace, fanTriangles) or buildMeshes(boxFaces(owner, top), MATERIAL_QUADS, emitBoxFace, oneQuad);
+        local m, entry;
+        if owner.faces then
+            m, entry = buildMesh(hullFaces(owner, top), MATERIAL_TRIANGLES, emitHullFace, fanTriangles);
+        else
+            m, entry = buildMesh(boxFaces(owner, top), MATERIAL_QUADS, emitBoxFace, oneQuad);
+        end
+
         built = {
             material = material,
             pack = pack,
@@ -1253,18 +1231,17 @@ drawFill = function(bx, fill)
             sizeX = sizeX,
             sizeY = sizeY,
             sizeZ = sizeZ,
-            list = list,
+            mesh = m,
+            entry = entry,
             faces = owner.faces
         };
 
         owner.built = built;
     end
 
-    local list = built.list;
-    for i = 1, #list do
-        local f = list[i];
-        setFaceState(f.entry);
-        f.mesh:Draw();
+    if built.mesh then
+        setFaceState(built.entry);
+        built.mesh:Draw();
     end
 
     if moved then cam.PopModelMatrix(); end
@@ -1395,8 +1372,6 @@ addVolumeEntity = function(bx)
     e:SetPos(centre);
     e:Spawn();
     bx.persist = true;
-    drawDirty = true;
-    e.WLBox = bx;
     e:SetRenderBounds(bx.mins - centre, bx.maxs - centre);
     bx.ent = e;
 end;

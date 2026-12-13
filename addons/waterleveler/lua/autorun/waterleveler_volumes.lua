@@ -37,7 +37,7 @@ WLWater = WLWater or {};
 WLWater.ContactDepth = 0.25;
 --- Whether `liquid` names slime (any other value is water).
 function WLWater.IsSlime(liquid)
-    return tostring(liquid or ""):lower() == "slime";
+    return tostring(liquid):lower() == "slime";
 end
 
 --- The colour of a liquid when it is drawn as a solid colour or outlined (also the Water Volume
