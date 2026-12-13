@@ -13,21 +13,21 @@ TOOL.ClientConVar = {
     pitch = "0", -- degrees: the shape is turned by pitch, yaw and roll like an Angle
     yaw = "0",
     roll = "0",
-    sizex = "128",
-    sizey = "128",
-    sizez = "128",
-    offsetx = "0",
-    offsety = "0",
-    offsetz = "0",
+    size_x = "128",
+    size_y = "128",
+    size_z = "128",
+    offset_x = "0",
+    offset_y = "0",
+    offset_z = "0",
     liquid = "water", -- "water" or "slime": the contents and the fluid's physics material
     fluid = "1",
     fluid_damping = "0.01",
     fluid_torque = "0",
     fluid_viscosity = "0",
     fluid_aero = "0",
-    fluid_currentx = "0",
-    fluid_currenty = "0",
-    fluid_currentz = "0",
+    fluid_current_x = "0",
+    fluid_current_y = "0",
+    fluid_current_z = "0",
     material = "nature/water_movingplane",
     color_r = "90", -- the liquid's colour: blue for water, green for slime (reset when the liquid changes)
     color_g = "190",
@@ -58,20 +58,20 @@ if CLIENT then
         pitch = {-180, 180},
         yaw = {-180, 180},
         roll = {-180, 180},
-        sizex = {minSize, maxSize},
-        sizey = {minSize, maxSize},
-        sizez = {minSize, maxSize},
-        offsetx = {-maxSize, maxSize},
-        offsety = {-maxSize, maxSize},
-        offsetz = {-maxSize, maxSize},
+        size_x = {minSize, maxSize},
+        size_y = {minSize, maxSize},
+        size_z = {minSize, maxSize},
+        offset_x = {-maxSize, maxSize},
+        offset_y = {-maxSize, maxSize},
+        offset_z = {-maxSize, maxSize},
         fluid = {0, 1},
         fluid_damping = {0, maxFluid},
         fluid_torque = {0, maxFluid},
         fluid_viscosity = {0, maxFluid},
         fluid_aero = {0, 1},
-        fluid_currentx = {-maxCurrent, maxCurrent},
-        fluid_currenty = {-maxCurrent, maxCurrent},
-        fluid_currentz = {-maxCurrent, maxCurrent},
+        fluid_current_x = {-maxCurrent, maxCurrent},
+        fluid_current_y = {-maxCurrent, maxCurrent},
+        fluid_current_z = {-maxCurrent, maxCurrent},
         color_r = {0, 255},
         color_g = {0, 255},
         color_b = {0, 255},
@@ -89,13 +89,13 @@ if CLIENT then
 end
 
 local function readSize(get)
-    return Vector(math.Clamp(get("sizex"), minSize, maxSize), math.Clamp(get("sizey"), minSize, maxSize), math.Clamp(get("sizez"), minSize, maxSize));
+    return Vector(math.Clamp(get("size_x"), minSize, maxSize), math.Clamp(get("size_y"), minSize, maxSize), math.Clamp(get("size_z"), minSize, maxSize));
 end
 
 -- The offset (a Vector) is limited, per axis, to the biggest dimension of the volume.
 local function readOffset(get, size)
     local max = math.max(size.x, size.y, size.z);
-    return Vector(math.Clamp(get("offsetx"), -max, max), math.Clamp(get("offsety"), -max, max), math.Clamp(get("offsetz"), -max, max));
+    return Vector(math.Clamp(get("offset_x"), -max, max), math.Clamp(get("offset_y"), -max, max), math.Clamp(get("offset_z"), -max, max));
 end
 
 -- The shape's points around the origin (nil for an axis-aligned box, which needs none), and
@@ -195,9 +195,9 @@ function TOOL:LeftClick(trace)
             torque = math.Clamp(self:GetClientNumber("fluid_torque"), 0, maxFluid),
             viscosity = math.Clamp(self:GetClientNumber("fluid_viscosity"), 0, maxFluid),
             aerodynamics = self:GetClientNumber("fluid_aero") ~= 0,
-            currentx = math.Clamp(self:GetClientNumber("fluid_currentx"), -maxCurrent, maxCurrent),
-            currenty = math.Clamp(self:GetClientNumber("fluid_currenty"), -maxCurrent, maxCurrent),
-            currentz = math.Clamp(self:GetClientNumber("fluid_currentz"), -maxCurrent, maxCurrent),
+            currentx = math.Clamp(self:GetClientNumber("fluid_current_x"), -maxCurrent, maxCurrent),
+            currenty = math.Clamp(self:GetClientNumber("fluid_current_y"), -maxCurrent, maxCurrent),
+            currentz = math.Clamp(self:GetClientNumber("fluid_current_z"), -maxCurrent, maxCurrent),
         },
         material = isSolid(self:GetClientInfo("material")) and "" or self:GetClientInfo("material"),
         solid = isSolid(self:GetClientInfo("material")),
@@ -261,6 +261,41 @@ if CLIENT then
         return row, combo;
     end
 
+    -- Shows a convar's value in a dropdown whose options carry it as their data, however it was set.
+    local function follow(combo, convar, parse)
+        cvars.AddChangeCallback(convar, function(_, _, value)
+            if not IsValid(combo) then return; end
+            value = parse(value);
+            if select(2, combo:GetSelected()) == value then return; end
+            local id = 1;
+            while combo:GetOptionData(id) ~= nil do
+                if combo:GetOptionData(id) == value then
+                    combo:ChooseOptionID(id);
+                    return;
+                end
+
+                id = id + 1;
+            end
+        end, convar .. "_dropdown");
+    end
+
+    -- The colours and the material follow the liquid: blue for water, green for slime.
+    cvars.AddChangeCallback("waterleveler_liquid", function(_, _, value)
+        local liquid = WLWater.IsSlime(value) and "slime" or "water";
+        local r, g, b = WLWater.LiquidColor(liquid);
+        -- A real material (not the solid colour) goes back to the liquid's own.
+        if not isSolid(GetConVar("waterleveler_material"):GetString()) then RunConsoleCommand("waterleveler_material", WLWater.DefaultMaterial(liquid)); end
+        for prefix, alpha in pairs({
+            color = WLWater.LiquidAlpha(liquid),
+            outline = 255
+        }) do
+            RunConsoleCommand("waterleveler_" .. prefix .. "_r", r);
+            RunConsoleCommand("waterleveler_" .. prefix .. "_g", g);
+            RunConsoleCommand("waterleveler_" .. prefix .. "_b", b);
+            RunConsoleCommand("waterleveler_" .. prefix .. "_a", alpha);
+        end
+    end, "waterleveler_liquid_colours");
+
     ---@param panel ControlPanel
     function TOOL.BuildCPanel(panel)
         local function numSlider(label, convar, min, max, decimals)
@@ -308,13 +343,13 @@ if CLIENT then
         local sliders = {};
         local offsets = {};
         local function updateOffsetRange()
-            local max = math.max(GetConVar("waterleveler_sizex"):GetFloat(), GetConVar("waterleveler_sizey"):GetFloat(), GetConVar("waterleveler_sizez"):GetFloat());
+            local max = math.max(GetConVar("waterleveler_size_x"):GetFloat(), GetConVar("waterleveler_size_y"):GetFloat(), GetConVar("waterleveler_size_z"):GetFloat());
             for axis, sl in pairs(offsets) do
                 if IsValid(sl) then
                     sl:SetMin(-max);
                     sl:SetMax(max);
-                    local cur = GetConVar("waterleveler_offset" .. axis):GetFloat();
-                    if math.abs(cur) > max then RunConsoleCommand("waterleveler_offset" .. axis, math.Clamp(cur, -max, max)); end
+                    local cur = GetConVar("waterleveler_offset_" .. axis):GetFloat();
+                    if math.abs(cur) > max then RunConsoleCommand("waterleveler_offset_" .. axis, math.Clamp(cur, -max, max)); end
                 end
             end
         end
@@ -328,22 +363,23 @@ if CLIENT then
 
         ---@diagnostic disable-next-line: inject-field
         shape.OnSelect = function(_, _, _, data) RunConsoleCommand("waterleveler_shape", data); end;
+        follow(shape, "waterleveler_shape", string.lower);
         panel:AddItem(shapeRow);
         -- Sets all three axes at once.
         local all = numSlider("All axes", "", minSize, maxSize, 0);
-        all:SetValue(math.max(GetConVar("waterleveler_sizex"):GetFloat(), GetConVar("waterleveler_sizey"):GetFloat(), GetConVar("waterleveler_sizez"):GetFloat()));
+        all:SetValue(math.max(GetConVar("waterleveler_size_x"):GetFloat(), GetConVar("waterleveler_size_y"):GetFloat(), GetConVar("waterleveler_size_z"):GetFloat()));
         ---@diagnostic disable-next-line: inject-field
         all.OnValueChanged = function(_, value)
             value = math.Round(value);
             for _, axis in ipairs({"x", "y", "z"}) do
-                if GetConVar("waterleveler_size" .. axis):GetInt() ~= value then RunConsoleCommand("waterleveler_size" .. axis, value); end
+                if GetConVar("waterleveler_size_" .. axis):GetInt() ~= value then RunConsoleCommand("waterleveler_size_" .. axis, value); end
             end
 
             timer.Simple(0, updateOffsetRange);
         end;
 
         for _, axis in ipairs({{"x", "Width (X)"}, {"y", "Length (Y)"}, {"z", "Height (Z)"}}) do
-            local sl = numSlider(axis[2], "waterleveler_size" .. axis[1], minSize, maxSize, 0);
+            local sl = numSlider(axis[2], "waterleveler_size_" .. axis[1], minSize, maxSize, 0);
             ---@diagnostic disable-next-line: inject-field
             sl.OnValueChanged = function() timer.Simple(0, updateOffsetRange); end;
             sliders[#sliders + 1] = sl;
@@ -351,7 +387,7 @@ if CLIENT then
 
         panel:ControlHelp("The muffled underwater explosion sound needs the blast to be more than 128 units below the surface.\nThe client looks up to 512 units.");
         for _, axis in ipairs({"x", "y", "z"}) do
-            offsets[axis] = numSlider("Offset (" .. axis:upper() .. ")", "waterleveler_offset" .. axis, -maxSize, maxSize, 0);
+            offsets[axis] = numSlider("Offset (" .. axis:upper() .. ")", "waterleveler_offset_" .. axis, -maxSize, maxSize, 0);
         end
 
         updateOffsetRange();
@@ -367,31 +403,16 @@ if CLIENT then
         showWhen(numSlider("Torque factor", "waterleveler_fluid_torque", 0, maxFluid, 3), buoyant);
         showWhen(numSlider("Viscosity factor", "waterleveler_fluid_viscosity", 0, maxFluid, 3), buoyant);
         showWhen(panel:CheckBox("Aerodynamic drag", "waterleveler_fluid_aero"), buoyant);
-        showWhen(numSlider("Current (X)", "waterleveler_fluid_currentx", -maxCurrent, maxCurrent, 0), buoyant);
-        showWhen(numSlider("Current (Y)", "waterleveler_fluid_currenty", -maxCurrent, maxCurrent, 0), buoyant);
-        showWhen(numSlider("Current (Z)", "waterleveler_fluid_currentz", -maxCurrent, maxCurrent, 0), buoyant);
+        showWhen(numSlider("Current (X)", "waterleveler_fluid_current_x", -maxCurrent, maxCurrent, 0), buoyant);
+        showWhen(numSlider("Current (Y)", "waterleveler_fluid_current_y", -maxCurrent, maxCurrent, 0), buoyant);
+        showWhen(numSlider("Current (Z)", "waterleveler_fluid_current_z", -maxCurrent, maxCurrent, 0), buoyant);
         local liquidRow, liquid = comboRow("Liquid");
         local isSlime = GetConVar("waterleveler_liquid"):GetString() == "slime";
         liquid:AddChoice("Water", "water", not isSlime);
         liquid:AddChoice("Slime", "slime", isSlime);
         ---@diagnostic disable-next-line: inject-field
-        liquid.OnSelect = function(_, _, _, data)
-            RunConsoleCommand("waterleveler_liquid", data);
-            -- The colours follow the liquid: blue for water, green for slime.
-            local r, g, b = WLWater.LiquidColor(data);
-            -- A real material (not the solid colour) goes back to the liquid's own.
-            if not isSolid(GetConVar("waterleveler_material"):GetString()) then RunConsoleCommand("waterleveler_material", WLWater.DefaultMaterial(data)); end
-            for prefix, alpha in pairs({
-                color = WLWater.LiquidAlpha(data),
-                outline = 255
-            }) do
-                RunConsoleCommand("waterleveler_" .. prefix .. "_r", r);
-                RunConsoleCommand("waterleveler_" .. prefix .. "_g", g);
-                RunConsoleCommand("waterleveler_" .. prefix .. "_b", b);
-                RunConsoleCommand("waterleveler_" .. prefix .. "_a", alpha);
-            end
-        end;
-
+        liquid.OnSelect = function(_, _, _, data) RunConsoleCommand("waterleveler_liquid", data); end;
+        follow(liquid, "waterleveler_liquid", function(value) return WLWater.IsSlime(value) and "slime" or "water"; end);
         panel:AddItem(liquidRow);
         -- Material: a text entry and a button for the window with the materials of every game.
         -- One full row (not the form's label and control pair, which sizes the control itself).
@@ -475,6 +496,7 @@ if CLIENT then
 
         ---@diagnostic disable-next-line: inject-field
         debugOutline.OnSelect = function(_, _, _, data) RunConsoleCommand("waterleveler_debug_outline", data); end;
+        follow(debugOutline, "waterleveler_debug_outline", tonumber);
         debugForm:AddItem(outlineRow);
         -- A server setting (replicated): changing it needs the server console (rcon on a dedicated server).
         local removeAny = debugForm:CheckBox("Reload can remove Lua-created volumes", "waterleveler_debug_remove_any");
@@ -497,7 +519,7 @@ if CLIENT then
             -- A server setting: like its checkbox, this only takes effect where the player may change it.
             local removeAnyVar = GetConVar("waterleveler_debug_remove_any");
             if removeAnyVar then RunConsoleCommand("waterleveler_debug_remove_any", removeAnyVar:GetDefault()); end
-            all:SetValue(tonumber(defaults.sizex) or 128);
+            all:SetValue(tonumber(defaults.size_x) or 128);
             liquid:ChooseOptionID(1);
             shape:ChooseOptionID(1);
             debugOutline:ChooseOptionID(1);
@@ -525,6 +547,8 @@ if CLIENT then
             local row = ctrl:GetParent();
             if IsValid(row) then row:DockPadding(10, 8, 10, 0); end
         end
+
+        refresh();
     end
 
     -- Preview: the volume drawn with the selected materials, plus an outline, where the player is looking.
