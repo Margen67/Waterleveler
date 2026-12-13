@@ -187,7 +187,10 @@ function TOOL:LeftClick(trace)
     local size = readSize(get);
     local mins, maxs = WLWater.Placement(trace, size, readOffset(get, size));
     local localPoints, _, _, _, _, _, localHulls = readShape(self:GetClientInfo("shape"), size, get("pitch"), get("yaw"), get("roll"));
+    local material = self:GetClientInfo("material");
+    local solid = isSolid(material);
     local opts = {
+        tool = true,
         liquid = self:GetClientInfo("liquid"), -- the spawn functions normalize it
         fluid = self:GetClientNumber("fluid", 1) ~= 0,
         fluidOptions = {
@@ -199,8 +202,8 @@ function TOOL:LeftClick(trace)
             currenty = math.Clamp(self:GetClientNumber("fluid_current_y"), -maxCurrent, maxCurrent),
             currentz = math.Clamp(self:GetClientNumber("fluid_current_z"), -maxCurrent, maxCurrent),
         },
-        material = isSolid(self:GetClientInfo("material")) and "" or self:GetClientInfo("material"),
-        solid = isSolid(self:GetClientInfo("material")),
+        material = solid and "" or material,
+        solid = solid,
         color = readColor(get, "color"),
         outline = self:GetClientNumber("outline") ~= 0,
         outlineColor = readColor(get, "outline"),
@@ -218,7 +221,6 @@ function TOOL:LeftClick(trace)
             end
         end
 
-        opts.tool = true;
         id, err = WLWater.SpawnHullGroup(ply, hulls, opts);
     elseif localPoints then
         local centre = (mins + maxs) * 0.5;
@@ -227,10 +229,8 @@ function TOOL:LeftClick(trace)
             points[i] = p + centre;
         end
 
-        opts.tool = true;
         id, err = WLWater.SpawnHull(ply, points, opts);
     else
-        opts.tool = true;
         id, err = WLWater.Spawn(ply, mins, maxs, opts);
     end
 
@@ -261,11 +261,18 @@ if CLIENT then
         return row, combo;
     end
 
-    -- Shows a convar's value in a dropdown whose options carry it as their data, however it was set.
+    -- Ties a dropdown, whose options carry the convar's values as their data, to the convar:
+    -- picking an option sets it, and setting it any other way picks the option.
     ---@param combo DComboBox
     ---@param convar string
     ---@param parse fun(value: string): any
-    local function follow(combo, convar, parse)
+    local function bindDropdown(combo, convar, parse)
+        local syncing = false;
+        ---@diagnostic disable-next-line: inject-field
+        combo.OnSelect = function(_, _, _, data)
+            if not syncing then RunConsoleCommand(convar, data); end
+        end;
+
         cvars.AddChangeCallback(convar, function(_, _, value)
             if not IsValid(combo) then return; end
             value = parse(value);
@@ -273,7 +280,9 @@ if CLIENT then
             local id = 1;
             while combo:GetOptionData(id) ~= nil do
                 if combo:GetOptionData(id) == value then
+                    syncing = true;
                     combo:ChooseOptionID(id);
+                    syncing = false;
                     return;
                 end
 
@@ -343,7 +352,6 @@ if CLIENT then
             return mixer;
         end
 
-        local sliders = {};
         local offsets = {};
         local function updateOffsetRange()
             local max = math.max(GetConVar("waterleveler_size_x"):GetFloat(), GetConVar("waterleveler_size_y"):GetFloat(), GetConVar("waterleveler_size_z"):GetFloat());
@@ -364,9 +372,7 @@ if CLIENT then
             shape:AddChoice(WLWater.ShapeNames[name], name, name == chosen);
         end
 
-        ---@diagnostic disable-next-line: inject-field
-        shape.OnSelect = function(_, _, _, data) RunConsoleCommand("waterleveler_shape", data); end;
-        follow(shape, "waterleveler_shape", string.lower);
+        bindDropdown(shape, "waterleveler_shape", string.lower);
         panel:AddItem(shapeRow);
         -- Sets all three axes at once.
         local all = numSlider("All axes", "", minSize, maxSize, 0);
@@ -385,7 +391,6 @@ if CLIENT then
             local sl = numSlider(axis[2], "waterleveler_size_" .. axis[1], minSize, maxSize, 0);
             ---@diagnostic disable-next-line: inject-field
             sl.OnValueChanged = function() timer.Simple(0, updateOffsetRange); end;
-            sliders[#sliders + 1] = sl;
         end
 
         panel:ControlHelp("The muffled underwater explosion sound needs the blast to be more than 128 units below the surface.\nThe client looks up to 512 units.");
@@ -413,9 +418,7 @@ if CLIENT then
         local isSlime = GetConVar("waterleveler_liquid"):GetString() == "slime";
         liquid:AddChoice("Water", "water", not isSlime);
         liquid:AddChoice("Slime", "slime", isSlime);
-        ---@diagnostic disable-next-line: inject-field
-        liquid.OnSelect = function(_, _, _, data) RunConsoleCommand("waterleveler_liquid", data); end;
-        follow(liquid, "waterleveler_liquid", function(value) return WLWater.IsSlime(value) and "slime" or "water"; end);
+        bindDropdown(liquid, "waterleveler_liquid", function(value) return WLWater.IsSlime(value) and "slime" or "water"; end);
         panel:AddItem(liquidRow);
         -- Material: a text entry and a button for the window with the materials of every game.
         -- One full row (not the form's label and control pair, which sizes the control itself).
@@ -497,9 +500,7 @@ if CLIENT then
             debugOutline:AddChoice(name, mode - 1, mode - 1 == outlineNow);
         end
 
-        ---@diagnostic disable-next-line: inject-field
-        debugOutline.OnSelect = function(_, _, _, data) RunConsoleCommand("waterleveler_debug_outline", data); end;
-        follow(debugOutline, "waterleveler_debug_outline", tonumber);
+        bindDropdown(debugOutline, "waterleveler_debug_outline", tonumber);
         debugForm:AddItem(outlineRow);
         -- A server setting (replicated): changing it needs the server console (rcon on a dedicated server).
         local removeAny = debugForm:CheckBox("Reload can remove Lua-created volumes", "waterleveler_debug_remove_any");
@@ -523,9 +524,6 @@ if CLIENT then
             local removeAnyVar = GetConVar("waterleveler_debug_remove_any");
             if removeAnyVar then RunConsoleCommand("waterleveler_debug_remove_any", removeAnyVar:GetDefault()); end
             all:SetValue(tonumber(defaults.size_x) or 128);
-            liquid:ChooseOptionID(1);
-            shape:ChooseOptionID(1);
-            debugOutline:ChooseOptionID(1);
         end;
 
         for _, convar in ipairs({"material", "outline", "fluid"}) do
@@ -561,7 +559,7 @@ if CLIENT then
     local function handle(name)
         local cv = handles[name];
         if not cv then
-            cv = GetConVar(name);
+            cv = GetConVar("waterleveler_" .. name);
             handles[name] = cv;
         end
         return cv;
@@ -572,7 +570,21 @@ if CLIENT then
         return cv and cv:GetFloat() or default;
     end
 
+    -- Hooks that run every frame: no closures or tables are made in them.
+    local function sizeConvar(name)
+        return convar(name, 128);
+    end
+
+    local function offsetConvar(name)
+        return convar(name, 0);
+    end
+
     local previewFill, previewOutline = Color(0, 0, 0), Color(0, 0, 0); -- reused each draw
+    local previewVolume = {
+        color = previewFill
+    };
+
+    local lastMaterial, lastSolid; -- isSolid of the last material seen
     -- The preview is hidden while the toolgun is being drawn or holstered, and while a prop is held.
     local function toolgunBusy(ply)
         local vm = ply:GetViewModel(0);
@@ -602,13 +614,13 @@ if CLIENT then
         if not WLWater or toolgunBusy(ply) then return; end
         local tr = ply:GetEyeTrace();
         if not tr.Hit or holdingProp(ply, tr) then return; end
-        local size = readSize(function(name) return convar("waterleveler_" .. name, 128); end);
-        local mins, maxs = WLWater.Placement(tr, size, readOffset(function(name) return convar("waterleveler_" .. name, 0); end, size));
+        local size = readSize(sizeConvar);
+        local mins, maxs = WLWater.Placement(tr, size, readOffset(offsetConvar, size));
         -- A shape other than an upright box: its faces (around the origin) and the box around it.
         -- Only the shape, size and angles decide them, so they are worked out again only when one
         -- of those changes; the preview itself follows the aim point every frame.
-        local shapeCvar = handle("waterleveler_shape");
-        local shapeName, pitch, yaw, roll = shapeCvar and shapeCvar:GetString() or "box", convar("waterleveler_pitch", 0), convar("waterleveler_yaw", 0), convar("waterleveler_roll", 0);
+        local shapeCvar = handle("shape");
+        local shapeName, pitch, yaw, roll = shapeCvar and shapeCvar:GetString() or "box", convar("pitch", 0), convar("yaw", 0), convar("roll", 0);
         local c = shapeCache;
         if c.shapeName ~= shapeName or c.sx ~= size.x or c.sy ~= size.y or c.sz ~= size.z or c.pitch ~= pitch or c.yaw ~= yaw or c.roll ~= roll then
             c.shapeName, c.sx, c.sy, c.sz, c.pitch, c.yaw, c.roll = shapeName, size.x, size.y, size.z, pitch, yaw, roll;
@@ -623,31 +635,20 @@ if CLIENT then
         local origin = (mins + maxs) * 0.5;
         if points then mins, maxs = origin + hullMins, origin + c.hullMaxs; end
         if WLWater.DrawVolume then
-            local function str(name, default)
-                local cv = handle(name);
-                return cv and cv:GetString() or default;
-            end
-
-            previewFill.r, previewFill.g, previewFill.b, previewFill.a = convar("waterleveler_color_r", 90), convar("waterleveler_color_g", 190), convar("waterleveler_color_b", 255), convar("waterleveler_color_a", 110);
-            local material = str("waterleveler_material", "");
-            local solid = isSolid(material);
-            WLWater.DrawVolume({
-                mins = mins,
-                maxs = maxs,
-                material = solid and "" or material,
-                solid = solid,
-                color = previewFill,
-                faces = points and faces or nil,
-                grouped = shapeHulls ~= nil,
-                surface = points and shapeSurface or nil,
-                origin = origin,
-                shapeKey = shapeKey,
-            });
+            previewFill.r, previewFill.g, previewFill.b, previewFill.a = convar("color_r", 90), convar("color_g", 190), convar("color_b", 255), convar("color_a", 110);
+            local materialCvar = handle("material");
+            local material = materialCvar and materialCvar:GetString() or "";
+            if material ~= lastMaterial then lastMaterial, lastSolid = material, isSolid(material); end
+            local v = previewVolume;
+            v.mins, v.maxs, v.origin, v.shapeKey = mins, maxs, origin, shapeKey;
+            v.material, v.solid = lastSolid and "" or material, lastSolid;
+            v.faces, v.grouped, v.surface = points and faces or nil, shapeHulls ~= nil, points and shapeSurface or nil;
+            WLWater.DrawVolume(v);
         end
 
         -- The guide outline uses the outline color picker's color: hidden by whatever is in front of
         -- it, with a fainter copy (a quarter of the opacity) showing through everything.
-        previewOutline.r, previewOutline.g, previewOutline.b, previewOutline.a = convar("waterleveler_outline_r", 90), convar("waterleveler_outline_g", 190), convar("waterleveler_outline_b", 255), convar("waterleveler_outline_a", 255);
+        previewOutline.r, previewOutline.g, previewOutline.b, previewOutline.a = convar("outline_r", 90), convar("outline_g", 190), convar("outline_b", 255), convar("outline_a", 255);
         if WLWater.DrawOutline then WLWater.DrawOutline(mins, maxs, previewOutline, points and faces or nil, hullMins, shapeKey); end
     end);
 end

@@ -242,7 +242,6 @@ function WLWater.OpenMaterialPicker(current, onPick)
         onPick(value);
     end
 
-    local addRows;
     local function more(upTo)
         local last = math.min(math.max(shown + pageSize, upTo or 0), #entries);
         for i = shown + 1, last do
@@ -307,12 +306,11 @@ function WLWater.OpenMaterialPicker(current, onPick)
             button:SetTall(24);
             button:SetText(("Show more (%d of %d)"):format(shown, #entries));
             ---@diagnostic disable-next-line: inject-field
-            button.DoClick = function() addRows(); end;
+            button.DoClick = function() more(); end;
             state.moreButton = button;
         end
     end
 
-    addRows = more;
     local function indexOfSelected()
         for i, entry in ipairs(entries) do
             if entry.value:lower() == state.selected:lower() then return i; end

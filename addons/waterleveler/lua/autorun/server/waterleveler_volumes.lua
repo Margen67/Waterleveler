@@ -357,7 +357,8 @@ function WLWater.SpawnHull(ply, points, opts)
 end
 
 --- Create a volume that is not convex: a group of convex hulls (a table of tables of Vectors,
---- each as for WLWater.SpawnHull; at most 32 hulls) under one id, like an L made of two boxes.
+--- each as for WLWater.SpawnHull; at most 32 hulls and 2000 points in all, which is what fits in
+--- one net message) under one id, like an L made of two boxes.
 --- The hulls may touch or overlap. The volume is wherever any of them is; the joints between
 --- them are not drawn; each gets its own buoyancy. The undo entry and the cleanup remove all of
 --- them together. `ply` and `opts` as WLWater.Spawn. Returns the volume id, or nil, err.
@@ -368,8 +369,11 @@ function WLWater.SpawnHullGroup(ply, hulls, opts, caller)
     if not istable(hulls) or #hulls == 0 then return nil, caller .. " needs a table of tables of Vectors"; end
     local flats, lists = {}, {};
     local mins, maxs;
+    local total = 0;
     for h, points in ipairs(hulls) do
         if not istable(points) then return nil, caller .. " needs a table of Vectors"; end
+        total = total + #points;
+        if total > batchPoints then return nil, caller .. " takes at most " .. batchPoints .. " points in all"; end
         local flat, list = {}, {};
         for i, p in ipairs(points) do
             if not isvector(p) then return nil, caller .. " points must be Vectors"; end

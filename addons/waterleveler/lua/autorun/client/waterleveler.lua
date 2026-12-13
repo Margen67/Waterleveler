@@ -105,7 +105,8 @@ hook.Add("PopulateContent", "waterleveler_material_menu", wrapMaterialContentTyp
 local groupFacesKey, groupFacesList;
 --- The outer faces of a hull or a group of hulls (a list of lists of Vectors) for the preview: the
 --- client module cuts away the parts inside other hulls. Without the module, or for a hull it refuses,
---- `fallback` (every face of every hull, with the joints) is given. Reused while `key` is.
+--- `fallback` is given as it is (the tool passes a hull's own faces, and an empty list for a group).
+--- Reused while `key` is.
 ---@param hulls Vector[][]
 ---@param key string
 ---@param fallback Vector[][]
