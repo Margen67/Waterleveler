@@ -20,7 +20,6 @@ util.AddNetworkString("wl_volumes");
 do
     local fluidEnt = {};
     fluidEnt.Type = "anim";
-    fluidEnt.Base = "base_anim";
     function fluidEnt:Initialize()
         -- A model (never drawn) is required: PhysicsInitBox raises a Lua error without one.
         self:SetModel("models/hunter/blocks/cube025x025x025.mdl");
@@ -72,9 +71,6 @@ do
     -- The controller must go before its physics object does.
     fluidEnt.PhysgunDisabled = true;
     fluidEnt.DoNotDuplicate = true;
-    function fluidEnt:OnTakeDamage()
-    end
-
     function fluidEnt:OnRemove()
         if self.WLFluid then waterleveler.DetachFluid(self.WLFluid); end
         -- The other pieces of a hull with several surfaces go with the first.
@@ -207,7 +203,7 @@ end
 
 -- Debug: let the tool remove volumes that other Lua created too (replicated: the tool's
 -- client side asks it as well).
-local removeAny = CreateConVar("waterleveler_debug_remove_any", "0", bit.bor(FCVAR_REPLICATED, FCVAR_NOTIFY), "Debug: the Water Volume tool may remove volumes created by Lua code, not only its own", 0, 1);
+local removeAny = CreateConVar("waterleveler_debug_remove_any", "0", FCVAR_REPLICATED, "Debug: the Water Volume tool may remove volumes created by Lua code, not only its own", 0, 1);
 --- Removes every volume the tool made whose box touches the box mins..maxs (volumes created
 --- by other Lua code are skipped unless waterleveler_debug_remove_any is 1). Returns how many went.
 function WLWater.RemoveInBox(mins, maxs)

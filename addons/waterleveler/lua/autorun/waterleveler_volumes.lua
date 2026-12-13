@@ -250,7 +250,7 @@ function WLWater.ShapeHull(shape, size, pitch, yaw, roll)
         end
     end
 
-    local group = groupBoxes[shape] and hulls or nil;
+    local group = groupBoxes[shape] and hulls;
     lastShape = {
         key = key,
         points = points,

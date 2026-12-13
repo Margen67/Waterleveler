@@ -35,11 +35,11 @@ local function scanOf(pathId)
 
             local files, dirs = file.Find(dir .. "/*", pathId);
             local prefix = dir == "materials" and "" or dir:sub(11) .. "/"; -- after "materials/"
-            for _, f in ipairs(files or {}) do
+            for _, f in ipairs(files) do
                 if f:sub(-4):lower() == ".vmt" then scan.names[#scan.names + 1] = prefix .. f:sub(1, -5); end
             end
 
-            for _, d in ipairs(dirs or {}) do
+            for _, d in ipairs(dirs) do
                 scan.pending[#scan.pending + 1] = dir .. "/" .. d;
             end
         end
@@ -78,8 +78,7 @@ end
 --- always shown), then any other mounted game. `paths` are the search paths to look through.
 local function gamesToShow()
     local mounted = {};
-    local engineGames = engine.GetGames() or {};
-    for _, g in ipairs(engineGames) do
+    for _, g in ipairs(engine.GetGames()) do
         if g.mounted and g.folder then mounted[g.folder] = g; end
     end
 
