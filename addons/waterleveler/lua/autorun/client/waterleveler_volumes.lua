@@ -15,7 +15,6 @@
 scripted_ents.Register({
     Type = "anim",
     Base = "base_anim",
-    Spawnable = false,
     Draw = function() end
 }, "wl_fluid");
 
@@ -290,7 +289,7 @@ local function wrapGeneric(m)
         local frames = tex:GetNumAnimationFrames();
         local sv = scaled and m:GetVector("$texscale") or Vector(1, 1, 0);
         local scrollX, scrollY = math.cos(math.rad(45)) * 0.025, math.sin(math.rad(45)) * 0.025;
-        local scrollMatrix, scrollScale, scrollMove = Matrix(), Vector(sv.x, sv.y, 1), Vector(0, 0, 0);
+        local scrollMatrix, scrollScale, scrollMove = Matrix(), Vector(sv.x, sv.y, 1), Vector();
         scrollMatrix:SetScale(scrollScale);
         local lastFrame;
         animate = function(t)
@@ -344,7 +343,7 @@ local function mat(name)
             };
         else
             -- GetShader() reports the DX level too ("Refract_DX90", "Water_DX90").
-            local shader = (m:GetShader() or ""):lower():gsub("_dx%d+$", "");
+            local shader = m:GetShader():lower():gsub("_dx%d+$", "");
             -- Texture parameters are read as strings: GetTexture() warns
             -- ("not a texture value") for vars a shader does not declare.
             local nm, dudv = m:GetString("$normalmap"), m:GetString("$dudvmap");
@@ -897,6 +896,8 @@ local function buildOutlineMesh(dx, dy, dz, r, g, b, a)
     return m;
 end
 
+local function byT(l, m) return l[1] < m[1]; end
+
 -- The edges of a hull, from the box's low corner. A group's faces are cut into pieces and
 -- meet along joints, so the outline is the boundary of what lies in each plane (edges that two
 -- coplanar pieces share cancel out, whether or not the pieces' corners line up), and an edge
@@ -966,7 +967,7 @@ local function buildHullOutlineMesh(bx, r, g, b, a)
                     if t > 0.001 and t < 0.999 and (p + along * t):DistToSqr(c) < 0.0004 then cuts[#cuts + 1] = {t, c}; end
                 end
 
-                table.sort(cuts, function(l, m) return l[1] < m[1]; end);
+                if #cuts > 1 then table.sort(cuts, byT); end
                 local from = p;
                 for _, cut in ipairs(cuts) do
                     add(from, cut[2]);
@@ -1161,7 +1162,7 @@ local probe, probePos = nil, Vector();
 local function bindCubemap(bx)
     local model = probe;
     if not model or not IsValid(model) then
-        model = ClientsideModel("models/error.mdl", RENDERGROUP_OTHER);
+        model = ClientsideModel("models/error.mdl");
         if not model or not IsValid(model) then return; end
         model:SetNoDraw(true);
         model:SetMaterial("engine/occlusionproxy");
@@ -1374,8 +1375,7 @@ hook.Add("PreDrawTranslucentRenderables", "wl_volumes_draw", function(depth, sky
                 -- Behind the view, or beside it outside the cone around it: nothing to draw.
                 local along = dx * fx + dy * fy + dz * fz;
                 local distSqr = dx * dx + dy * dy + dz * dz;
-                local reach = along * tanR + radius * secR;
-                if along > -radius and (along <= 0 or distSqr - along * along <= reach * reach) then
+                if along > -radius and (along <= 0 or distSqr - along * along <= (along * tanR + radius * secR) ^ 2) then
                     count = count + 1;
                     local entry = drawOrder[count];
                     if not entry then
@@ -1412,7 +1412,6 @@ end);
 scripted_ents.Register({
     Type = "anim",
     Base = "base_anim",
-    Spawnable = false,
     Draw = function() end,
 }, "wl_volume_draw");
 

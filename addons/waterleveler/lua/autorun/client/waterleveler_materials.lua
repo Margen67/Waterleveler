@@ -262,7 +262,7 @@ function WLWater.OpenMaterialPicker(current, onPick)
                 surface.DrawOutlinedRect(0, 0, w, h);
                 if entry.kind == "solid" then
                     local cv = function(name) return GetConVar("waterleveler_color_" .. name):GetInt(); end;
-                    surface.SetDrawColor(cv("r"), cv("g"), cv("b"), 255);
+                    surface.SetDrawColor(cv("r"), cv("g"), cv("b"));
                     surface.DrawRect(4, 4, h - 8, h - 8);
                 elseif entry.kind == "none" then
                     surface.SetDrawColor(colorEdge);

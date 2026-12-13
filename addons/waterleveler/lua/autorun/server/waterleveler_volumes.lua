@@ -21,12 +21,10 @@ do
     local fluidEnt = {};
     fluidEnt.Type = "anim";
     fluidEnt.Base = "base_anim";
-    fluidEnt.Spawnable = false;
     function fluidEnt:Initialize()
         -- A model (never drawn) is required: PhysicsInitBox raises a Lua error without one.
         self:SetModel("models/hunter/blocks/cube025x025x025.mdl");
         self:SetNoDraw(true);
-        self:DrawShadow(false);
         -- Without buoyancy this entity is only the volume's handle (undo, cleanup).
         if not self.WLFluidOptions then return; end
         local h = self.WLHalf;
@@ -46,14 +44,12 @@ do
         if not IsValid(phys) then return print("[waterleveler] fluid: no physics object"); end
         -- The density (and so how high props float) comes from this material:
         -- "water" is what a map's water brush uses, "slime" is the slime one.
-        phys:SetMaterial(self.WLLiquid or "water");
+        phys:SetMaterial(self.WLLiquid);
         -- A box's mass is its volume / 100 (what PhysicsInitBox gives it); a convex starts at 1.
         if self.WLPoints then phys:SetMass(math.Clamp(phys:GetVolume() / 100, 1, 50000)); end
         phys:EnableMotion(false);
-        -- Invisible, no shadow, and not solid to players (the engine's
-        -- fluid object is a trigger for props; the entity itself isn't).
-        self:SetNoDraw(true);
-        self:DrawShadow(false);
+        -- Not solid to players (the engine's fluid object is a trigger for props; the
+        -- entity itself isn't).
         self:SetCollisionGroup(COLLISION_GROUP_DEBRIS_TRIGGER);
         -- The surface plane: a box's flat top, or a hull's most upward-facing face.
         local surface = self.WLSurface or {0, 0, 1, self:GetPos().z + h.z};
@@ -531,7 +527,7 @@ concommand.Add("waterleveler_testhull", function(caller, _, args)
     if not allowed(caller) then return; end
     local ply = resolve(caller);
     if not IsValid(ply) then return; end
-    local group = testGroups[args[1] or ""];
+    local group = testGroups[args[1]];
     if group then
         local at = ply:GetEyeTrace().HitPos;
         local hulls = group(64);
@@ -582,7 +578,7 @@ concommand.Add("waterleveler_explode", function(caller)
     e:SetKeyValue("iMagnitude", "100");
     e:SetOwner(ply);
     e:Spawn();
-    e:Fire("Explode", "", 0);
+    e:Fire("Explode", "");
     e:Fire("Kill", "", 1);
     print(("[waterleveler] env_explosion at %s, inside a volume: %s, redirected so far: %d"):format(pos, waterleveler.PointInVolume(pos.x, pos.y, pos.z), waterleveler.ExplosionsRedirected()));
 end);
