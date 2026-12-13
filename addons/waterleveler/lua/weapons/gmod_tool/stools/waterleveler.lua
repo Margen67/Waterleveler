@@ -585,11 +585,11 @@ if CLIENT then
         local c = shapeCache;
         if c.shapeName ~= shapeName or c.sx ~= size.x or c.sy ~= size.y or c.sz ~= size.z or c.pitch ~= pitch or c.yaw ~= yaw or c.roll ~= roll then
             c.shapeName, c.sx, c.sy, c.sz, c.pitch, c.yaw, c.roll = shapeName, size.x, size.y, size.z, pitch, yaw, roll;
-            local points, key, faces, hullMins, hullMaxs, surface, hulls = readShape(shapeName, size, pitch, yaw, roll);
+            local points, key, faces, hullMins, hullMaxs, plane, hulls = readShape(shapeName, size, pitch, yaw, roll);
             -- A hull is drawn like the box: its bottom starts ContactDepth up, and a group is drawn
             -- without the joints between its hulls (the module cuts both).
             if points and hullMins and type(faces) == "table" then faces = WLWater.GroupFaces(hulls or {points}, key, hulls and {} or faces, hullMins.z + WLWater.ContactDepth); end
-            c.points, c.key, c.faces, c.hullMins, c.hullMaxs, c.surface, c.hulls = points, key, faces, hullMins, hullMaxs, surface, hulls;
+            c.points, c.key, c.faces, c.hullMins, c.hullMaxs, c.surface, c.hulls = points, key, faces, hullMins, hullMaxs, plane, hulls;
         end
 
         local points, shapeKey, faces, hullMins, shapeSurface, shapeHulls = c.points, c.key, c.faces, c.hullMins, c.surface, c.hulls;
