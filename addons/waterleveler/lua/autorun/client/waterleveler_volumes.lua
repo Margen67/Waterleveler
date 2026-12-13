@@ -100,6 +100,14 @@ function WLWater.AnyInBox(mins, maxs)
     return false;
 end
 
+-- A volume gone: its entity, its volume in the client module and its entries here.
+local function removeBox(b)
+    removeVolumeEntity(b);
+    if waterlevelercore and b.moduleId then waterlevelercore.RemoveVolume(b.moduleId); end
+    byId[b.id] = nil;
+    table.RemoveByValue(boxes, b);
+end
+
 -- The client module (gmcl_waterlevelercore) makes the client's own water queries see the
 -- volumes: ripples and splashes, the underwater sound filter, particles, prediction.
 net.Receive("wl_volumes", function()
@@ -117,7 +125,7 @@ net.Receive("wl_volumes", function()
         local ok, err = pcall(function()
             for _ = 1, net.ReadUInt(8) do
                 local b = readBox();
-                if byId[b.id] then removeVolumeEntity(byId[b.id]); end
+                if byId[b.id] then removeBox(byId[b.id]); end
                 boxes[#boxes + 1] = b;
                 drawDirty = true;
                 byId[b.id] = b;
@@ -135,11 +143,7 @@ net.Receive("wl_volumes", function()
         if not ok then error(err, 0); end
     elseif mode == modeRemove then
         local b = byId[net.ReadUInt(32)];
-        if not b then return; end
-        removeVolumeEntity(b);
-        if waterlevelercore and b.moduleId then waterlevelercore.RemoveVolume(b.moduleId); end
-        byId[b.id] = nil;
-        table.RemoveByValue(boxes, b);
+        if b then removeBox(b); end
     end
 end);
 
@@ -176,7 +180,7 @@ local function inherit(m, params)
     end
 
     -- Backface culling is always on (the engine's own flag included); the inside of a volume
-    -- gets backfaces of its own where it needs them (see emitFace).
+    -- gets backfaces of its own where it needs them (see emitBoxFace).
     if params["$nocull"] ~= nil then params["$nocull"] = 0; end
     return params;
 end
@@ -488,6 +492,19 @@ concommand.Add("waterleveler_material_info", function(_, _, args)
 end);
 
 local tile = 128; -- world units per texture repeat
+local function emitCorner(p, u, v, s, t, n, cr, cg, cb, ca)
+    mesh.Position(p);
+    mesh.Color(cr, cg, cb, ca);
+    mesh.Normal(n);
+    mesh.TangentS(s);
+    mesh.TangentT(t);
+    -- Bump-mapped VertexLitGeneric reads its tangent from the user data (S, then the
+    -- sign of the binormal); without it the bump map has no effect on a mesh.
+    mesh.UserData(s.x, s.y, s.z, 1);
+    mesh.TexCoord(0, u, v);
+    mesh.AdvanceVertex();
+end
+
 -- One tiled quad, a -> b -> c -> d. Every vertex carries a colour, a normal
 -- and tangents: leaving them unset makes lit or shader-driven materials
 -- (including water) flicker or render black.
@@ -501,64 +518,31 @@ local tile = 128; -- world units per texture repeat
 ---@param cg number
 ---@param cb number
 ---@param ca number
----@param outward Vector?
+---@param outward Vector
 local function emitQuad(a, b, c, d, uLen, vLen, cr, cg, cb, ca, outward)
     local u, v = uLen / tile, vLen / tile;
     local s = (b - a):GetNormalized();
     local t = (d - a):GetNormalized();
-    local n = s:Cross(t);
-    ---@type {pos: Vector, u: number, v: number}[]
-    local verts = {
-        {
-            pos = a,
-            u = 0,
-            v = 0
-        },
-        {
-            pos = b,
-            u = u,
-            v = 0
-        },
-        {
-            pos = c,
-            u = u,
-            v = v
-        },
-        {
-            pos = d,
-            u = 0,
-            v = v
-        }
-    };
-
-    if outward then
-        -- Culled materials: the engine's front face is the clockwise one,
-        -- so wind the quad clockwise as seen from outside the box.
-        if n:Dot(outward) > 0 then verts = {verts[4], verts[3], verts[2], verts[1]}; end
-        n = outward; -- lighting normal points out of the box
-    end
-
-    for _, vert in ipairs(verts) do
-        mesh.Position(vert.pos);
-        mesh.Color(cr, cg, cb, ca);
-        mesh.Normal(n);
-        mesh.TangentS(s);
-        mesh.TangentT(t);
-        -- Bump-mapped VertexLitGeneric reads its tangent from the user data (S, then the
-        -- sign of the binormal); without it the bump map has no effect on a mesh.
-        mesh.UserData(s.x, s.y, s.z, 1);
-        mesh.TexCoord(0, vert.u, vert.v);
-        mesh.AdvanceVertex();
+    -- The engine's front face is the clockwise one, so the quad is wound clockwise as seen from
+    -- outside the box; the lighting normal points out of it.
+    if s:Cross(t):Dot(outward) > 0 then
+        emitCorner(d, 0, v, s, t, outward, cr, cg, cb, ca);
+        emitCorner(c, u, v, s, t, outward, cr, cg, cb, ca);
+        emitCorner(b, u, 0, s, t, outward, cr, cg, cb, ca);
+        emitCorner(a, 0, 0, s, t, outward, cr, cg, cb, ca);
+    else
+        emitCorner(a, 0, 0, s, t, outward, cr, cg, cb, ca);
+        emitCorner(b, u, 0, s, t, outward, cr, cg, cb, ca);
+        emitCorner(c, u, v, s, t, outward, cr, cg, cb, ca);
+        emitCorner(d, 0, v, s, t, outward, cr, cg, cb, ca);
     end
 end
 
--- A face is a quad, plus a second one facing the other way (the volume is seen from inside as
--- well), unless the material is oneSided.
-local function emitFace(entry, a, b, c, d, uLen, vLen, outward)
-    local r, g, b2, a2 = 255, 255, 255, 255;
-    if entry.vcol then r, g, b2, a2 = entry.color.r, entry.color.g, entry.color.b, entry.color.a; end
-    emitQuad(a, b, c, d, uLen, vLen, r, g, b2, a2, outward);
-    if not entry.oneSided then emitQuad(a, b, c, d, uLen, vLen, r, g, b2, a2, outward * -1); end
+-- A box face is a quad, plus a second one facing the other way when the volume is seen from
+-- inside as well (`twoSided`).
+local function emitBoxFace(f, r, g, b, a, twoSided)
+    emitQuad(f.a, f.b, f.c, f.d, f.uLen, f.vLen, r, g, b, a, f.outward);
+    if twoSided then emitQuad(f.a, f.b, f.c, f.d, f.uLen, f.vLen, r, g, b, a, f.outward * -1); end
 end
 
 -- One triangle fan for a convex polygon (corners counter-clockwise seen from outside), with the
@@ -586,10 +570,9 @@ local function emitFan(corners, s, t, n, cr, cg, cb, ca, reverse)
     end
 end
 
--- A face of a hull, the polygon version of emitFace.
-local function emitPolygon(entry, corners, outward)
-    local r, g, b, a = 255, 255, 255, 255;
-    if entry.vcol then r, g, b, a = entry.color.r, entry.color.g, entry.color.b, entry.color.a; end
+-- A face of a hull, the polygon version of emitBoxFace.
+local function emitHullFace(f, r, g, b, a, twoSided)
+    local corners, outward = f.corners, f.outward;
     -- The texture axes depend only on the plane's normal: the world axis the plane is most
     -- parallel to, projected onto it. Adjacent faces of a group on one plane then line up.
     local ax = Vector(1, 0, 0);
@@ -597,7 +580,7 @@ local function emitPolygon(entry, corners, outward)
     local s = (ax - outward * ax:Dot(outward)):GetNormalized();
     local t = outward:Cross(s);
     emitFan(corners, s, t, outward, r, g, b, a, true);
-    if not entry.oneSided then emitFan(corners, s, t, outward * -1, r, g, b, a, false); end
+    if twoSided then emitFan(corners, s, t, outward * -1, r, g, b, a, false); end
 end
 
 -- The entry whose render state is set now; nil when it is not known (after a reset, a model
@@ -627,34 +610,14 @@ local function resetFaceState()
     render.SetBlend(1);
 end
 
--- A copy of a material entry that draws only the outward quad of a face.
-local oneSidedCache = setmetatable({}, {
-    __mode = "k"
-});
-
-local function oneSided(entry)
-    local copy = oneSidedCache[entry];
-    if not copy then
-        copy = setmetatable({
-            oneSided = true
-        }, {
-            __index = entry
-        });
-
-        oneSidedCache[entry] = copy;
-    end
-    return copy;
-end
-
 -- The six faces of the box from mn to mx; the surface (top) is last so it blends over the rest.
-local function shell(mn, mx, top)
+local function shell(mn, mx)
     local dx, dy, dz = mx.x - mn.x, mx.y - mn.y, mx.z - mn.z;
     local p000, p100 = Vector(mn.x, mn.y, mn.z), Vector(mx.x, mn.y, mn.z);
     local p110, p010 = Vector(mx.x, mx.y, mn.z), Vector(mn.x, mx.y, mn.z);
     local p001, p101 = Vector(mn.x, mn.y, mx.z), Vector(mx.x, mn.y, mx.z);
     local p111, p011 = Vector(mx.x, mx.y, mx.z), Vector(mn.x, mx.y, mx.z);
     local surface = {
-        entry = top,
         a = p001,
         b = p101,
         c = p111,
@@ -665,8 +628,8 @@ local function shell(mn, mx, top)
     };
     -- Sides and bottom first, surface last, so the surface blends over them.
     return {
+        -- bottom
         {
-            entry = top, -- bottom
             a = p000,
             b = p100,
             c = p110,
@@ -675,8 +638,8 @@ local function shell(mn, mx, top)
             vLen = dy,
             outward = Vector(0, 0, -1)
         },
+        -- -Y side
         {
-            entry = top, -- -Y side
             a = p000,
             b = p100,
             c = p101,
@@ -685,8 +648,8 @@ local function shell(mn, mx, top)
             vLen = dz,
             outward = Vector(0, -1, 0)
         },
+        -- +Y side
         {
-            entry = top, -- +Y side
             a = p010,
             b = p110,
             c = p111,
@@ -695,8 +658,8 @@ local function shell(mn, mx, top)
             vLen = dz,
             outward = Vector(0, 1, 0)
         },
+        -- -X side
         {
-            entry = top, -- -X side
             a = p000,
             b = p010,
             c = p011,
@@ -705,8 +668,8 @@ local function shell(mn, mx, top)
             vLen = dz,
             outward = Vector(-1, 0, 0)
         },
+        -- +X side
         {
-            entry = top, -- +X side
             a = p100,
             b = p110,
             c = p111,
@@ -719,10 +682,10 @@ local function shell(mn, mx, top)
     };
 end
 
-local function boxFaces(bx, top)
+local function boxFaces(bx)
     -- The collision box, except that its bottom starts ContactDepth up (the box reaches that
     -- far into the floor it rests on).
-    return shell(Vector(bx.mins.x, bx.mins.y, bx.mins.z + WLWater.ContactDepth), bx.maxs, top);
+    return shell(Vector(bx.mins.x, bx.mins.y, bx.mins.z + WLWater.ContactDepth), bx.maxs);
 end
 
 -- The faces of a hull volume like boxFaces: sides first, the surface (the face the engine treats
@@ -736,7 +699,7 @@ local function hullFaceNormal(corners)
     return vector_origin;
 end
 
-local function hullFaces(bx, top)
+local function hullFaces(bx)
     local sn = Vector(bx.surface[1], bx.surface[2], bx.surface[3]);
     local sides, surface = {}, {};
     for _, corners in ipairs(bx.faces) do
@@ -745,7 +708,6 @@ local function hullFaces(bx, top)
         local isSurface = n:Dot(sn) > 0.99999;
         local list = isSurface and surface or sides;
         list[#list + 1] = {
-            entry = top,
             corners = corners,
             outward = n
         };
@@ -753,7 +715,7 @@ local function hullFaces(bx, top)
 
     local faces = table.Add(sides, surface);
     if bx.grouped then
-        -- Build both sides of the group's outer boundary with opposite winding.
+        -- Both sides of the group's outer boundary, with opposite winding: the inside first.
         local both = {};
         for _, f in ipairs(faces) do
             local inner = {};
@@ -762,14 +724,12 @@ local function hullFaces(bx, top)
             end
 
             both[#both + 1] = {
-                entry = oneSided(f.entry),
                 corners = inner,
                 outward = -f.outward
             };
         end
 
         for _, f in ipairs(faces) do
-            f.entry = oneSided(f.entry);
             both[#both + 1] = f;
         end
         return both;
@@ -1050,33 +1010,25 @@ local function drawOutline(bx, c, over, ghost)
 end
 
 -- All the faces of a volume share one material entry, so they go into one mesh (one draw call),
--- in order: the surface still blends over the sides. Each face is drawn twice (see emitFace)
--- unless its material is oneSided. Returns the mesh and its entry, or nothing without faces.
-local function buildMesh(faces, primitive, emit, size)
-    local entry = faces[1] and faces[1].entry;
-    if not entry then return; end
+-- in order: the surface still blends over the sides. `twoSided` faces are drawn twice, facing
+-- both ways. Returns the mesh, or nothing without faces.
+local function buildMesh(entry, faces, primitive, emit, size, twoSided)
+    if #faces == 0 then return; end
+    local r, g, b, a = 255, 255, 255, 255;
+    if entry.vcol then r, g, b, a = entry.color.r, entry.color.g, entry.color.b, entry.color.a; end
     local total = 0;
     for _, f in ipairs(faces) do
-        total = total + size(f) * (entry.oneSided and 1 or 2);
+        total = total + size(f) * (twoSided and 2 or 1);
     end
 
     local m = Mesh(entry.mat);
     mesh.Begin(m, primitive, total);
     for _, f in ipairs(faces) do
-        emit(f);
+        emit(f, r, g, b, a, twoSided);
     end
 
     mesh.End();
-    return m, entry;
-end
-
--- A box is quads (one each), a hull triangle fans.
-local function emitBoxFace(f)
-    emitFace(f.entry, f.a, f.b, f.c, f.d, f.uLen, f.vLen, f.outward);
-end
-
-local function emitHullFace(f)
-    emitPolygon(f.entry, f.corners, f.outward);
+    return m;
 end
 
 local function oneQuad()
@@ -1218,11 +1170,12 @@ drawFill = function(bx, fill)
     local built = owner.built;
     if not built or built.material ~= material or built.pack ~= pack or built.shapeKey ~= owner.shapeKey or built.faces ~= owner.faces or built.sizeX ~= sizeX or built.sizeY ~= sizeY or built.sizeZ ~= sizeZ then
         destroyBuilt(owner);
-        local m, entry;
+        local m;
         if owner.faces then
-            m, entry = buildMesh(hullFaces(owner, top), MATERIAL_TRIANGLES, emitHullFace, fanTriangles);
+            -- A group draws only its outer boundary, once each way (see hullFaces).
+            m = buildMesh(top, hullFaces(owner), MATERIAL_TRIANGLES, emitHullFace, fanTriangles, not owner.grouped);
         else
-            m, entry = buildMesh(boxFaces(owner, top), MATERIAL_QUADS, emitBoxFace, oneQuad);
+            m = buildMesh(top, boxFaces(owner), MATERIAL_QUADS, emitBoxFace, oneQuad, true);
         end
 
         built = {
@@ -1233,7 +1186,7 @@ drawFill = function(bx, fill)
             sizeY = sizeY,
             sizeZ = sizeZ,
             mesh = m,
-            entry = entry,
+            entry = top,
             faces = owner.faces
         };
 
@@ -1300,7 +1253,7 @@ hook.Add("PreDrawTranslucentRenderables", "wl_volumes_draw", function(depth, sky
         if fov ~= coneFov or screenW ~= coneW or screenH ~= coneH then
             coneFov, coneW, coneH = fov, screenW, screenH;
             coneTan, coneSec = math.huge, math.huge;
-            if cull and fov > 0 then
+            if fov > 0 then
                 local aspect = math.max(screenW / screenH, 16 / 9);
                 local tanSide = math.tan(math.rad(fov) * 0.5) * 0.75;
                 coneTan = tanSide * math.sqrt(aspect * aspect + 1) * 1.05;
