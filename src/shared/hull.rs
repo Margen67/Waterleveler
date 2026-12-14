@@ -50,7 +50,6 @@ fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
     a[2].mul_add(b[2], a[1].mul_add(b[1], a[0] * b[0]))
 }
 
-#[cfg(any(feature = "server", test))]
 fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
     [
         a[1].mul_add(b[2], -(a[2] * b[1])),
