@@ -88,14 +88,23 @@ if CLIENT then
     end
 end
 
-local function readSize(get)
-    return Vector(math.Clamp(get("size_x"), minSize, maxSize), math.Clamp(get("size_y"), minSize, maxSize), math.Clamp(get("size_z"), minSize, maxSize));
+---@param get fun(name: string): number
+---@param out Vector? filled in and returned instead of a new Vector
+local function readSize(get, out)
+    out = out or Vector();
+    out.x, out.y, out.z = math.Clamp(get("size_x"), minSize, maxSize), math.Clamp(get("size_y"), minSize, maxSize), math.Clamp(get("size_z"), minSize, maxSize);
+    return out;
 end
 
 -- The offset (a Vector) is limited, per axis, to the biggest dimension of the volume.
-local function readOffset(get, size)
+---@param get fun(name: string): number
+---@param size Vector
+---@param out Vector? filled in and returned instead of a new Vector
+local function readOffset(get, size, out)
+    out = out or Vector();
     local max = math.max(size.x, size.y, size.z);
-    return Vector(math.Clamp(get("offset_x"), -max, max), math.Clamp(get("offset_y"), -max, max), math.Clamp(get("offset_z"), -max, max));
+    out.x, out.y, out.z = math.Clamp(get("offset_x"), -max, max), math.Clamp(get("offset_y"), -max, max), math.Clamp(get("offset_z"), -max, max);
+    return out;
 end
 
 -- The shape's points around the origin (nil for an axis-aligned box, which needs none), and
@@ -578,6 +587,7 @@ if CLIENT then
     end
 
     local previewFill, previewOutline = Color(0, 0, 0), Color(0, 0, 0); -- reused each draw
+    local previewSize, previewOffset = Vector(), Vector();
     local previewVolume = {
         color = previewFill
     };
@@ -612,8 +622,8 @@ if CLIENT then
         if not WLWater or toolgunBusy(ply) then return; end
         local tr = ply:GetEyeTrace();
         if not tr.Hit or holdingProp(ply, tr) then return; end
-        local size = readSize(sizeConvar);
-        local mins, maxs = WLWater.Placement(tr, size, readOffset(offsetConvar, size));
+        local size = readSize(sizeConvar, previewSize);
+        local mins, maxs = WLWater.Placement(tr, size, readOffset(offsetConvar, size, previewOffset));
         -- A shape other than an upright box: its faces (around the origin) and the box around it.
         -- Only the shape, size and angles decide them, so they are worked out again only when one
         -- of those changes; the preview itself follows the aim point every frame.
