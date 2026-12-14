@@ -275,14 +275,15 @@ pub(crate) const ENTRY_DEPTH: f32 = 0.125;
 pub(crate) static WATER_SURFACE_NAME: &[u8] = b"water\0";
 
 /// Where the segment `s + t*d` (t in 0..1) first enters the box `[lo, hi]`
-/// from outside: `(t, axis, entered_through_min_face)`. `None` if it never
-/// does, or if the start is already inside or on the boundary.
+/// from outside: `(t, axis, entered_through_min_face, exit)`, `exit` being where it leaves the
+/// box again (1.0 if it stays in). `None` if it never does, or if the start is already inside or
+/// on the boundary.
 pub(crate) fn segment_enters_box(
     s: [f32; 3],
     d: [f32; 3],
     lo: [f32; 3],
     hi: [f32; 3],
-) -> Option<(f32, usize, bool)> {
+) -> Option<(f32, usize, bool, f32)> {
     let mut tmin = f32::NEG_INFINITY;
     let mut tmax = f32::INFINITY;
     let mut axis = 0usize;
@@ -312,7 +313,7 @@ pub(crate) fn segment_enters_box(
         }
     }
     if tmin.is_finite() && tmin > 0.0 && tmin < 1.0 {
-        Some((tmin, axis, min_face))
+        Some((tmin, axis, min_face, tmax.min(1.0)))
     } else {
         None
     }
@@ -449,7 +450,7 @@ fn entry_into(
             index,
         });
     }
-    let (t, axis, min_face) = segment_enters_box(start, delta, bounds[0], bounds[1])?;
+    let (t, axis, min_face, exit) = segment_enters_box(start, delta, bounds[0], bounds[1])?;
     if t >= current {
         return None;
     }
@@ -459,7 +460,7 @@ fn entry_into(
         t,
         normal,
         plane_dist: if min_face { -v.min[axis] } else { v.max[axis] },
-        exit: segment_exit_fraction(start, delta, bounds[0], bounds[1]),
+        exit,
         index,
     })
 }

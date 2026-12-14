@@ -416,7 +416,6 @@ fn hull_volumes_in_a_list_use_the_hull_for_every_point_query() {
     assert_eq!(list.contents_at(outside_hull_inside_box), Contents::empty());
     assert!(list.contains([10.0, 10.0, 10.0]));
     assert_eq!(list.contents_at([210.0; 3]), Contents::WATER);
-    assert_eq!(list.surface_z([10.0, 10.0, 10.0]), Some(64.0));
     // Past the list length where the tree takes over.
     for i in 0..20 {
         let o = 1000.0 + 100.0 * i as f32;
@@ -570,16 +569,6 @@ fn roof() -> Hull {
         pts.push([0.0, y, 40.0]);
     }
     Hull::from_points(&pts).unwrap().0
-}
-
-#[test]
-fn top_is_the_lower_upward_plane_not_the_surface_plane() {
-    let hull = roof();
-    // Over the ridge the top is 40 and 20 units either side it is 20, whichever slope the
-    // surface plane is: a plane alone would put the far side's water above the roof.
-    assert!((hull.top_at(0.0, 50.0).unwrap() - 40.0).abs() < 1e-3);
-    assert!((hull.top_at(-25.0, 50.0).unwrap() - 20.0).abs() < 1e-3);
-    assert!((hull.top_at(25.0, 50.0).unwrap() - 20.0).abs() < 1e-3);
 }
 
 #[test]

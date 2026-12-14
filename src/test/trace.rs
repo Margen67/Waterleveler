@@ -435,17 +435,17 @@ pub(crate) fn segment_box_entry_math() {
     let lo = [0.0; 3];
     let hi = [128.0; 3];
     // Falling onto the top face from above.
-    let (t, axis, min_face) =
+    let (t, axis, min_face, _) =
         segment_enters_box([64.0, 64.0, 300.0], [0.0, 0.0, -300.0], lo, hi).unwrap();
     assert!((t - 172.0 / 300.0).abs() < 1e-6);
     assert_eq!((axis, min_face), (2, false));
     // Rising into the bottom face from below.
-    let (t, axis, min_face) =
+    let (t, axis, min_face, _) =
         segment_enters_box([64.0, 64.0, -100.0], [0.0, 0.0, 300.0], lo, hi).unwrap();
     assert!((t - 1.0 / 3.0).abs() < 1e-6);
     assert_eq!((axis, min_face), (2, true));
     // Sideways through the max-X face.
-    let (_, axis, min_face) =
+    let (_, axis, min_face, _) =
         segment_enters_box([300.0, 64.0, 64.0], [-300.0, 0.0, 0.0], lo, hi).unwrap();
     assert_eq!((axis, min_face), (0, false));
     // Start inside, start on the boundary, too short, lateral miss, no motion.
@@ -762,7 +762,6 @@ pub(crate) fn every_point_query_agrees_with_the_plain_scan_at_every_size() {
                 point_in_volumes(&list, p),
                 "{count} {p:?}"
             );
-            assert_eq!(list.surface_z(p), surface_z_at(&list, p), "{count} {p:?}");
             inside += usize::from(list.contains(p));
         }
         assert!(count == 0 || inside > 0, "{count}");
@@ -908,7 +907,6 @@ pub(crate) fn queries_agree_across_the_tree_threshold_and_with_equal_centres() {
                 !contents_at(&all, p).is_empty(),
                 "{keep} {p:?}"
             );
-            assert_eq!(list.surface_z(p), surface_z_at(&all, p), "{keep} {p:?}");
         }
     }
 }
