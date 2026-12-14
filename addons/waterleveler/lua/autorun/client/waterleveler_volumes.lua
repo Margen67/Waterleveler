@@ -39,7 +39,8 @@ local function readBox()
     local hullCount = net.ReadUInt(6);
     if hullCount > 0 then
         -- A hull, or a group of them: the corners of each (the box above is the box around them).
-        b.flats = {};
+        b.hull = true;
+        b.flats = {}; -- let go of once the hull is made
         for h = 1, hullCount do
             local flat = {};
             for i = 1, net.ReadUInt(9) * 3 do
@@ -137,8 +138,9 @@ net.Receive("wl_volumes", function()
                 b.slot = #boxes;
                 drawDirty = true;
                 byId[b.id] = b;
-                if b.flats then
+                if b.hull then
                     makeHull(b);
+                    b.flats = nil;
                 elseif waterlevelercore then
                     b.moduleId = waterlevelercore.AddVolume(b.mins.x, b.mins.y, b.mins.z, b.maxs.x, b.maxs.y, b.maxs.z, b.liquid);
                 end
@@ -1069,7 +1071,7 @@ local function settleFaceState()
 end
 
 local function drawVolume(bx)
-    if bx.flats and not bx.faces then -- a hull without the client module
+    if bx.hull and not bx.faces then -- a hull without the client module
         return;
     end
 

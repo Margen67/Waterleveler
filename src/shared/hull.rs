@@ -298,13 +298,9 @@ impl Hull {
         let mut planes: Vec<([f64; 3], f64)> = Vec::new();
         for i in 0..pts.len() {
             for j in i + 1..pts.len() {
+                let u = sub(pts[j], pts[i]);
                 for k in j + 1..pts.len() {
-                    let (u, w) = (sub(pts[j], pts[i]), sub(pts[k], pts[i]));
-                    let cross = [
-                        u[1].mul_add(w[2], -(u[2] * w[1])),
-                        u[2].mul_add(w[0], -(u[0] * w[2])),
-                        u[0].mul_add(w[1], -(u[1] * w[0])),
-                    ];
+                    let cross = cross(u, sub(pts[k], pts[i]));
                     let len = dot(cross, cross).sqrt();
                     if len < 1e-9 {
                         continue; // collinear
