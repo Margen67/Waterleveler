@@ -192,9 +192,15 @@ fn cut(poly: &[[f64; 3]], normal: [f64; 3], dist: f64, outside: bool) -> Vec<[f6
             -d
         }
     };
+    let Some(start) = poly.first() else {
+        return Vec::new();
+    };
     let mut out = Vec::new();
-    for (a, b) in poly.iter().zip(poly.iter().cycle().skip(1)) {
-        let (sa, sb) = (side(a), side(b));
+    // Each corner's side is worked out once: the end of one edge starts the next.
+    let first = side(start);
+    let mut sa = first;
+    for (i, a) in poly.iter().enumerate() {
+        let (b, sb) = poly.get(i + 1).map_or((start, first), |b| (b, side(b)));
         if sa >= 0.0 {
             out.push(*a);
         }
@@ -202,6 +208,7 @@ fn cut(poly: &[[f64; 3]], normal: [f64; 3], dist: f64, outside: bool) -> Vec<[f6
             let t = sa / (sa - sb);
             out.push([0, 1, 2].map(|k| t.mul_add(b[k] - a[k], a[k])));
         }
+        sa = sb;
     }
     out
 }
