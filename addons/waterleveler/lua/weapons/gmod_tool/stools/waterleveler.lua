@@ -472,6 +472,7 @@ if CLIENT then
         local outline = panel:CheckBox("Outline", "waterleveler_outline");
         showWhen(colorMixer("outline"), function() return flag("outline"); end);
         local warp = panel:CheckBox("Underwater screen warp", "waterleveler_underwater_warp");
+        panel:CheckBox("Draw underwater fleck particles", "waterleveler_underwater_flecks");
         -- Debug (minimized): these only change what this client draws, for every volume, in fixed
         -- colors (blue water, green slime) that ignore the colors above.
         local debugForm = vgui.Create("DForm", panel);
@@ -523,6 +524,7 @@ if CLIENT then
             end
 
             GetConVar("waterleveler_underwater_warp"):Revert();
+            GetConVar("waterleveler_underwater_flecks"):Revert();
             GetConVar("waterleveler_envmap_strength"):Revert();
             GetConVar("waterleveler_envmap_contrast"):Revert();
             for _, name in ipairs(debugOptions) do

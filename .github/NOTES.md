@@ -129,6 +129,8 @@ A volume whose material is empty is not drawn at all (no mesh); it still works f
 
 The "Underwater screen warp" option (`waterleveler_underwater_warp`, a client setting) turns off the `effects/water_warp01` screen overlay that the script draws while you are fully submerged in a volume.
 
+The "Draw underwater fleck particles" option (`waterleveler_underwater_flecks`, a client setting, on by default) hides the floating specks while you are underwater: the `effects/fleck_cement1` and `fleck_cement2` materials get a transparent texture (`waterleveler/transparent`) while you are submerged and their own back when you surface.
+
 Material icons in the spawnmenu (the stock one and Extended Spawnmenu's) have a right-click option "Use in water volume" (below "Copy to clipboard") that sets `waterleveler_material` and switches to the tool.
 
 Every numeric `waterleveler_*` convar has limits (sizes 1-32768, offset +-32768, damping/torque/viscosity 0-10, current +-1000), and the server clamps what it receives. The muffled underwater explosion sound needs the blast to be more than 128 units below the surface (the client looks up to 512).
