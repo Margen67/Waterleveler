@@ -304,7 +304,7 @@ local function wrapGeneric(m)
         end
 
         if scaled then
-            local sv = m:GetVector("$texscale");
+            local sv = m:GetVector("$texscale") or Vector(1, 1, 0);
             local scrollX, scrollY = math.cos(math.rad(45)) * 0.025, math.sin(math.rad(45)) * 0.025;
             local scrollMatrix, scrollMove = Matrix(), Vector();
             scrollMatrix:SetScale(Vector(sv.x, sv.y, 1));

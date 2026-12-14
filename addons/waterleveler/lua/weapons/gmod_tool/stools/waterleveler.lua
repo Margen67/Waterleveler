@@ -497,7 +497,8 @@ if CLIENT then
             debugOutline:AddChoice(name, mode - 1, mode - 1 == outlineNow);
         end
 
-        bindDropdown(debugOutline, "waterleveler_debug_outline", tonumber);
+        -- The renderer reads the convar with GetInt: a fraction means its integer part.
+        bindDropdown(debugOutline, "waterleveler_debug_outline", function(value) return math.floor(tonumber(value) or 0); end);
         debugForm:AddItem(outlineRow);
         -- A server setting (replicated): changing it needs the server console (rcon on a dedicated server).
         local removeAny = debugForm:CheckBox("Reload can remove Lua-created volumes", "waterleveler_debug_remove_any");
