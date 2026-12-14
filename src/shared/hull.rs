@@ -451,17 +451,6 @@ impl Hull {
     }
 
     #[cfg(any(feature = "server", test))]
-    /// The height of the hull's top above `(x, y)`: the lowest of its upward-facing planes
-    /// there. Only meaningful for a point inside the hull; `None` if no face points up.
-    pub(crate) fn top_at(&self, x: f32, y: f32) -> Option<f32> {
-        self.planes
-            .iter()
-            .filter(|p| p[2] > UP_MIN)
-            .map(|p| p[1].mul_add(-y, p[0].mul_add(-x, p[3])) / p[2])
-            .reduce(f32::min)
-    }
-
-    #[cfg(any(feature = "server", test))]
     /// The hull split into pieces that each have one upward-facing face, so one surface plane
     /// is the water's surface everywhere in the piece: the part of the hull straight below each
     /// upward-facing face. Each piece is its corners and its surface plane. A hull with one

@@ -1059,7 +1059,7 @@ end
 local drawFill;
 -- True while the draw hook draws the volumes in one go, and whether the flat lighting is
 -- already set in that pass.
-local batching, flatLit = false, false;
+local batching, lightMode = false, 0; -- lightMode: what the pass last set up (0 nothing, 1 flat, 2 directional)
 -- In a pass the reset of the face state waits for whatever needs it (an outline, the end of the
 -- pass) instead of running after every volume; CurTime is read once.
 local pendingReset, passTime = false, 0;
@@ -1118,21 +1118,24 @@ drawFill = function(bx, fill)
         end
     end
 
-    if top.directional then
-        -- A bump map only shows under uneven light (a brush gets the map's lightmap): light
-        -- from above, dimmer from the sides.
-        render.ResetModelLighting(0.45, 0.45, 0.45);
-        -- Local lights are left over from whichever model was drawn last (they change with
-        -- the view); only the ambient light set here should count.
-        render.SetLocalModelLights(noLights);
-        render.SetModelLighting(BOX_TOP, 1, 1, 1);
-        render.SetModelLighting(BOX_BOTTOM, 0.2, 0.2, 0.2);
-        flatLit = false;
-    elseif not (batching and flatLit) then
-        render.ResetModelLighting(1, 1, 1); -- VertexLitGeneric materials: even, full light
-        -- Nothing changes it until the next directional volume, so the volumes drawn after this
-        -- one in the same pass can skip setting it again.
-        flatLit = true;
+    -- Nothing changes the lighting between the volumes of a pass, so a volume that needs what
+    -- the last one set up skips it. The preview is drawn alone, and always sets it.
+    local mode = top.directional and 2 or 1;
+    if not (batching and lightMode == mode) then
+        if mode == 2 then
+            -- A bump map only shows under uneven light (a brush gets the map's lightmap): light
+            -- from above, dimmer from the sides.
+            render.ResetModelLighting(0.45, 0.45, 0.45);
+            -- Local lights are left over from whichever model was drawn last (they change with
+            -- the view); only the ambient light set here should count.
+            render.SetLocalModelLights(noLights);
+            render.SetModelLighting(BOX_TOP, 1, 1, 1);
+            render.SetModelLighting(BOX_BOTTOM, 0.2, 0.2, 0.2);
+        else
+            render.ResetModelLighting(1, 1, 1); -- VertexLitGeneric materials: even, full light
+        end
+
+        lightMode = mode;
     end
 
     -- Refract materials sample a copy of the frame, which is only updated when
@@ -1324,7 +1327,7 @@ hook.Add("PreDrawTranslucentRenderables", "wl_volumes_draw", function(depth, sky
         drawCount = count;
     end
 
-    batching, flatLit, passTime = true, false, CurTime();
+    batching, lightMode, passTime = true, 0, CurTime();
     for i = 1, drawCount do
         drawVolume(drawOrder[i].box);
     end

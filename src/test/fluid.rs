@@ -191,8 +191,6 @@ pub(crate) fn slime_volumes_report_slime_and_only_water_is_a_surface() {
     assert_eq!(contents_at(&vols, [50.0; 3]), Contents::SLIME);
     assert_eq!(contents_at(&vols, [250.0, 50.0, 50.0]), Contents::WATER);
     assert_eq!(contents_at(&vols, [150.0; 3]), Contents::empty());
-    assert_eq!(surface_z_at(&vols, [50.0; 3]), None);
-    assert_eq!(surface_z_at(&vols, [250.0, 50.0, 50.0]), Some(100.0));
     let both = [
         vols[0].clone(),
         Volume {

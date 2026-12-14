@@ -46,17 +46,6 @@ impl Volume {
         (0..3).all(|i| p[i] >= self.min[i] && p[i] <= self.max[i])
             && self.hull.as_deref().is_none_or(|h| h.contains_point(p))
     }
-
-    /// Height of the volume's surface above `p`: the top of the box, or the top of the hull
-    /// over `p` (not one face's plane: a hull with two upward-facing faces, like a roof, has
-    /// the lower of them over each point).
-    #[cfg(any(feature = "server", test))]
-    pub(crate) fn surface_height(&self, p: [f32; 3]) -> f32 {
-        self.hull
-            .as_deref()
-            .and_then(|h| h.top_at(p[0], p[1]))
-            .unwrap_or(self.max[2])
-    }
 }
 
 /// The volumes plus one box around all of them, so a query far from every volume is
@@ -387,27 +376,6 @@ impl VolumeList {
                 .any(|&i| self.list[i as usize].contains_point(p))
     }
 
-    /// Top (surface height) of the highest water volume containing `p`.
-    #[cfg(feature = "server")]
-    pub(crate) fn surface_z(&self, p: [f32; 3]) -> Option<f32> {
-        let mut top: Option<f32> = None;
-        let mut take = |v: &Volume| {
-            if v.contents.contains(Contents::WATER) {
-                let z = v.surface_height(p);
-                top = Some(top.map_or(z, |t| t.max(z)));
-            }
-            true
-        };
-        if self.list.len() > TREE_MIN_VOLUMES {
-            self.tree.visit(&self.list, p, take);
-        } else {
-            for v in self.list.iter().filter(|v| v.contains_point(p)) {
-                take(v);
-            }
-        }
-        top
-    }
-
     /// False if `p` is certainly in no volume (true means "maybe": scan the list).
     #[cfg(any(feature = "server", test))]
     pub(crate) fn may_contain(&self, p: [f32; 3]) -> bool {
@@ -539,16 +507,6 @@ pub(crate) fn snapshot_with<R>(
 pub(crate) fn bump(counter: &std::sync::atomic::AtomicU64) {
     use std::sync::atomic::Ordering::Relaxed;
     counter.store(counter.load(Relaxed).wrapping_add(1), Relaxed);
-}
-
-/// Top (surface height) of the highest water volume containing `p` (slime is
-/// not water: the engine's water explosion needs `Contents::WATER`).
-#[cfg(all(test, target_os = "linux"))]
-pub(crate) fn surface_z_at(vols: &[Volume], p: [f32; 3]) -> Option<f32> {
-    vols.iter()
-        .filter(|v| v.contents.contains(Contents::WATER) && v.contains_point(p))
-        .map(|v| v.surface_height(p))
-        .fold(None, |a, z| Some(a.map_or(z, |a: f32| a.max(z))))
 }
 
 /// The contents of every volume containing `p`, or'ed together (0 if none). The reference
