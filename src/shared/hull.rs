@@ -411,12 +411,15 @@ impl Hull {
                 // with it (flush with one of the other's faces and facing the same way: the
                 // earlier hull keeps the face, so both are not removed).
                 let mut clippers = hulls.iter().enumerate().filter_map(|(j, other)| {
-                    let flush = j > i
-                        && other.planes.iter().any(|q| {
-                            dot32(&[q[0], q[1], q[2], 0.0], [plane[0], plane[1], plane[2]]) > 0.999
-                                && (q[3] - plane[3]).abs() < 0.05
-                        });
-                    (i != j && !apart(face_bounds, bounds[j]) && !flush).then_some(other)
+                    (i != j
+                        && !apart(face_bounds, bounds[j])
+                        && !(j > i
+                            && other.planes.iter().any(|q| {
+                                dot32(&[q[0], q[1], q[2], 0.0], [plane[0], plane[1], plane[2]])
+                                    > 0.999
+                                    && (q[3] - plane[3]).abs() < 0.05
+                            })))
+                    .then_some(other)
                 });
                 // Nothing clips it: it goes out as it is.
                 let Some(first) = clippers.next() else {
@@ -427,11 +430,9 @@ impl Hull {
                     face.iter().map(|c| c.map(f64::from)).collect(),
                     &first.planes,
                 );
-                for other in clippers {
-                    // Fully hidden by the hulls so far: the rest cannot bring it back.
-                    if parts.is_empty() {
-                        break;
-                    }
+                // Fully hidden by the hulls so far: the rest cannot bring it back.
+                while !parts.is_empty() {
+                    let Some(other) = clippers.next() else { break };
                     parts = parts
                         .into_iter()
                         .flat_map(|part| outside_of(part, &other.planes))
