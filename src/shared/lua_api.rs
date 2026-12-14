@@ -399,21 +399,24 @@ fn faces_of<'a>(hulls: &[&'a Hull], cut: Option<f32>) -> Cow<'a, [Vec<[f32; 3]>]
     // A hull that lies wholly below the cut has nothing left above it: it is left out. (Used
     // uncut it would stick out below the new bottom, and its joint walls with the other hulls,
     // which are cut off there, would show as walls inside the volume.)
-    let top = |h: &Hull| {
+    // The lowest and highest corner of a hull.
+    let range = |h: &Hull| {
         h.faces
             .iter()
             .flatten()
             .map(|c| c[2])
-            .fold(f32::MIN, f32::max)
+            .fold((f32::MAX, f32::MIN), |(lo, hi), z| (lo.min(z), hi.max(z)))
     };
+    // A hull wholly above the cut needs no trimming, and its faces are used as they are.
+    let trim = |h: &Hull| (range(h).0 < z).then(|| h.trimmed(z)).flatten();
     let mut kept: Vec<(&Hull, Option<Hull>)> = hulls
         .iter()
         .copied()
-        .filter(|h| top(h) > z + 1e-3)
-        .map(|h| (h, h.trimmed(z)))
+        .filter(|h| range(h).1 > z + 1e-3)
+        .map(|h| (h, trim(h)))
         .collect();
     if kept.is_empty() {
-        kept = hulls.iter().copied().map(|h| (h, h.trimmed(z))).collect();
+        kept = hulls.iter().copied().map(|h| (h, trim(h))).collect();
     }
     // One survivor: its faces as they are, or moved out of its trimmed copy.
     if kept.len() == 1 {
