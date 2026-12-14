@@ -14,7 +14,7 @@ scripted_ents.Register({
     Draw = function() end
 }, "wl_fluid");
 
-local boxes = {}; -- in the order the server sent them; also by id in `byId`
+local boxes = {}; -- every volume (unordered: a removed one's place goes to the last); also by id in `byId`
 -- Set whenever the volumes change; the draw hook then rebuilds its order even if the view is the same.
 local drawDirty = true;
 local byId = {};
@@ -290,26 +290,35 @@ local function wrapGeneric(m)
         if scaled then params["$basetexturetransform"] = "center .5 .5 scale 1 1 rotate 0 translate 0 0"; end
         local um = CreateMaterial("wl_unlit_" .. unlitCount, "UnlitGeneric", inherit(m, params));
         local frames = tex:GetNumAnimationFrames();
-        -- A static material needs no animation at all.
-        if frames > 1 or scaled then
-            local sv = scaled and m:GetVector("$texscale") or Vector(1, 1, 0);
-            local scrollX, scrollY = math.cos(math.rad(45)) * 0.025, math.sin(math.rad(45)) * 0.025;
-            local scrollMatrix, scrollScale, scrollMove = Matrix(), Vector(sv.x, sv.y, 1), Vector();
-            scrollMatrix:SetScale(scrollScale);
+        -- Each part of the animation is set up only when the material has it.
+        local advance, scroll;
+        if frames > 1 then
             local lastFrame;
-            animate = function(t)
+            advance = function(t)
                 local frame = math.floor(t * 20) % frames;
-                if frame ~= lastFrame and frames > 1 then
+                if frame ~= lastFrame then
                     lastFrame = frame;
                     um:SetInt("$frame", frame);
                 end
-
-                if scaled then
-                    scrollMove.x, scrollMove.y = scrollX * t, scrollY * t;
-                    scrollMatrix:SetTranslation(scrollMove);
-                    um:SetMatrix("$basetexturetransform", scrollMatrix);
-                end
             end;
+        end
+
+        if scaled then
+            local sv = m:GetVector("$texscale");
+            local scrollX, scrollY = math.cos(math.rad(45)) * 0.025, math.sin(math.rad(45)) * 0.025;
+            local scrollMatrix, scrollMove = Matrix(), Vector();
+            scrollMatrix:SetScale(Vector(sv.x, sv.y, 1));
+            scroll = function(t)
+                scrollMove.x, scrollMove.y = scrollX * t, scrollY * t;
+                scrollMatrix:SetTranslation(scrollMove);
+                um:SetMatrix("$basetexturetransform", scrollMatrix);
+            end;
+        end
+
+        if advance and scroll then
+            animate = function(t) advance(t); scroll(t); end;
+        else
+            animate = advance or scroll;
         end
 
         local color = Color(255, 255, 255, 200);
@@ -1241,7 +1250,13 @@ local coneFov, coneW, coneH, coneTan, coneSec = -1, 0, 0, math.huge, math.huge;
 -- enough volumes for it to pay off.
 local cullMinVolumes = 4;
 hook.Add("PreDrawTranslucentRenderables", "wl_volumes_draw", function(depth, skybox)
-    if depth or skybox or #boxes == 0 then return; end
+    if depth or skybox then return; end
+    if #boxes == 0 then
+        -- Let go of the removed volumes' records.
+        if drawCount > 0 then drawOrder, drawCount = {}, 0; end
+        return;
+    end
+
     local eye, forward = EyePos(), EyeAngles():Forward();
     local ex, ey, ez = eye.x, eye.y, eye.z;
     local fx, fy, fz = forward.x, forward.y, forward.z;
@@ -1268,30 +1283,28 @@ hook.Add("PreDrawTranslucentRenderables", "wl_volumes_draw", function(depth, sky
         local count = 0;
         for i = 1, #boxes do
             local bx = boxes[i];
-            if bx.persist then
-                -- A persistent volume never moves or changes size, so these are made once.
-                local radius = bx.radius;
-                if not radius then
-                    local centre = (bx.mins + bx.maxs) * 0.5;
-                    radius = (bx.maxs - bx.mins):Length() * 0.5;
-                    bx.centreX, bx.centreY, bx.centreZ, bx.radius = centre.x, centre.y, centre.z, radius;
+            -- A volume never moves or changes size, so these are made once.
+            local radius = bx.radius;
+            if not radius then
+                local centre = (bx.mins + bx.maxs) * 0.5;
+                radius = (bx.maxs - bx.mins):Length() * 0.5;
+                bx.centreX, bx.centreY, bx.centreZ, bx.radius = centre.x, centre.y, centre.z, radius;
+            end
+
+            local dx, dy, dz = bx.centreX - ex, bx.centreY - ey, bx.centreZ - ez;
+            -- Behind the view, or beside it outside the cone around it: nothing to draw.
+            local along = dx * fx + dy * fy + dz * fz;
+            local distSqr = dx * dx + dy * dy + dz * dz;
+            if along > -radius and (along <= 0 or distSqr - along * along <= (along * tanR + radius * secR) ^ 2) then
+                count = count + 1;
+                local entry = drawOrder[count];
+                if not entry then
+                    entry = {};
+                    drawOrder[count] = entry;
                 end
 
-                local dx, dy, dz = bx.centreX - ex, bx.centreY - ey, bx.centreZ - ez;
-                -- Behind the view, or beside it outside the cone around it: nothing to draw.
-                local along = dx * fx + dy * fy + dz * fz;
-                local distSqr = dx * dx + dy * dy + dz * dz;
-                if along > -radius and (along <= 0 or distSqr - along * along <= (along * tanR + radius * secR) ^ 2) then
-                    count = count + 1;
-                    local entry = drawOrder[count];
-                    if not entry then
-                        entry = {};
-                        drawOrder[count] = entry;
-                    end
-
-                    entry.box = bx;
-                    entry.dist = distSqr;
-                end
+                entry.box = bx;
+                entry.dist = distSqr;
             end
         end
 
@@ -1326,7 +1339,7 @@ local function describe()
     local eye = ply:EyePos();
     local idx, depth = volumeAt(eye);
     local contents = util.PointContents(eye);
-    local line = ("eye %s | in volume: %s | eye depth below its surface: %s | util.PointContents(eye) = 0x%x (water %s, slime %s) | WaterLevel() = %d"):format(eye, idx and "#" .. idx or "no", depth and ("%.1f"):format(depth) or "-", contents, bit.band(contents, CONTENTS_WATER) ~= 0, bit.band(contents, CONTENTS_SLIME) ~= 0, ply:WaterLevel());
+    local line = ("eye %s | in bounds of volume: %s | eye depth below its surface: %s | util.PointContents(eye) = 0x%x (water %s, slime %s) | WaterLevel() = %d"):format(eye, idx and "#" .. idx or "no", depth and ("%.1f"):format(depth) or "-", contents, bit.band(contents, CONTENTS_WATER) ~= 0, bit.band(contents, CONTENTS_SLIME) ~= 0, ply:WaterLevel());
     if waterlevelercore then line = line .. (" | module point-in-volume: %s"):format(waterlevelercore.PointInVolume(eye.x, eye.y, eye.z)); end
     return line;
 end

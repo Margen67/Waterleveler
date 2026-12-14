@@ -408,6 +408,13 @@ fn faces_of<'a>(hulls: &[&'a Hull], cut: Option<f32>) -> Cow<'a, [Vec<[f32; 3]>]
     if kept.is_empty() {
         kept = hulls.iter().copied().map(|h| (h, h.trimmed(z))).collect();
     }
+    // One hull left: its faces are used as they are, or moved out of its trimmed copy.
+    if kept.len() == 1 {
+        return match kept.swap_remove(0) {
+            (_, Some(cut_hull)) => Cow::Owned(cut_hull.faces),
+            (hull, None) => Cow::Borrowed(&hull.faces),
+        };
+    }
     let used: Vec<&Hull> = kept
         .iter()
         .map(|(h, cut_hull)| cut_hull.as_ref().unwrap_or(h))
