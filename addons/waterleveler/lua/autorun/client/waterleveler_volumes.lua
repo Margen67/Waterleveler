@@ -1386,10 +1386,7 @@ end);
 -- Fully submerged (water level 3): the water screen warp. It is drawn here, by this script
 -- (the engine does not draw one for these volumes); the tool can turn it off.
 local warpEnabled = CreateClientConVar("waterleveler_underwater_warp", "1", true, false, "0 removes the underwater screen warp", 0, 1):GetBool();
-cvars.AddChangeCallback("waterleveler_underwater_warp", function(_, _, new)
-    warpEnabled = tobool(new);
-end, "wl_volumes_warp");
-
+cvars.AddChangeCallback("waterleveler_underwater_warp", function(_, _, new) warpEnabled = tobool(new); end, "wl_volumes_warp");
 hook.Add("RenderScreenspaceEffects", "wl_volumes_overlay", function()
     if not warpEnabled then return; end
     local ply = LocalPlayer();
