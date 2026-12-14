@@ -868,7 +868,7 @@ local function buildHullOutlineMesh(bx, r, g, b, a)
 
     local planes, order = {}, {};
     for _, corners in ipairs(bx.faces) do
-        local n = (corners[2] - corners[1]):Cross(corners[3] - corners[1]):GetNormalized();
+        local n = hullFaceNormal(corners);
         local pk = ("%.3f,%.3f,%.3f,%.2f"):format(round(n.x, 1000), round(n.y, 1000), round(n.z, 1000), round(n:Dot(corners[1]), 100));
         local plane = planes[pk];
         if not plane then
@@ -1109,11 +1109,13 @@ drawFill = function(bx, fill)
         top, pack = mat(bx.material), -1;
     end
 
-    local now = batching and passTime or CurTime();
     -- Animated once per distinct time, however many volumes share the material.
-    if top.animate and top.lastAnimated ~= now then
-        top.lastAnimated = now;
-        top.animate(now);
+    if top.animate then
+        local now = batching and passTime or CurTime();
+        if top.lastAnimated ~= now then
+            top.lastAnimated = now;
+            top.animate(now);
+        end
     end
 
     if top.directional then
