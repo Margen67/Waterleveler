@@ -576,10 +576,18 @@ local function emitVertex(p, s, t, n, cr, cg, cb, ca)
     emitCorner(p, p:Dot(s) / tile, p:Dot(t) / tile, s, t, n, cr, cg, cb, ca);
 end
 
-local function emitFan(corners, s, t, n, cr, cg, cb, ca, reverse)
-    local origin = corners[1];
-    for i = 2, #corners - 1 do
-        local second, third = corners[i], corners[i + 1];
+local function emitFan(corners, s, t, n, cr, cg, cb, ca, reverse, back)
+    local count = #corners;
+    -- `back` walks the corners from the last to the first, as a copy in reverse order would.
+    local origin = back and corners[count] or corners[1];
+    for i = 2, count - 1 do
+        local second, third;
+        if back then
+            second, third = corners[count + 1 - i], corners[count - i];
+        else
+            second, third = corners[i], corners[i + 1];
+        end
+
         if reverse then second, third = third, second; end
         emitVertex(origin, s, t, n, cr, cg, cb, ca);
         emitVertex(second, s, t, n, cr, cg, cb, ca);
@@ -596,8 +604,8 @@ local function emitHullFace(f, r, g, b, a, twoSided)
     if math.abs(outward.x) >= math.abs(outward.y) and math.abs(outward.x) >= math.abs(outward.z) then ax = Vector(0, 1, 0); end
     local s = (ax - outward * ax:Dot(outward)):GetNormalized();
     local t = outward:Cross(s);
-    emitFan(corners, s, t, outward, r, g, b, a, true);
-    if twoSided then emitFan(corners, s, t, outward * -1, r, g, b, a, false); end
+    emitFan(corners, s, t, outward, r, g, b, a, true, f.back);
+    if twoSided then emitFan(corners, s, t, outward * -1, r, g, b, a, false, f.back); end
 end
 
 -- The entry whose render state is set now; nil when it is not known (after a reset, a model
@@ -735,14 +743,10 @@ local function hullFaces(bx)
         -- Both sides of the group's outer boundary, with opposite winding: the inside first.
         local both = {};
         for _, f in ipairs(faces) do
-            local inner = {};
-            for i = #f.corners, 1, -1 do
-                inner[#inner + 1] = f.corners[i];
-            end
-
             both[#both + 1] = {
-                corners = inner,
-                outward = -f.outward
+                corners = f.corners,
+                outward = -f.outward,
+                back = true
             };
         end
 

@@ -434,16 +434,23 @@ pub(crate) fn override_table_tracks_count_and_bounds() {
 pub(crate) fn segment_box_entry_math() {
     let lo = [0.0; 3];
     let hi = [128.0; 3];
-    // Falling onto the top face from above.
-    let (t, axis, min_face, _) =
+    // Falling onto the top face from above, ending at the bottom face.
+    let (t, axis, min_face, exit) =
         segment_enters_box([64.0, 64.0, 300.0], [0.0, 0.0, -300.0], lo, hi).unwrap();
     assert!((t - 172.0 / 300.0).abs() < 1e-6);
     assert_eq!((axis, min_face), (2, false));
-    // Rising into the bottom face from below.
-    let (t, axis, min_face, _) =
-        segment_enters_box([64.0, 64.0, -100.0], [0.0, 0.0, 300.0], lo, hi).unwrap();
-    assert!((t - 1.0 / 3.0).abs() < 1e-6);
+    assert_eq!(exit, 1.0);
+    // The same, long enough to leave the box before it ends.
+    let (t, _, _, exit) =
+        segment_enters_box([64.0, 64.0, 300.0], [0.0, 0.0, -400.0], lo, hi).unwrap();
+    assert!((t - 172.0 / 400.0).abs() < 1e-6);
+    assert!((exit - 300.0 / 400.0).abs() < 1e-6);
+    // Rising into the bottom face from below, ending inside: it never leaves.
+    let (t, axis, min_face, exit) =
+        segment_enters_box([64.0, 64.0, -100.0], [0.0, 0.0, 200.0], lo, hi).unwrap();
+    assert!((t - 0.5).abs() < 1e-6);
     assert_eq!((axis, min_face), (2, true));
+    assert_eq!(exit, 1.0);
     // Sideways through the max-X face.
     let (_, axis, min_face, _) =
         segment_enters_box([300.0, 64.0, 64.0], [-300.0, 0.0, 0.0], lo, hi).unwrap();
