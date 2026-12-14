@@ -234,22 +234,24 @@ impl VolumeList {
     pub(crate) fn refresh_bounds(&mut self) {
         // Point queries scan the lanes (the box-only volumes) and the hull volumes up to
         // `TREE_MIN_VOLUMES` volumes and use the tree above, so only the one in use is built.
-        self.lanes = Lanes::default();
+        let Lanes { min, max, contents } = &mut self.lanes;
+        for lane in min.iter_mut().chain(max.iter_mut()) {
+            lane.clear();
+        }
+        contents.clear();
         self.hull_ids.clear();
         if self.list.len() <= TREE_MIN_VOLUMES {
-            let mut boxes: Vec<&Volume> = Vec::new();
             for (i, v) in self.list.iter().enumerate() {
                 if v.hull.is_some() {
                     self.hull_ids.push(i as u32);
                 } else {
-                    boxes.push(v);
+                    for axis in 0..3 {
+                        min[axis].push(v.min[axis]);
+                        max[axis].push(v.max[axis]);
+                    }
+                    contents.push(v.contents.bits());
                 }
             }
-            for axis in 0..3 {
-                self.lanes.min[axis] = boxes.iter().map(|v| v.min[axis]).collect();
-                self.lanes.max[axis] = boxes.iter().map(|v| v.max[axis]).collect();
-            }
-            self.lanes.contents = boxes.iter().map(|v| v.contents.bits()).collect();
         }
         self.tree = Bvh::build(&self.list);
         // The tree's root already holds the bounds of every volume; a short list is scanned.

@@ -248,16 +248,11 @@ local function finish(ply, id, box, opts)
     e.WLVolumeId = id;
     if box.hulls then
         e:SetPos(centre);
-        e.WLPoints = {};
-        for i, p in ipairs(box.hulls[1]) do
-            e.WLPoints[i] = p - centre;
-        end
-
-        e.WLSurface = box.surface;
-        -- A hull with more than one upward-facing face (a roof, a diamond) is split into pieces
-        -- that each have one surface plane, each with its own fluid object: a single plane would
-        -- put the splashes of props over the other slope at the wrong height.
-        -- A group's hulls are pieces of their own (and each is split in turn).
+        -- Only the buoyancy needs the shape. A hull with more than one upward-facing face (a
+        -- roof, a diamond) is split into pieces that each have one surface plane, each with its
+        -- own fluid object: a single plane would put the splashes of props over the other
+        -- slope at the wrong height. A group's hulls are pieces of their own (and each is
+        -- split in turn).
         local pieces = opts.fluid ~= false and waterleveler.HullPieces(id) or {};
         if #pieces > 1 then
             ---@diagnostic disable-next-line: inject-field
@@ -282,6 +277,13 @@ local function finish(ply, id, box, opts)
                     end
                 end
             end
+        elseif opts.fluid ~= false then
+            e.WLPoints = {};
+            for i, p in ipairs(box.hulls[1]) do
+                e.WLPoints[i] = p - centre;
+            end
+
+            e.WLSurface = box.surface;
         end
     end
 

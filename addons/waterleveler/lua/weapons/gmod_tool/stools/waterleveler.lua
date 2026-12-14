@@ -633,10 +633,11 @@ if CLIENT then
         local origin = (mins + maxs) * 0.5;
         if points then mins, maxs = origin + hullMins, origin + c.hullMaxs; end
         if WLWater.DrawVolume then
-            previewFill.r, previewFill.g, previewFill.b, previewFill.a = convar("color_r", 90), convar("color_g", 190), convar("color_b", 255), convar("color_a", 110);
             local materialCvar = handle("material");
             local material = materialCvar and materialCvar:GetString() or "";
             if material ~= lastMaterial then lastMaterial, lastSolid = material, isSolid(material); end
+            -- Only a solid-color preview uses the fill color.
+            if lastSolid then previewFill.r, previewFill.g, previewFill.b, previewFill.a = convar("color_r", 90), convar("color_g", 190), convar("color_b", 255), convar("color_a", 110); end
             local v = previewVolume;
             v.mins, v.maxs, v.origin, v.shapeKey = mins, maxs, origin, shapeKey;
             v.material, v.solid = lastSolid and "" or material, lastSolid;
