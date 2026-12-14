@@ -345,10 +345,10 @@ function WLWater.OpenMaterialPicker(current, onPick)
         local text = search:GetValue():lower();
         local kind = liquid();
         local waiting = false;
-        local function add(value, label, entryKind)
+        local function add(value, label, entryKind, key)
             entries[#entries + 1] = {
                 value = value,
-                key = value:lower(),
+                key = key or value:lower(),
                 label = label,
                 kind = entryKind
             };
@@ -365,8 +365,17 @@ function WLWater.OpenMaterialPicker(current, onPick)
             end
         end
 
-        local names, seen = {}, {};
+        local matched = 0;
+        -- A material that is not pinned and matches the search box.
+        local function consider(name, key)
+            if pinned[key] or text ~= "" and not key:find(text, 1, true) then return; end
+            matched = matched + 1;
+            add(name, name, "material", key);
+        end
+
         if showAll then
+            -- Each material once, as spelled by the first mounted path that has it.
+            local seen = {};
             for _, path in ipairs(game.paths) do
                 local scan = scanOf(path);
                 waiting = waiting or not scan.done;
@@ -374,19 +383,13 @@ function WLWater.OpenMaterialPicker(current, onPick)
                     local key = name:lower();
                     if not seen[key] then
                         seen[key] = true;
-                        names[#names + 1] = name;
+                        consider(name, key);
                     end
                 end
             end
         else
-            names = defaultNames(game.games, kind);
-        end
-
-        local matched = 0;
-        for _, name in ipairs(names) do
-            if not pinned[name:lower()] and (text == "" or name:lower():find(text, 1, true)) then
-                matched = matched + 1;
-                add(name, name, "material");
+            for _, name in ipairs(defaultNames(game.games, kind)) do
+                consider(name, name:lower());
             end
         end
 
