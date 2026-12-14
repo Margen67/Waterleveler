@@ -386,8 +386,15 @@ unsafe fn cut_arg(l: State, idx: i32) -> Option<f32> {
 /// hulls cut off below `cut` first when it is given: the drawn bottom of a volume starts a
 /// little above what it rests on.
 fn faces_of<'a>(hulls: &[&'a Hull], cut: Option<f32>) -> Cow<'a, [Vec<[f32; 3]>]> {
+    // One hull: its own faces (borrowed), or those of its trimmed copy (moved out of it).
+    if let [hull] = hulls {
+        return match cut.and_then(|z| hull.trimmed(z)) {
+            Some(trimmed) => Cow::Owned(trimmed.faces),
+            None => Cow::Borrowed(&hull.faces),
+        };
+    }
     let Some(z) = cut else {
-        return outer_faces(hulls);
+        return Cow::Owned(Hull::group_faces(hulls));
     };
     // A hull that lies wholly below the cut has nothing left above it: it is left out. (Used
     // uncut it would stick out below the new bottom, and its joint walls with the other hulls,
@@ -408,27 +415,11 @@ fn faces_of<'a>(hulls: &[&'a Hull], cut: Option<f32>) -> Cow<'a, [Vec<[f32; 3]>]
     if kept.is_empty() {
         kept = hulls.iter().copied().map(|h| (h, h.trimmed(z))).collect();
     }
-    // One hull left: its faces are used as they are, or moved out of its trimmed copy.
-    if kept.len() == 1 {
-        return match kept.swap_remove(0) {
-            (_, Some(cut_hull)) => Cow::Owned(cut_hull.faces),
-            (hull, None) => Cow::Borrowed(&hull.faces),
-        };
-    }
     let used: Vec<&Hull> = kept
         .iter()
         .map(|(h, cut_hull)| cut_hull.as_ref().unwrap_or(h))
         .collect();
-    Cow::Owned(outer_faces(&used).into_owned())
-}
-
-/// The faces of one hull, or the outer surface of several.
-fn outer_faces<'a>(hulls: &[&'a Hull]) -> Cow<'a, [Vec<[f32; 3]>]> {
-    if let [hull] = hulls {
-        Cow::Borrowed(&hull.faces)
-    } else {
-        Cow::Owned(Hull::group_faces(hulls))
-    }
+    Cow::Owned(Hull::group_faces(&used))
 }
 
 /// Pushes `faces` as a table of flat tables of corners.
