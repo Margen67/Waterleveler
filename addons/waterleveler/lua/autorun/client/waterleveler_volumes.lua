@@ -316,7 +316,10 @@ local function wrapGeneric(m)
         end
 
         if advance and scroll then
-            animate = function(t) advance(t); scroll(t); end;
+            animate = function(t)
+                advance(t);
+                scroll(t);
+            end;
         else
             animate = advance or scroll;
         end
