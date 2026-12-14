@@ -1414,9 +1414,28 @@ end);
 -- (the engine does not draw one for these volumes); the tool can turn it off.
 local warpEnabled = CreateClientConVar("waterleveler_underwater_warp", "1", true, false, "0 removes the underwater screen warp", 0, 1):GetBool();
 cvars.AddChangeCallback("waterleveler_underwater_warp", function(_, _, new) warpEnabled = tobool(new); end, "wl_volumes_warp");
+-- The specks that float in the water are fleck particles. While submerged they can be hidden
+-- by swapping the fleck materials' texture for a transparent one.
+local drawFlecks = CreateClientConVar("waterleveler_underwater_flecks", "1", true, false, "0 hides the floating fleck particles while underwater", 0, 1):GetBool();
+cvars.AddChangeCallback("waterleveler_underwater_flecks", function(_, _, new) drawFlecks = tobool(new); end, "wl_volumes_flecks");
+local fleckTextures = {"effects/fleck_cement1", "effects/fleck_cement2"};
+local fleckMaterials = {Material(fleckTextures[1]), Material(fleckTextures[2])};
+local flecksHidden = false;
+local function hideFlecks(hide)
+    if hide == flecksHidden then return; end
+    flecksHidden = hide;
+    for i, m in ipairs(fleckMaterials) do
+        m:SetTexture("$basetexture", hide and "waterleveler/transparent" or fleckTextures[i]);
+    end
+end
+
+-- After a Lua refresh the textures may still be swapped.
+flecksHidden = true;
+hideFlecks(false);
+
 hook.Add("RenderScreenspaceEffects", "wl_volumes_overlay", function()
-    if not warpEnabled then return; end
     local ply = LocalPlayer();
-    if not IsValid(ply) or not ply:Alive() then return; end
-    if ply:WaterLevel() >= 3 then DrawMaterialOverlay("effects/water_warp01", 0.1); end
+    local submerged = IsValid(ply) and ply:Alive() and ply:WaterLevel() >= 3;
+    hideFlecks(submerged and not drawFlecks);
+    if submerged and warpEnabled then DrawMaterialOverlay("effects/water_warp01", 0.1); end
 end);
