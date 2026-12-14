@@ -90,6 +90,7 @@ end
 
 ---@param get fun(name: string): number
 ---@param out Vector? filled in and returned instead of a new Vector
+---@return Vector
 local function readSize(get, out)
     out = out or Vector();
     out.x, out.y, out.z = math.Clamp(get("size_x"), minSize, maxSize), math.Clamp(get("size_y"), minSize, maxSize), math.Clamp(get("size_z"), minSize, maxSize);
@@ -100,6 +101,7 @@ end
 ---@param get fun(name: string): number
 ---@param size Vector
 ---@param out Vector? filled in and returned instead of a new Vector
+---@return Vector
 local function readOffset(get, size, out)
     out = out or Vector();
     local max = math.max(size.x, size.y, size.z);
