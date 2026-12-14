@@ -407,29 +407,30 @@ impl Hull {
         for (i, hull) in hulls.iter().enumerate() {
             for (face, plane) in hull.faces.iter().zip(&hull.planes) {
                 let face_bounds = corner_bounds(face);
-                let mut parts: Vec<Vec<[f64; 3]>> =
-                    vec![face.iter().map(|c| c.map(f64::from)).collect()];
-                for (j, other) in hulls.iter().enumerate() {
-                    // Fully hidden by the hulls so far: the rest cannot bring it back.
-                    if parts.is_empty() {
-                        break;
-                    }
-                    if i == j {
-                        continue;
-                    }
-                    // Too far from the other hull to touch it: nothing of the face is inside it.
-                    if apart(face_bounds, bounds[j]) {
-                        continue;
-                    }
-                    // Flush with one of the other's faces and facing the same way: the earlier
-                    // hull keeps the face, so both are not removed.
+                // The hulls that can clip this face: near enough to touch it, and not flush
+                // with it (flush with one of the other's faces and facing the same way: the
+                // earlier hull keeps the face, so both are not removed).
+                let mut clippers = hulls.iter().enumerate().filter_map(|(j, other)| {
                     let flush = j > i
                         && other.planes.iter().any(|q| {
                             dot32(&[q[0], q[1], q[2], 0.0], [plane[0], plane[1], plane[2]]) > 0.999
                                 && (q[3] - plane[3]).abs() < 0.05
                         });
-                    if flush {
-                        continue;
+                    (i != j && !apart(face_bounds, bounds[j]) && !flush).then_some(other)
+                });
+                // Nothing clips it: it goes out as it is.
+                let Some(first) = clippers.next() else {
+                    out.push(face.clone());
+                    continue;
+                };
+                let mut parts = outside_of(
+                    face.iter().map(|c| c.map(f64::from)).collect(),
+                    &first.planes,
+                );
+                for other in clippers {
+                    // Fully hidden by the hulls so far: the rest cannot bring it back.
+                    if parts.is_empty() {
+                        break;
                     }
                     parts = parts
                         .into_iter()

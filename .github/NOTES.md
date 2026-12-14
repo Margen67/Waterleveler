@@ -156,7 +156,7 @@ Verified by `cargo test` (the ones that need `server.dll` take its path in `SERV
 the signatures match exactly once; the detour and trampoline run the **real
 `SetWaterLevel` machine code** from that DLL, substitute the override, pass other calls
 through, and uninstall restores the bytes exactly; the volume store and its lookup (lanes and
-BVH), the trace maths (`plan_trace`: inside, leaving, entering, hulls, the entry depth), the
+BVH), the trace maths (`plan_trace_in`: inside, leaving, entering, hulls, the entry depth), the
 hull-pellet probe, and the vtable hooks run against fake `IEngineTrace` objects.
 
 Verified in a live game (Windows x64 and Linux x64, singleplayer, listen server and dedicated server, on the default, dev and x86-64 branches where each exists, `gm_construct`): the

@@ -18,7 +18,7 @@ local boxes = {}; -- in the order the server sent them; also by id in `byId`
 -- Set whenever the volumes change; the draw hook then rebuilds its order even if the view is the same.
 local drawDirty = true;
 local byId = {};
-local syncVolumeEntities, addVolumeEntity, removeVolumeEntity; -- defined with the drawing code below
+local destroyBuilt; -- defined with the drawing code below
 local modeReset, modeAdd, modeRemove = 0, 1, 2;
 local function readBox()
     local id = net.ReadUInt(32);
@@ -32,7 +32,8 @@ local function readBox()
         liquid = net.ReadString(),
         solid = net.ReadBool(),
         outline = net.ReadBool(),
-        tool = net.ReadBool()
+        tool = net.ReadBool(),
+        persist = true -- as opposed to the tool's preview
     };
 
     local hullCount = net.ReadUInt(6);
@@ -100,12 +101,17 @@ function WLWater.AnyInBox(mins, maxs)
     return false;
 end
 
--- A volume gone: its entity, its volume in the client module and its entries here.
+-- A volume gone: its meshes, its volume in the client module and its entries here.
+-- The last volume takes its place in `boxes`, which `slot` indexes.
 local function removeBox(b)
-    removeVolumeEntity(b);
+    drawDirty = true;
+    destroyBuilt(b);
     if waterlevelercore and b.moduleId then waterlevelercore.RemoveVolume(b.moduleId); end
     byId[b.id] = nil;
-    table.RemoveByValue(boxes, b);
+    local last = boxes[#boxes];
+    boxes[b.slot] = last;
+    last.slot = b.slot;
+    boxes[#boxes] = nil;
 end
 
 -- The client module (gmcl_waterlevelercore) makes the client's own water queries see the
@@ -114,9 +120,10 @@ net.Receive("wl_volumes", function()
     local mode = net.ReadUInt(2);
     if mode == modeReset then
         for _, b in ipairs(boxes) do
-            removeVolumeEntity(b);
+            destroyBuilt(b);
         end
 
+        drawDirty = true;
         boxes, byId = {}, {};
         if waterlevelercore then waterlevelercore.ClearVolumes(); end
     elseif mode == modeAdd then
@@ -127,6 +134,7 @@ net.Receive("wl_volumes", function()
                 local b = readBox();
                 if byId[b.id] then removeBox(byId[b.id]); end
                 boxes[#boxes + 1] = b;
+                b.slot = #boxes;
                 drawDirty = true;
                 byId[b.id] = b;
                 if b.flats then
@@ -134,8 +142,6 @@ net.Receive("wl_volumes", function()
                 elseif waterlevelercore then
                     b.moduleId = waterlevelercore.AddVolume(b.mins.x, b.mins.y, b.mins.z, b.maxs.x, b.maxs.y, b.maxs.z, b.liquid);
                 end
-
-                addVolumeEntity(b);
             end
         end);
 
@@ -284,24 +290,27 @@ local function wrapGeneric(m)
         if scaled then params["$basetexturetransform"] = "center .5 .5 scale 1 1 rotate 0 translate 0 0"; end
         local um = CreateMaterial("wl_unlit_" .. unlitCount, "UnlitGeneric", inherit(m, params));
         local frames = tex:GetNumAnimationFrames();
-        local sv = scaled and m:GetVector("$texscale") or Vector(1, 1, 0);
-        local scrollX, scrollY = math.cos(math.rad(45)) * 0.025, math.sin(math.rad(45)) * 0.025;
-        local scrollMatrix, scrollScale, scrollMove = Matrix(), Vector(sv.x, sv.y, 1), Vector();
-        scrollMatrix:SetScale(scrollScale);
-        local lastFrame;
-        animate = function(t)
-            local frame = math.floor(t * 20) % frames;
-            if frame ~= lastFrame and frames > 1 then
-                lastFrame = frame;
-                um:SetInt("$frame", frame);
-            end
+        -- A static material needs no animation at all.
+        if frames > 1 or scaled then
+            local sv = scaled and m:GetVector("$texscale") or Vector(1, 1, 0);
+            local scrollX, scrollY = math.cos(math.rad(45)) * 0.025, math.sin(math.rad(45)) * 0.025;
+            local scrollMatrix, scrollScale, scrollMove = Matrix(), Vector(sv.x, sv.y, 1), Vector();
+            scrollMatrix:SetScale(scrollScale);
+            local lastFrame;
+            animate = function(t)
+                local frame = math.floor(t * 20) % frames;
+                if frame ~= lastFrame and frames > 1 then
+                    lastFrame = frame;
+                    um:SetInt("$frame", frame);
+                end
 
-            if scaled then
-                scrollMove.x, scrollMove.y = scrollX * t, scrollY * t;
-                scrollMatrix:SetTranslation(scrollMove);
-                um:SetMatrix("$basetexturetransform", scrollMatrix);
-            end
-        end;
+                if scaled then
+                    scrollMove.x, scrollMove.y = scrollX * t, scrollY * t;
+                    scrollMatrix:SetTranslation(scrollMove);
+                    um:SetMatrix("$basetexturetransform", scrollMatrix);
+                end
+            end;
+        end
 
         local color = Color(255, 255, 255, 200);
         local tintText = m:GetString("$color");
@@ -505,24 +514,23 @@ local function emitCorner(p, u, v, s, t, n, cr, cg, cb, ca)
     mesh.AdvanceVertex();
 end
 
--- One tiled quad, a -> b -> c -> d. Every vertex carries a colour, a normal
+-- One tiled quad, a -> b -> c -> d, with texture axes `s` and `t`. Every vertex carries a colour, a normal
 -- and tangents: leaving them unset makes lit or shader-driven materials
 -- (including water) flicker or render black.
 ---@param a Vector
 ---@param b Vector
 ---@param c Vector
 ---@param d Vector
----@param uLen number
----@param vLen number
+---@param u number
+---@param v number
+---@param s Vector
+---@param t Vector
 ---@param cr number
 ---@param cg number
 ---@param cb number
 ---@param ca number
 ---@param outward Vector
-local function emitQuad(a, b, c, d, uLen, vLen, cr, cg, cb, ca, outward)
-    local u, v = uLen / tile, vLen / tile;
-    local s = (b - a):GetNormalized();
-    local t = (d - a):GetNormalized();
+local function emitQuad(a, b, c, d, u, v, s, t, cr, cg, cb, ca, outward)
     -- The engine's front face is the clockwise one, so the quad is wound clockwise as seen from
     -- outside the box; the lighting normal points out of it.
     if s:Cross(t):Dot(outward) > 0 then
@@ -541,22 +549,17 @@ end
 -- A box face is a quad, plus a second one facing the other way when the volume is seen from
 -- inside as well (`twoSided`).
 local function emitBoxFace(f, r, g, b, a, twoSided)
-    emitQuad(f.a, f.b, f.c, f.d, f.uLen, f.vLen, r, g, b, a, f.outward);
-    if twoSided then emitQuad(f.a, f.b, f.c, f.d, f.uLen, f.vLen, r, g, b, a, f.outward * -1); end
+    local u, v = f.uLen / tile, f.vLen / tile;
+    local s, t = (f.b - f.a):GetNormalized(), (f.d - f.a):GetNormalized();
+    emitQuad(f.a, f.b, f.c, f.d, u, v, s, t, r, g, b, a, f.outward);
+    if twoSided then emitQuad(f.a, f.b, f.c, f.d, u, v, s, t, r, g, b, a, f.outward * -1); end
 end
 
 -- One triangle fan for a convex polygon (corners counter-clockwise seen from outside), with the
 -- texture laid out in world units along the face. `reverse` winds it clockwise from outside.
 local function emitVertex(p, s, t, n, cr, cg, cb, ca)
-    mesh.Position(p);
-    mesh.Color(cr, cg, cb, ca);
-    mesh.Normal(n);
-    mesh.TangentS(s);
-    mesh.TangentT(t);
-    mesh.UserData(s.x, s.y, s.z, 1);
     -- Measured from the world origin, so faces on the same plane share one texture layout.
-    mesh.TexCoord(0, p:Dot(s) / tile, p:Dot(t) / tile);
-    mesh.AdvanceVertex();
+    emitCorner(p, p:Dot(s) / tile, p:Dot(t) / tile, s, t, n, cr, cg, cb, ca);
 end
 
 local function emitFan(corners, s, t, n, cr, cg, cb, ca, reverse)
@@ -737,7 +740,7 @@ local function hullFaces(bx)
     return faces;
 end
 
-local function destroyBuilt(bx)
+destroyBuilt = function(bx)
     if bx.lines then
         for _, lines in pairs(bx.lines) do
             if lines.mesh then lines.mesh:Destroy(); end
@@ -750,7 +753,7 @@ local function destroyBuilt(bx)
         if bx.built.mesh then bx.built.mesh:Destroy(); end
         bx.built = nil;
     end
-end
+end;
 
 local preview = {}; -- the tool's preview volume: the mesh of its current size, around the origin
 local previewMatrix = Matrix(); -- reused: only its translation changes
@@ -1310,43 +1313,6 @@ hook.Add("PreDrawTranslucentRenderables", "wl_volumes_draw", function(depth, sky
     batching = false;
 end);
 
--- Every volume has an entity (the debug view and the map cleanup know them), but it draws
--- nothing: the hook above does.
-scripted_ents.Register({
-    Type = "anim",
-    Draw = function() end,
-}, "wl_volume_draw");
-
-addVolumeEntity = function(bx)
-    -- Every volume has an entity: the debug view can draw any of them.
-    local e = ents.CreateClientside("wl_volume_draw");
-    if not IsValid(e) then return; end
-    local centre = (bx.mins + bx.maxs) * 0.5;
-    e:SetModel("models/error.mdl");
-    e:SetPos(centre);
-    e:Spawn();
-    bx.persist = true;
-    e:SetRenderBounds(bx.mins - centre, bx.maxs - centre);
-    bx.ent = e;
-end;
-
-removeVolumeEntity = function(bx)
-    drawDirty = true;
-    destroyBuilt(bx);
-    if IsValid(bx.ent) then bx.ent:Remove(); end
-    bx.ent = nil;
-end;
-
--- A map cleanup removes the client-side entities: make them all again.
-syncVolumeEntities = function()
-    for _, bx in ipairs(boxes) do
-        removeVolumeEntity(bx);
-        addVolumeEntity(bx);
-    end
-end;
-
--- Map cleanups remove client-side entities too.
-hook.Add("PostCleanupMap", "wl_volumes_entities", function() syncVolumeEntities(); end);
 -- Debugging: what do the client's own water queries answer?
 local function volumeAt(p)
     for i, b in ipairs(boxes) do
@@ -1419,9 +1385,13 @@ end);
 
 -- Fully submerged (water level 3): the water screen warp. It is drawn here, by this script
 -- (the engine does not draw one for these volumes); the tool can turn it off.
-local warpEnabled = CreateClientConVar("waterleveler_underwater_warp", "1", true, false, "0 removes the underwater screen warp", 0, 1);
+local warpEnabled = CreateClientConVar("waterleveler_underwater_warp", "1", true, false, "0 removes the underwater screen warp", 0, 1):GetBool();
+cvars.AddChangeCallback("waterleveler_underwater_warp", function(_, _, new)
+    warpEnabled = tobool(new);
+end, "wl_volumes_warp");
+
 hook.Add("RenderScreenspaceEffects", "wl_volumes_overlay", function()
-    if not warpEnabled:GetBool() then return; end
+    if not warpEnabled then return; end
     local ply = LocalPlayer();
     if not IsValid(ply) or not ply:Alive() then return; end
     if ply:WaterLevel() >= 3 then DrawMaterialOverlay("effects/water_warp01", 0.1); end

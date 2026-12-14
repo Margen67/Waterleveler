@@ -386,7 +386,7 @@ pub(crate) struct RayFields {
     pub(crate) extents: [f32; 3],
 }
 
-/// What a ray does to a trace result, decided by `plan_trace` and written by
+/// What a ray does to a trace result, decided by `plan_trace_in` and written by
 /// `apply_water_to_trace_at`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum TraceOutcome {
@@ -466,19 +466,8 @@ fn entry_into(
 
 /// The water logic, on plain values: what `ray` does to a trace whose fraction is
 /// `current`, counting only the volumes whose contents `mask` asks for. `None` leaves
-/// the trace alone.
-#[cfg(all(test, target_os = "linux"))]
-pub(crate) fn plan_trace(
-    vols: &[Volume],
-    ray: &RayFields,
-    current: f32,
-    mask: Contents,
-) -> Option<TraceOutcome> {
-    plan_trace_in(vols, ray, segment_span(ray.start, ray.delta), current, mask)
-}
-
-/// `plan_trace` for a caller that already has the ray's box (`segment_span` of its start and
-/// delta), so the hook's check against all the volumes and this one share it.
+/// the trace alone. `span` is the ray's box (`segment_span` of its start and delta), which the
+/// hook's check against all the volumes shares.
 pub(crate) fn plan_trace_in(
     vols: &[Volume],
     ray: &RayFields,
@@ -594,7 +583,7 @@ pub(crate) fn plan_trace_in(
 }
 
 /// Same, with the offset of `Ray_t::m_IsSwept` given explicitly. Only the reads of the
-/// ray and the writes of the trace are here; `plan_trace` decides what to write.
+/// ray and the writes of the trace are here; `plan_trace_in` decides what to write.
 #[cfg(all(test, target_os = "linux"))]
 pub(crate) unsafe fn apply_water_to_trace_at(
     vols: &[Volume],
@@ -770,7 +759,7 @@ pub(crate) fn span_misses_bounds(
 
 engine_abi_item! {
 /// Replacement for `IEngineTrace::TraceRay`: runs the engine's trace, then, for a trace
-/// with a water bit in its mask, lets `plan_trace` rewrite the result for the volumes the
+/// with a water bit in its mask, lets `plan_trace_in` rewrite the result for the volumes the
 /// ray touches. A trace without one is only remembered when it is a small hull (a shotgun
 /// pellet), see `note_small_hull`.
 pub(crate) unsafe fn hook_trace_ray(

@@ -125,8 +125,20 @@ fn box_hull_matches_box_path() {
         };
         assert!(
             same_outcome(
-                plan_trace(&boxed, &ray, current, Contents::WATER),
-                plan_trace(&hulled, &ray, current, Contents::WATER),
+                plan_trace_in(
+                    &boxed,
+                    &ray,
+                    segment_span(ray.start, ray.delta),
+                    current,
+                    Contents::WATER
+                ),
+                plan_trace_in(
+                    &hulled,
+                    &ray,
+                    segment_span(ray.start, ray.delta),
+                    current,
+                    Contents::WATER
+                ),
             ),
             "round {round}: {ray:?} current {current}"
         );
@@ -280,7 +292,13 @@ fn trace_enters_through_a_tilted_face() {
         plane_dist,
         fraction,
         ..
-    }) = plan_trace(&[diamond], &ray, 1.0, Contents::WATER)
+    }) = plan_trace_in(
+        &[diamond],
+        &ray,
+        segment_span(ray.start, ray.delta),
+        1.0,
+        Contents::WATER,
+    )
     else {
         panic!("no entry");
     };
@@ -494,7 +512,13 @@ fn a_ray_starting_in_the_box_above_a_sloped_face_still_enters() {
     assert!(!wedge.contains_point(ray.start));
     let Some(TraceOutcome::Enters {
         normal, fraction, ..
-    }) = plan_trace(std::slice::from_ref(&wedge), &ray, 1.0, Contents::WATER)
+    }) = plan_trace_in(
+        std::slice::from_ref(&wedge),
+        &ray,
+        segment_span(ray.start, ray.delta),
+        1.0,
+        Contents::WATER,
+    )
     else {
         panic!("no entry");
     };
@@ -507,7 +531,13 @@ fn a_ray_starting_in_the_box_above_a_sloped_face_still_enters() {
         ..ray
     };
     assert!(matches!(
-        plan_trace(&[wedge], &ray, 1.0, Contents::WATER),
+        plan_trace_in(
+            &[wedge],
+            &ray,
+            segment_span(ray.start, ray.delta),
+            1.0,
+            Contents::WATER
+        ),
         Some(TraceOutcome::Enters { .. })
     ));
 }

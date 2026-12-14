@@ -24,21 +24,21 @@ pub(crate) fn bubble_trail_clip_math() {
     let v = [water(1, [0.0; 3], [128.0; 3])];
     // Fully inside, or nowhere near: unchanged.
     assert_eq!(
-        clip_bubble_trail(&v, [10.0; 3], [100.0; 3]),
+        clip_bubble_trail_by(&v, [10.0; 3], [90.0, 90.0, 90.0]),
         BubbleClip::Keep
     );
     assert_eq!(
-        clip_bubble_trail(&v, [500.0; 3], [600.0; 3]),
+        clip_bubble_trail_by(&v, [500.0; 3], [100.0, 100.0, 100.0]),
         BubbleClip::Keep
     );
     assert_eq!(
-        clip_bubble_trail(&v, [5.0, 5.0, 5.0], [5.0, 5.0, 5.0]),
+        clip_bubble_trail_by(&v, [5.0, 5.0, 5.0], [0.0, 0.0, 0.0]),
         BubbleClip::Keep
     );
 
     // Out through a side wall: 64 inside, 1000 units of flight.
     let BubbleClip::Clipped(a, b, frac) =
-        clip_bubble_trail(&v, [64.0, 64.0, 64.0], [1064.0, 64.0, 64.0])
+        clip_bubble_trail_by(&v, [64.0, 64.0, 64.0], [1000.0, 0.0, 0.0])
     else {
         panic!("expected a clip");
     };
@@ -51,7 +51,7 @@ pub(crate) fn bubble_trail_clip_math() {
 
     // From outside through the box: clipped at both walls.
     let BubbleClip::Clipped(a, b, frac) =
-        clip_bubble_trail(&v, [-100.0, 64.0, 64.0], [300.0, 64.0, 64.0])
+        clip_bubble_trail_by(&v, [-100.0, 64.0, 64.0], [400.0, 0.0, 0.0])
     else {
         panic!("expected a clip");
     };
@@ -60,7 +60,7 @@ pub(crate) fn bubble_trail_clip_math() {
 
     // Grazing the wall leaves less than the nudge: nothing to draw.
     assert_eq!(
-        clip_bubble_trail(&v, [127.9, 64.0, 64.0], [1000.0, 64.0, 64.0]),
+        clip_bubble_trail_by(&v, [127.9, 64.0, 64.0], [872.1, 0.0, 0.0]),
         BubbleClip::Skip
     );
 
@@ -70,7 +70,7 @@ pub(crate) fn bubble_trail_clip_math() {
         water(2, [0.0; 3], [128.0; 3]),
     ];
     let BubbleClip::Clipped(_, b, _) =
-        clip_bubble_trail(&two, [64.0, 64.0, 64.0], [1000.0, 64.0, 64.0])
+        clip_bubble_trail_by(&two, [64.0, 64.0, 64.0], [936.0, 0.0, 0.0])
     else {
         panic!("expected a clip");
     };

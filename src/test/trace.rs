@@ -802,7 +802,7 @@ pub(crate) fn trails_that_miss_the_bounds_are_never_clipped() {
         if segment_misses_bounds(list.bounds, f, d, [0.0; 3]) {
             misses += 1;
             assert_eq!(
-                clip_bubble_trail(&list, f, t),
+                clip_bubble_trail_by(&list, f, d),
                 BubbleClip::Keep,
                 "{f:?} {t:?}"
             );
