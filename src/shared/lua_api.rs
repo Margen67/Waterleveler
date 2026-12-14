@@ -3,6 +3,7 @@
 
 use crate::*;
 use gmod::lua::{State, LUA_TNIL, LUA_TNONE, LUA_TNUMBER, LUA_TSTRING, LUA_TTABLE, LUA_TUSERDATA};
+use std::borrow::Cow;
 use std::ffi::CStr;
 use std::sync::{Arc, Mutex};
 
@@ -358,15 +359,7 @@ pub(crate) unsafe fn l_group_faces(l: State) -> i32 {
             }
         }
         let faces = faces_of(&built.iter().collect::<Vec<_>>(), cut_arg(l, 2));
-        l.create_table(faces.len() as i32, 0);
-        for (n, face) in faces.iter().enumerate() {
-            l.create_table(face.len() as i32 * 3, 0);
-            for (i, c) in face.iter().flatten().enumerate() {
-                l.push_number(f64::from(*c));
-                l.raw_seti(-2, i as i32 + 1);
-            }
-            l.raw_seti(-2, n as i32 + 1);
-        }
+        push_faces(l, &faces);
         1
     }
 }
@@ -392,7 +385,7 @@ unsafe fn cut_arg(l: State, idx: i32) -> Option<f32> {
 /// The outer faces of `hulls` (several: a group, the joints between them left out), with the
 /// hulls cut off below `cut` first when it is given: the drawn bottom of a volume starts a
 /// little above what it rests on.
-fn faces_of(hulls: &[&Hull], cut: Option<f32>) -> Vec<Vec<[f32; 3]>> {
+fn faces_of<'a>(hulls: &[&'a Hull], cut: Option<f32>) -> Cow<'a, [Vec<[f32; 3]>]> {
     let Some(z) = cut else {
         return outer_faces(hulls);
     };
@@ -419,15 +412,30 @@ fn faces_of(hulls: &[&Hull], cut: Option<f32>) -> Vec<Vec<[f32; 3]>> {
         .iter()
         .map(|(h, cut_hull)| cut_hull.as_ref().unwrap_or(h))
         .collect();
-    outer_faces(&used)
+    Cow::Owned(outer_faces(&used).into_owned())
 }
 
 /// The faces of one hull, or the outer surface of several.
-fn outer_faces(hulls: &[&Hull]) -> Vec<Vec<[f32; 3]>> {
+fn outer_faces<'a>(hulls: &[&'a Hull]) -> Cow<'a, [Vec<[f32; 3]>]> {
     if let [hull] = hulls {
-        hull.faces.clone()
+        Cow::Borrowed(&hull.faces)
     } else {
-        Hull::group_faces(hulls)
+        Cow::Owned(Hull::group_faces(hulls))
+    }
+}
+
+/// Pushes `faces` as a table of flat tables of corners.
+unsafe fn push_faces(l: State, faces: &[Vec<[f32; 3]>]) {
+    unsafe {
+        l.create_table(faces.len() as i32, 0);
+        for (n, face) in faces.iter().enumerate() {
+            l.create_table(face.len() as i32 * 3, 0);
+            for (i, c) in face.iter().flatten().enumerate() {
+                l.push_number(f64::from(*c));
+                l.raw_seti(-2, i as i32 + 1);
+            }
+            l.raw_seti(-2, n as i32 + 1);
+        }
     }
 }
 
@@ -447,15 +455,7 @@ pub(crate) unsafe fn l_hull_faces(l: State) -> i32 {
             &hulls.iter().map(|h| &**h).collect::<Vec<_>>(),
             cut_arg(l, 2),
         );
-        l.create_table(faces.len() as i32, 0);
-        for (n, face) in faces.iter().enumerate() {
-            l.create_table(face.len() as i32 * 3, 0);
-            for (i, c) in face.iter().flatten().enumerate() {
-                l.push_number(f64::from(*c));
-                l.raw_seti(-2, i as i32 + 1);
-            }
-            l.raw_seti(-2, n as i32 + 1);
-        }
+        push_faces(l, &faces);
         1
     }
 }

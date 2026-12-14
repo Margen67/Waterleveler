@@ -177,6 +177,7 @@ function WLWater.OpenMaterialPicker(current, onPick)
     local original = string.Trim(current or "");
     local state = {
         selected = original,
+        selectedKey = original:lower(), -- compared with each entry's `key`
         kept = false
     };
 
@@ -233,12 +234,13 @@ function WLWater.OpenMaterialPicker(current, onPick)
     list:DockMargin(0, 4, 0, 4);
     -- The rows: {value = what the tool's material is set to, label, kind}.
     local entries, rows, shown = {}, {}, 0;
+    local solidR, solidG, solidB = GetConVar("waterleveler_color_r"), GetConVar("waterleveler_color_g"), GetConVar("waterleveler_color_b");
     local function liquid()
-        return GetConVar("waterleveler_liquid"):GetString():lower() == "slime" and "slime" or "water";
+        return WLWater.IsSlime(GetConVar("waterleveler_liquid"):GetString()) and "slime" or "water";
     end
 
     local function choose(value)
-        state.selected = value;
+        state.selected, state.selectedKey = value, value:lower();
         onPick(value);
     end
 
@@ -254,14 +256,13 @@ function WLWater.OpenMaterialPicker(current, onPick)
             row:SetText("");
             ---@diagnostic disable-next-line: inject-field
             row.Paint = function(self, w, h)
-                local selected = state.selected:lower() == entry.value:lower();
+                local selected = state.selectedKey == entry.key;
                 surface.SetDrawColor(selected and colorSelected or self:IsHovered() and colorHover or colorRow);
                 surface.DrawRect(0, 0, w, h);
                 surface.SetDrawColor(colorEdge);
                 surface.DrawOutlinedRect(0, 0, w, h);
                 if entry.kind == "solid" then
-                    local cv = function(name) return GetConVar("waterleveler_color_" .. name):GetInt(); end;
-                    surface.SetDrawColor(cv("r"), cv("g"), cv("b"));
+                    surface.SetDrawColor(solidR:GetInt(), solidG:GetInt(), solidB:GetInt());
                     surface.DrawRect(4, 4, h - 8, h - 8);
                 elseif entry.kind == "none" then
                     surface.SetDrawColor(colorEdge);
@@ -313,7 +314,7 @@ function WLWater.OpenMaterialPicker(current, onPick)
 
     local function indexOfSelected()
         for i, entry in ipairs(entries) do
-            if entry.value:lower() == state.selected:lower() then return i; end
+            if entry.key == state.selectedKey then return i; end
         end
     end
 
@@ -347,6 +348,7 @@ function WLWater.OpenMaterialPicker(current, onPick)
         local function add(value, label, entryKind)
             entries[#entries + 1] = {
                 value = value,
+                key = value:lower(),
                 label = label,
                 kind = entryKind
             };

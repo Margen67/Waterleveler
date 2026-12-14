@@ -373,8 +373,12 @@ function WLWater.SpawnHullGroup(ply, hulls, opts, caller)
             flat[#flat + 1] = p.x;
             flat[#flat + 1] = p.y;
             flat[#flat + 1] = p.z;
-            mins = mins and Vector(math.min(mins.x, p.x), math.min(mins.y, p.y), math.min(mins.z, p.z)) or Vector(p);
-            maxs = maxs and Vector(math.max(maxs.x, p.x), math.max(maxs.y, p.y), math.max(maxs.z, p.z)) or Vector(p);
+            if mins then
+                mins.x, mins.y, mins.z = math.min(mins.x, p.x), math.min(mins.y, p.y), math.min(mins.z, p.z);
+                maxs.x, maxs.y, maxs.z = math.max(maxs.x, p.x), math.max(maxs.y, p.y), math.max(maxs.z, p.z);
+            else
+                mins, maxs = Vector(p), Vector(p);
+            end
         end
 
         flats[h], lists[h] = flat, list;

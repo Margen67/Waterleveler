@@ -207,23 +207,21 @@ unsafe fn attach_fluid(l: State) -> i32 {
         }
         let mut fluid = FluidSettings::default();
         let mut opts = 0;
-        if l.lua_type(6) == LUA_TNUMBER {
-            fluid.damping = l.to_number(6) as f32;
-        } else if l.lua_type(6) == LUA_TTABLE {
-            opts = 6;
+        match l.lua_type(6) {
+            LUA_TNUMBER => fluid.damping = l.to_number(6) as f32,
+            LUA_TTABLE => opts = 6,
+            _ => {}
         }
         if l.lua_type(7) == LUA_TTABLE {
             opts = 7;
         }
         if opts != 0 {
-            let num = |name: &CStr, slot: &mut f32| -> bool {
+            let num = |name: &CStr, slot: &mut f32| {
                 l.get_field(opts, name.as_ptr());
-                let present = l.lua_type(-1) == LUA_TNUMBER;
-                if present {
+                if l.lua_type(-1) == LUA_TNUMBER {
                     *slot = l.to_number(-1) as f32;
                 }
                 l.set_top(-2);
-                present
             };
             num(c"damping", &mut fluid.damping);
             num(c"torque", &mut fluid.torque);
