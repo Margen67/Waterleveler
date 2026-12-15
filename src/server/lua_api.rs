@@ -412,6 +412,7 @@ pub(crate) unsafe fn open_server(l: State) -> i32 {
         let t = base + 1;
         set_fn(l, t, c"AddVolume", l_add_volume);
         set_fn(l, t, c"RemoveVolume", l_remove_volume);
+        set_fn(l, t, c"SetVolumeActive", l_set_volume_active);
         set_fn(l, t, c"AddHull", l_add_hull);
         set_fn(l, t, c"AddHullGroup", l_add_hull_group);
         set_fn(l, t, c"GroupFaces", l_group_faces);

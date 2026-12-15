@@ -19,6 +19,29 @@ pub(crate) fn client_trace_signature_and_ray_helper_match_once_in_client_dll() {
     }
 }
 
+/// The fleck patch: the signature is `CreateWaterEffects`' water level check, and its last two
+/// bytes are the `jae` that skips the early return (`mov byte ptr [rcx+disp32], 1; ... ret`).
+#[test]
+pub(crate) fn fleck_signature_matches_once_and_ends_in_the_jae() {
+    let Some(d) = client_dll() else {
+        eprintln!("CLIENT_DLL_X64 not set; skipping");
+        return;
+    };
+    let pe = parse_pe(&d);
+    let (_, _, _, text_raw, text_size, _) =
+        pe.sections.iter().find(|s| s.0 == ".text").unwrap().clone();
+    let text = &d[text_raw..text_raw + text_size];
+    let sig = FLECK_SIG.unwrap();
+    let at = find_all(text, &parse_sig(sig));
+    assert_eq!(at.len(), 1);
+    let jae = at[0] + sig.split_whitespace().count() - 2;
+    assert_eq!(text[jae], 0x73);
+    // It jumps over `mov byte ptr [rcx+disp32], 1` (7 bytes) and `add rsp, imm32; pop rdi; ret`.
+    let skip = usize::from(text[jae + 1]);
+    assert_eq!(&text[jae + 2..jae + 4], [0xC6, 0x81]);
+    assert_eq!(text[jae + 2 + skip - 1], 0xC3, "ends in ret");
+}
+
 #[test]
 pub(crate) fn signature_matcher_handles_wildcards() {
     let pat = parse_sig("01 ?? 03");

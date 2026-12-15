@@ -186,7 +186,7 @@ fn insert_volume(
     hull: Option<Arc<Hull>>,
 ) -> Option<u32> {
     let mut vols = volumes();
-    let id = (vols.len() < MAX_VOLUMES).then(|| {
+    let id = (vols.len() + vols.dormant.len() < MAX_VOLUMES).then(|| {
         let id = NEXT_VOLUME_ID.fetch_add(1, Ordering::Relaxed) + 1;
         vols.push(Volume {
             id,
@@ -306,7 +306,7 @@ pub(crate) unsafe fn l_add_hull_group(l: State) -> i32 {
             Hull::group_surface(built.iter().map(|(h, _, _)| h)).unwrap_or(built[0].0.surface);
         let id = {
             let mut vols = volumes();
-            let id = (vols.len() + built.len() <= MAX_VOLUMES).then(|| {
+            let id = (vols.len() + vols.dormant.len() + built.len() <= MAX_VOLUMES).then(|| {
                 let id = NEXT_VOLUME_ID.fetch_add(1, Ordering::Relaxed) + 1;
                 vols.extend(built.into_iter().map(|(hull, min, max)| Volume {
                     id,
@@ -367,8 +367,7 @@ pub(crate) unsafe fn l_group_faces(l: State) -> i32 {
 /// The hulls of the volume entries with this id (one for a hull volume, several for a group).
 fn hulls_of(id: u32) -> Vec<Arc<Hull>> {
     volumes()
-        .iter()
-        .filter(|v| v.id == id)
+        .with_id(id)
         .filter_map(|v| v.hull.clone())
         .collect()
 }
@@ -511,13 +510,37 @@ pub(crate) unsafe fn l_remove_volume(l: State) -> i32 {
         let removed = {
             let mut vols = volumes();
             // Look through the shared reference first: a mutable one republishes the snapshot.
-            let known = vols.iter().any(|v| v.id == id);
+            let known = vols.with_id(id).next().is_some();
             if known {
                 vols.retain(|v| v.id != id);
             }
             known
         };
         l.push_boolean(removed);
+        1
+    }
+}
+
+/// waterleveler.SetVolumeActive(id, active) -> bool
+/// Switches a volume off (`false`: the engine, the traces and the point queries no longer see
+/// it, but it keeps its id) or on again. Returns false if there is no such volume or it
+/// already was so.
+#[gmod::lua_function]
+pub(crate) unsafe fn l_set_volume_active(l: State) -> i32 {
+    unsafe {
+        let id = l.to_number(1) as u32;
+        let active = l.get_boolean(2);
+        let moved = {
+            let mut vols = volumes();
+            // Look through the shared reference first: a mutable one republishes the snapshot.
+            let pending = if active {
+                vols.dormant.iter().any(|v| v.id == id)
+            } else {
+                vols.list.iter().any(|v| v.id == id)
+            };
+            pending && vols.set_active(id, active)
+        };
+        l.push_boolean(moved);
         1
     }
 }

@@ -54,6 +54,8 @@ impl Volume {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct VolumeList {
     pub(crate) list: Vec<Volume>,
+    /// Volumes switched off (`set_active`): kept with their ids, but no query sees them.
+    pub(crate) dormant: Vec<Volume>,
     /// The smallest box containing every volume, or `None` while the list is empty.
     pub(crate) bounds: Option<([f32; 3], [f32; 3])>,
     /// The same boxes as one array per field, so the point test runs over plain slices
@@ -208,6 +210,7 @@ impl VolumeList {
     pub(crate) const fn new() -> Self {
         Self {
             list: Vec::new(),
+            dormant: Vec::new(),
             bounds: None,
             hull_ids: Vec::new(),
             lanes: Lanes {
@@ -294,12 +297,42 @@ impl VolumeList {
 
     pub(crate) fn clear(&mut self) {
         self.list.clear();
+        self.dormant.clear();
         self.settle();
     }
 
-    pub(crate) fn retain(&mut self, keep: impl FnMut(&Volume) -> bool) {
-        self.list.retain(keep);
+    pub(crate) fn retain(&mut self, mut keep: impl FnMut(&Volume) -> bool) {
+        self.list.retain(&mut keep);
+        self.dormant.retain(keep);
         self.settle();
+    }
+
+    /// Every volume with the id, active or not.
+    pub(crate) fn with_id(&self, id: u32) -> impl Iterator<Item = &Volume> {
+        self.list
+            .iter()
+            .chain(&self.dormant)
+            .filter(move |v| v.id == id)
+    }
+
+    /// Switches the volumes with this id on or off: an off volume is in no query (nor in the
+    /// count) until it is switched on again. Returns whether anything moved.
+    pub(crate) fn set_active(&mut self, id: u32, active: bool) -> bool {
+        let (from, to) = if active {
+            (&mut self.dormant, &mut self.list)
+        } else {
+            (&mut self.list, &mut self.dormant)
+        };
+        let before = from.len();
+        let (moving, staying): (Vec<_>, Vec<_>) =
+            std::mem::take(from).into_iter().partition(|v| v.id == id);
+        *from = staying;
+        to.extend(moving);
+        let moved = from.len() != before;
+        if moved {
+            self.settle();
+        }
+        moved
     }
 
     /// Replaces every volume.
