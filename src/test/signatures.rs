@@ -31,10 +31,10 @@ pub(crate) fn fleck_signature_matches_once_and_ends_in_the_jae() {
     let (_, _, _, text_raw, text_size, _) =
         pe.sections.iter().find(|s| s.0 == ".text").unwrap().clone();
     let text = &d[text_raw..text_raw + text_size];
-    let sig = FLECK_SIG.unwrap();
+    let (sig, len) = FLECK_SIGS[0];
     let at = find_all(text, &parse_sig(sig));
     assert_eq!(at.len(), 1);
-    let jae = at[0] + sig.split_whitespace().count() - 2;
+    let jae = at[0] + sig.split_whitespace().count() - len;
     assert_eq!(text[jae], 0x73);
     // It jumps over `mov byte ptr [rcx+disp32], 1` (7 bytes) and `add rsp, imm32; pop rdi; ret`.
     let skip = usize::from(text[jae + 1]);

@@ -14,6 +14,14 @@ pub(crate) mod linux_sigs {
         " | ",
         "4C 8B 2D ?? ?? ?? ?? 31 D2 4C 89 E6 49 8B 7D 00 48 8B 07 FF 10 A9 30 40 00 00",
     );
+    /// `client.so`: `C_BasePlayer::CreateWaterEffects`' `GetWaterLevel() < 3` check, each with the
+    /// length of the conditional jump that ends the match. The dev branch compares the byte
+    /// itself (`cmp byte ptr [rdi+disp32], 2; jbe early_return`, 6 bytes); the x86-64 branch
+    /// loads it first (`movzx eax, byte ptr [rdi+disp32]; cmp eax, 2; jg create`, 2 bytes).
+    pub(crate) const FLECK_SIGS: [(&str, usize); 2] = [
+        ("48 83 EC ?? 80 BF ?? ?? ?? ?? 02 0F 86 ?? ?? ?? ??", 6),
+        ("48 83 EC ?? 0F B6 87 ?? ?? ?? ?? 83 F8 02 7F ??", 2),
+    ];
     pub(crate) const SIG: &str =
         concat!(
         "55 48 89 E5 41 56 41 55 41 54 41 89 F4 53 44 0F B6 AF ?? ?? 00 00 \

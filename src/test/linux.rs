@@ -290,3 +290,30 @@ unsafe fn patches_install(build: &Build, d: &[u8]) {
         }
     }
 }
+
+/// The fleck patch on the Linux builds: one signature matches, once, and ends in the
+/// conditional jump of the stated length (`jbe rel32` / `jg rel8`), which goes to the early
+/// return `mov byte ptr [reg+disp32], 1` (or past it).
+#[test]
+pub(crate) fn linux_fleck_signature_matches_once_per_build() {
+    let want = [("dev branch", 0usize), ("x86-64 branch", 1)];
+    for (name, which) in want {
+        let build = BUILDS.iter().find(|b| b.name == name).unwrap();
+        let Some(d) = build.client() else {
+            eprintln!("{} not set; skipping", build.client_env);
+            continue;
+        };
+        for (i, (sig, len)) in linux_sigs::FLECK_SIGS.iter().enumerate() {
+            let m = elf_matches(&d, sig);
+            assert_eq!(m.len(), usize::from(i == which), "{name}: sig {i}");
+            let Some(&at) = m.first() else { continue };
+            let jump = at + sig.split_whitespace().count() - len;
+            let bytes = unsafe { std::slice::from_raw_parts(map_elf(&d).add(jump), 6) };
+            if *len == 6 {
+                assert_eq!(&bytes[..2], [0x0F, 0x86], "{name}: jbe");
+            } else {
+                assert_eq!(bytes[0], 0x7F, "{name}: jg");
+            }
+        }
+    }
+}
