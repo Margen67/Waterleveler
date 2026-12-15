@@ -1423,7 +1423,6 @@ end
 
 cvars.AddChangeCallback("waterleveler_underwater_flecks", applyFlecks, "wl_volumes_flecks");
 applyFlecks();
-
 hook.Add("RenderScreenspaceEffects", "wl_volumes_overlay", function()
     local ply = LocalPlayer();
     if warpEnabled and IsValid(ply) and ply:Alive() and ply:WaterLevel() >= 3 then DrawMaterialOverlay("effects/water_warp01", 0.1); end
