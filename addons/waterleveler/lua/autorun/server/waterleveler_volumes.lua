@@ -216,7 +216,6 @@ function WLWater.RemoveInBox(mins, maxs)
             end
         end
     end
-
     return removed;
 end
 
