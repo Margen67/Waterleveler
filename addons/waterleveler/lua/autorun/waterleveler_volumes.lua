@@ -71,6 +71,20 @@ function WLWater.DefaultMaterial(liquid)
     return "nature/water_movingplane";
 end
 
+--- On a map with the Infinite Map addon every position the scripts see is global, while the
+--- engine's (and so the module's, and what the clients draw) is relative to a chunk. Returns the
+--- chunk the box mins..maxs is in, by its middle (a Vector of whole numbers), and the offset to
+--- add to the box's chunk-relative positions to get global ones. Elsewhere: no chunk, no offset.
+---@param mins Vector
+---@param maxs Vector
+---@return Vector chunk
+---@return Vector offset
+function WLWater.ChunkOfBox(mins, maxs)
+    if not InfMap then return Vector(), Vector(); end
+    local _, chunk = InfMap.localize_vector((mins + maxs) * 0.5);
+    return chunk, InfMap.unlocalize_vector(Vector(), chunk);
+end
+
 --- Where a volume of `size` (Vector) goes for the trace `tr`: it rests against the surface the
 --- trace hit (floor, wall or ceiling), then moves by `offset` (a Vector, optional).
 --- Returns mins, maxs, center. Shared by the tool's preview (client) and the spawn (server).

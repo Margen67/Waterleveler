@@ -50,6 +50,6 @@
         // engine's tables (traces, net messages, convars) are not annotated.
         "no-unknown"
     ],
-    "diagnostics.globals": ["waterlevelercore"],
+    "diagnostics.globals": ["waterlevelercore", "InfMap"],
     "workspace.ignoreDir": ["target", "out", "src"]
 }
