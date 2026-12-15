@@ -129,7 +129,7 @@ A volume whose material is empty is not drawn at all (no mesh); it still works f
 
 The "Underwater screen warp" option (`waterleveler_underwater_warp`, a client setting) turns off the `effects/water_warp01` screen overlay that the script draws while you are fully submerged in a volume.
 
-The "Draw underwater fleck particles" option (`waterleveler_underwater_flecks`, a client setting, on by default) hides the floating specks while you are underwater: the `effects/fleck_cement1` and `fleck_cement2` materials get a transparent texture (`waterleveler/transparent`) while you are submerged and their own back when you surface.
+The "Draw underwater fleck particles" option (`waterleveler_underwater_flecks`, a client setting, on by default) stops the floating specks while you are underwater. They are `fleck_cement` particles that `C_BasePlayer::CreateWaterEffects` spawns while the water level is 3; the client module finds that function in client.dll by signature (`FLECK_SIG`) and turns the `jae` after its `GetWaterLevel() < 3` check into NOPs, so every level takes the early return (`waterlevelercore.SetFlecks`). The jump is put back when the option is on or the module unloads. Windows only so far; with no match the option does nothing and a warning is printed.
 
 Material icons in the spawnmenu (the stock one and Extended Spawnmenu's) have a right-click option "Use in water volume" (below "Copy to clipboard") that sets `waterleveler_material` and switches to the tool.
 

@@ -1414,28 +1414,17 @@ end);
 -- (the engine does not draw one for these volumes); the tool can turn it off.
 local warpEnabled = CreateClientConVar("waterleveler_underwater_warp", "1", true, false, "0 removes the underwater screen warp", 0, 1):GetBool();
 cvars.AddChangeCallback("waterleveler_underwater_warp", function(_, _, new) warpEnabled = tobool(new); end, "wl_volumes_warp");
--- The specks that float in the water are fleck particles. While submerged they can be hidden
--- by swapping the fleck materials' texture for a transparent one.
-local drawFlecks = CreateClientConVar("waterleveler_underwater_flecks", "1", true, false, "0 hides the floating fleck particles while underwater", 0, 1):GetBool();
-cvars.AddChangeCallback("waterleveler_underwater_flecks", function(_, _, new) drawFlecks = tobool(new); end, "wl_volumes_flecks");
-local fleckTextures = {"effects/fleck_cement1", "effects/fleck_cement2"};
-local fleckMaterials = {Material(fleckTextures[1]), Material(fleckTextures[2])};
-local flecksHidden = false;
-local function hideFlecks(hide)
-    if hide == flecksHidden then return; end
-    flecksHidden = hide;
-    for i, m in ipairs(fleckMaterials) do
-        m:SetTexture("$basetexture", hide and "waterleveler/transparent" or fleckTextures[i]);
-    end
+-- The specks that float in the water are fleck particles the engine spawns while the player
+-- is fully submerged. The client module patches that out of client.dll when this is off.
+local drawFlecks = CreateClientConVar("waterleveler_underwater_flecks", "1", true, false, "0 stops the floating fleck particles while underwater", 0, 1);
+local function applyFlecks()
+    if waterlevelercore and waterlevelercore.SetFlecks then waterlevelercore.SetFlecks(drawFlecks:GetBool()); end
 end
 
--- After a Lua refresh the textures may still be swapped.
-flecksHidden = true;
-hideFlecks(false);
+cvars.AddChangeCallback("waterleveler_underwater_flecks", applyFlecks, "wl_volumes_flecks");
+applyFlecks();
 
 hook.Add("RenderScreenspaceEffects", "wl_volumes_overlay", function()
     local ply = LocalPlayer();
-    local submerged = IsValid(ply) and ply:Alive() and ply:WaterLevel() >= 3;
-    hideFlecks(submerged and not drawFlecks);
-    if submerged and warpEnabled then DrawMaterialOverlay("effects/water_warp01", 0.1); end
+    if warpEnabled and IsValid(ply) and ply:Alive() and ply:WaterLevel() >= 3 then DrawMaterialOverlay("effects/water_warp01", 0.1); end
 end);

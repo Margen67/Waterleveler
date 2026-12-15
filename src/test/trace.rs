@@ -917,3 +917,30 @@ pub(crate) fn queries_agree_across_the_tree_threshold_and_with_equal_centres() {
         }
     }
 }
+
+#[test]
+pub(crate) fn a_switched_off_volume_is_in_no_query_and_keeps_its_id() {
+    let mut list = VolumeList::new();
+    list.extend([
+        water(1, [0.0; 3], [100.0; 3]),
+        water(2, [200.0, 0.0, 0.0], [300.0, 100.0, 100.0]),
+    ]);
+    assert!(list.contains([50.0; 3]));
+    assert!(list.set_active(1, false));
+    assert!(!list.contains([50.0; 3]));
+    assert_eq!(list.contents_at([50.0; 3]), Contents::empty());
+    assert!(list.contains([250.0, 50.0, 50.0]));
+    assert_eq!(list.len(), 1);
+    assert_eq!(list.with_id(1).count(), 1);
+    // Already off: nothing moves.
+    assert!(!list.set_active(1, false));
+    assert!(list.set_active(1, true));
+    assert!(list.contains([50.0; 3]));
+    assert_eq!(list.bounds, Some(([0.0; 3], [300.0, 100.0, 100.0])));
+    // Removing takes a switched off volume too.
+    list.set_active(2, false);
+    list.retain(|v| v.id != 2);
+    assert_eq!(list.with_id(2).count(), 0);
+    list.clear();
+    assert_eq!(list.with_id(1).count(), 0);
+}
