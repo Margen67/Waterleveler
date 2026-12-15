@@ -36,6 +36,9 @@ local function readBox()
         persist = true -- as opposed to the tool's preview
     };
 
+    -- The chunk the volume is in (the Infinite Map addon; zero elsewhere).
+    b.chunk = Vector(net.ReadInt(32), net.ReadInt(32), net.ReadInt(32));
+
     local hullCount = net.ReadUInt(6);
     if hullCount > 0 then
         -- A hull, or a group of them: the corners of each (the box above is the box around them).

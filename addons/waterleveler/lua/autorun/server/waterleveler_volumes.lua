@@ -13,6 +13,7 @@ util.AddNetworkString("wl_volumes");
 ---@field WLVolumeId integer
 ---@field WLFluidOptions table
 ---@field WLFluid integer
+---@field CHUNK_OFFSET Vector? -- set by the Infinite Map addon
 -- Buoyancy. Creates the same kind of engine object a map's
 -- water brush uses: a static physics box with the liquid's material that
 -- gets a fluid controller (waterleveler.AttachFluid). vphysics then floats
@@ -51,7 +52,8 @@ do
         -- entity itself isn't).
         self:SetCollisionGroup(COLLISION_GROUP_DEBRIS_TRIGGER);
         -- The surface plane: a box's flat top, or a hull's most upward-facing face.
-        local surface = self.WLSurface or {0, 0, 1, self:GetPos().z + h.z};
+        -- (With the Infinite Map addon GetPos is global; the engine's plane is chunk-relative.)
+        local surface = self.WLSurface or {0, 0, 1, (self.InfMap_GetPos or self.GetPos)(self).z + h.z};
         local top = surface[4];
         local id, err = waterleveler.AttachFluid(phys, surface[1], surface[2], surface[3], top, self.WLFluidOptions);
         if not id then return print("[waterleveler] AttachFluid failed: " .. tostring(err)); end
@@ -125,6 +127,9 @@ local function writeBox(id, b)
     net.WriteBool(b.solid);
     net.WriteBool(b.outline);
     net.WriteBool(b.tool);
+    net.WriteInt(b.chunk.x, 32);
+    net.WriteInt(b.chunk.y, 32);
+    net.WriteInt(b.chunk.z, 32);
     -- The corners of a hull follow (the box above is the box around it): the number of hulls (0
     -- for a box, more than one for a group), then each hull's corners.
     net.WriteUInt(b.hulls and #b.hulls or 0, 6);
@@ -202,11 +207,16 @@ function WLWater.RemoveInBox(mins, maxs)
     local removed = 0;
     for _, e in ipairs(ents.FindByClass("wl_fluid")) do
         local b = boxes[e.WLVolumeId];
-        if b and (b.tool or removeAny:GetBool()) and b.mins.x <= maxs.x and b.maxs.x >= mins.x and b.mins.y <= maxs.y and b.maxs.y >= mins.y and b.mins.z <= maxs.z and b.maxs.z >= mins.z then
-            e:Remove(); -- OnRemove removes the volume
-            removed = removed + 1;
+        if b and (b.tool or removeAny:GetBool()) then
+            -- The box is global; a volume's own is relative to its chunk.
+            local lo, hi = b.mins + b.shift, b.maxs + b.shift;
+            if lo.x <= maxs.x and hi.x >= mins.x and lo.y <= maxs.y and hi.y >= mins.y and lo.z <= maxs.z and hi.z >= mins.z then
+                e:Remove(); -- OnRemove removes the volume
+                removed = removed + 1;
+            end
         end
     end
+
     return removed;
 end
 
@@ -246,8 +256,11 @@ local function finish(ply, id, box, opts)
     e.WLHalf = (maxs - mins) / 2;
     e.WLLiquid = opts.liquid;
     e.WLVolumeId = id;
+    -- The entity is put where the volume is in the world; with the Infinite Map addon SetPos
+    -- takes global positions (and puts the entity in that chunk).
+    local at = centre + box.shift;
     if box.hulls then
-        e:SetPos(centre);
+        e:SetPos(at);
         -- Only the buoyancy needs the shape. A hull with more than one upward-facing face (a
         -- roof, a diamond) is split into pieces that each have one surface plane, each with its
         -- own fluid object: a single plane would put the splashes of props over the other
@@ -272,7 +285,7 @@ local function finish(ply, id, box, opts)
                         extra.WLPoints, extra.WLSurface = points, piece[2];
                         extra.WLFluidOptions = table.Copy(opts.fluidOptions or {});
                         extra.WLFluidOptions.contents = opts.liquid;
-                        extra:SetPos(centre);
+                        extra:SetPos(at);
                         e.WLExtras[#e.WLExtras + 1] = extra;
                     end
                 end
@@ -293,7 +306,7 @@ local function finish(ply, id, box, opts)
         e.WLFluidOptions = fo;
     end
 
-    if not box.hulls then e:SetPos(centre); end
+    if not box.hulls then e:SetPos(at); end
     e:Spawn();
     for _, extra in ipairs(e.WLExtras or {}) do
         extra:Spawn();
@@ -333,11 +346,16 @@ function WLWater.Spawn(ply, mins, maxs, opts)
     opts.liquid = WLWater.IsSlime(opts.liquid) and "slime" or "water";
     mins, maxs = Vector(mins), Vector(maxs);
     OrderVectors(mins, maxs);
+    -- Chunk-relative from here on (with the Infinite Map addon; else the offset is zero).
+    local chunk, shift = WLWater.ChunkOfBox(mins, maxs);
+    mins, maxs = mins - shift, maxs - shift;
     local id, err = waterleveler.AddVolume(mins.x, mins.y, mins.z, maxs.x, maxs.y, maxs.z, opts.liquid);
     if not id then return nil, err; end
     return finish(ply, id, {
         mins = mins,
-        maxs = maxs
+        maxs = maxs,
+        chunk = chunk,
+        shift = shift
     }, opts);
 end
 
@@ -386,6 +404,19 @@ function WLWater.SpawnHullGroup(ply, hulls, opts, caller)
         flats[h], lists[h] = flat, list;
     end
 
+    -- Chunk-relative from here on (with the Infinite Map addon; else the offset is zero).
+    local chunk, shift = WLWater.ChunkOfBox(mins, maxs);
+    if not shift:IsZero() then
+        mins, maxs = mins - shift, maxs - shift;
+        for h, list in ipairs(lists) do
+            local flat = flats[h];
+            for i, p in ipairs(list) do
+                p:Sub(shift);
+                flat[i * 3 - 2], flat[i * 3 - 1], flat[i * 3] = p.x, p.y, p.z;
+            end
+        end
+    end
+
     local id, nx, ny, nz, d;
     if #flats == 1 then
         id, nx, ny, nz, d = waterleveler.AddHull(flats[1], opts.liquid);
@@ -397,6 +428,8 @@ function WLWater.SpawnHullGroup(ply, hulls, opts, caller)
     return finish(ply, id, {
         mins = mins,
         maxs = maxs,
+        chunk = chunk,
+        shift = shift,
         hulls = lists,
         points = total, -- what the net message holds (see sendAdded)
         surface = {nx, ny, nz, d}
