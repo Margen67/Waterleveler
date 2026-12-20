@@ -477,6 +477,7 @@ local function mat(name)
             end
         end
 
+        entry.shared = entry.mat == m or entry.mat == fallback;
         cache[name] = entry;
     end
     return entry;
@@ -1076,6 +1077,25 @@ local function settleFaceState()
     end
 end
 
+local function playerInWater()
+    local ply = LocalPlayer();
+    return IsValid(ply) and ply:WaterLevel() >= 3;
+end
+
+local passInWater;
+local ignoreZFlag = 32768; -- $ignorez in $flags
+local function setWaterDepth(entry)
+    local inWater = passInWater;
+    if not batching then inWater = playerInWater(); end
+    if not entry.shared and entry.inWater == inWater then return; end
+    entry.inWater = inWater;
+    local flags = entry.mat:GetInt("$flags");
+    local wanted = inWater and bit.bor(flags, ignoreZFlag) or bit.band(flags, bit.bnot(ignoreZFlag));
+    if wanted == flags then return; end
+    entry.mat:SetInt("$flags", wanted);
+    if entry.shared then return flags; end
+end
+
 local function drawVolume(bx)
     if bx.hull and not bx.faces then -- a hull without the client module
         return;
@@ -1222,8 +1242,12 @@ drawFill = function(bx, fill)
     end
 
     if built.mesh then
+        local restoreFlags;
+        if not fill then restoreFlags = setWaterDepth(built.entry); end
         setFaceState(built.entry);
         built.mesh:Draw();
+        -- The map and props can use the same material.
+        if restoreFlags then built.entry.mat:SetInt("$flags", restoreFlags); end
     end
 
     if moved then cam.PopModelMatrix(); end
@@ -1334,6 +1358,7 @@ hook.Add("PreDrawTranslucentRenderables", "wl_volumes_draw", function(depth, sky
     end
 
     batching, lightMode, passTime = true, 0, CurTime();
+    passInWater = playerInWater();
     for i = 1, drawCount do
         drawVolume(drawOrder[i].box);
     end
