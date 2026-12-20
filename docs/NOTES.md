@@ -1,6 +1,6 @@
 # Technical notes
 
-How waterleveler works inside, what was verified, and the limits. The [README](README.md) has what you need to install and use it.
+How waterleveler works inside, what was verified, and the limits. The [README](../.github/README.md) has what you need to install and use it.
 
 ## How it works
 

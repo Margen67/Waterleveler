@@ -2,7 +2,7 @@
 
 A Rust Garry's Mod binary module (`waterlevelercore`) plus a Lua addon. It sets per-entity water level and makes engine-level water volumes from Lua. Hook the engine; don't fake it. The Lua library `waterleveler` sits over the binary `waterlevelercore`. The DLL goes in `garrysmod/lua/bin`, not in an addon's folder.
 
-How it works, what was verified, the design decisions and the open work are in [.github/NOTES.md](.github/NOTES.md). Read it before changing engine hooks.
+How it works, what was verified, the design decisions and the open work are in [docs/NOTES.md](docs/NOTES.md). Read it before changing engine hooks.
 
 License: AGPL-3.0-or-later, (C) 2026 Margen67.
 

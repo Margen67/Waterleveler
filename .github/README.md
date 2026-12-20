@@ -21,7 +21,7 @@ supported.
 | Underwater view  | The screen warp and underwater sound muffling work                         |
 | Multiplayer      | Clients that join later see every volume; undo and cleanup work            |
 
-Details of how each one works are in [NOTES.md](NOTES.md).
+Details of how each one works are in [NOTES.md](../docs/NOTES.md).
 
 ## Install
 
@@ -139,7 +139,7 @@ Overrides are dropped when the entity is removed and when the module unloads.
 | `waterleveler.IsHooked()`      | Whether the engine hook is active               |
 | `waterleveler.HookStatus()`    | Which hooks are active and where                |
 
-Console commands: `waterleveler_status` (server) and `waterleveler_client_status` (client). More are in [NOTES.md](NOTES.md).
+Console commands: `waterleveler_status` (server) and `waterleveler_client_status` (client). More are in [NOTES.md](../docs/NOTES.md).
 
 ## Original game bugs
 
@@ -172,7 +172,7 @@ Lua is linted and formatted with [GLuaFixer](https://github.com/FPtje/GLuaFixer)
 
 ## More
 
-[NOTES.md](NOTES.md): how it works, limits, what was verified, and debugging commands.
+[NOTES.md](../docs/NOTES.md): how it works, limits, what was verified, and debugging commands.
 
 ## License
 
