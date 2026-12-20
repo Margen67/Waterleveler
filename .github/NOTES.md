@@ -220,3 +220,23 @@ dropdown, and the liquid also picks the fluid object's physics material (`water`
 
 - Groups: `Hull::group_faces` removes the parts of a face that lie inside another hull of the group (sequential cut by that hull's planes, 0.01 slack); flush faces that overlap keep the earlier hull's. The outline skips edges between coplanar faces (the pieces' seams). The client treats every face with the surface's normal as a water surface. Unverified in-game.
 - The drawn bottom of a hull starts `WLWater.ContactDepth` above its lowest point, like a box's: `HullFaces(id, cutZ)` / `GroupFaces(hulls, cutZ)` cut each hull there first (`Hull::trimmed`: the points above plus where the edges cross the cut, so the hull gets a real bottom face). Faces of a group are cut by the other hulls' planes exactly (no slack gap between pieces); only faces lying on a plane (within 0.01) count as inside it.
+
+## Design decisions
+
+- Server and client are separate DLLs (cargo features `server` and `client`). The Lua is split by realm (`autorun/client`, `autorun/server`, shared at `autorun`), with no realm in file names.
+- The module is 64-bit only: Windows x64 and Linux x64, never 32-bit or macOS.
+- Server patches are preferred over client ones, though client patches are still made. Explosion and underwater behaviour is fixed in `server.dll`, not with Lua hooks.
+- Shapes are what Hammer's Vertex tool makes: convex, at most 128 faces. A concave shape is a group of hulls under one id.
+- A volume's outer visual layer equals its collision box exactly. Only the inner `_beneath` layer is inset. Placement never offsets the position: the volume is made shorter on the contact face instead.
+- `WLWater.Spawn` parameters are optional with real defaults. No material means no mesh.
+- The goal is to replicate Source water as closely as possible. The one intended difference is that bullets splash from a box's sides.
+
+## Status
+
+Everything is confirmed on Windows and Linux, on the dev and x86-64 branches, including the underwater fleck option (`waterleveler_underwater_flecks`, a signature patch of `C_BasePlayer::CreateWaterEffects` in `client.dll` / `client.so`).
+
+## Open work
+
+- **Infinite Map support** (gmod-infinite-map by meetric1). Volumes should draw only in their own chunk (currently every chunk) and replace the addon's fake water (a global plane at z < -5000) if possible. Done: Rust `SetVolumeActive`; the server stores volumes chunk-relative and sends the chunk; the client reads it. Pending: occupancy gating (`PropUpdateChunk`), client view-chunk placement and shift drawing, `AnyInBox` for the same chunk only, ocean replacement, docs. All new Lua must be a no-op without Infinite Map.
+- **Set aside:** the envmap on the fake water flashes on a pistol shot.
+- **Later:** parent volumes to entities.
