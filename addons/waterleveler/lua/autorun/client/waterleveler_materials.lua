@@ -97,6 +97,8 @@ local function gamesToShow()
         garrysmod = true
     };
 
+    -- The search paths of the base games (Garry's Mod, Half-Life 2, Counter-Strike: Source).
+    local basePaths = {};
     for _, g in ipairs(WLWater.MaterialGames) do
         local paths = {};
         for _, folder in ipairs(g.folders) do
@@ -104,13 +106,15 @@ local function gamesToShow()
             if folder == "MOD" or mounted[folder] then paths[#paths + 1] = folder; end
         end
 
+        if g.base then table.Add(basePaths, paths); end
         if g.always or #paths > 0 then
             out[#out + 1] = {
                 key = g.key,
                 title = g.title,
                 icon = g.icon,
                 paths = paths,
-                games = {g}
+                games = {g},
+                base = g.base
             };
         end
     end
@@ -126,7 +130,22 @@ local function gamesToShow()
             };
         end
     end
+
+    -- Any other game's full list leaves out what the base games have (the "All" list is one scan).
+    for i = 2, #out do
+        if not out[i].base then out[i].exclude = basePaths; end
+    end
     return out;
+end
+
+--- True once every search path of the game's full list (its own, and the ones it leaves out) is scanned.
+local function scanned(g)
+    for _, list in ipairs({g.paths, g.exclude or {}}) do
+        for _, path in ipairs(list) do
+            if not scanOf(path).done then return false; end
+        end
+    end
+    return true;
 end
 
 --- The default materials of some games for a liquid: its own and the "either" ones that the
@@ -374,8 +393,17 @@ function WLWater.OpenMaterialPicker(current, onPick)
         end
 
         if showAll then
-            -- Each material once, as spelled by the first mounted path that has it.
+            -- Each material once, as spelled by the first mounted path that has it, without the
+            -- base games' (they are listed under their own games).
             local seen = {};
+            for _, path in ipairs(game.exclude or {}) do
+                local scan = scanOf(path);
+                waiting = waiting or not scan.done;
+                for _, name in ipairs(scan.names) do
+                    seen[name:lower()] = true;
+                end
+            end
+
             for _, path in ipairs(game.paths) do
                 local scan = scanOf(path);
                 waiting = waiting or not scan.done;
@@ -434,10 +462,7 @@ function WLWater.OpenMaterialPicker(current, onPick)
     timer.Create("wl_material_follow", 0.25, 0, function()
         if not IsValid(frame) then return timer.Remove("wl_material_follow"); end
         if showAll then
-            for _, path in ipairs(game.paths) do
-                if not scanOf(path).done then return; end
-            end
-
+            if not scanned(game) then return; end
             if not state.followed or state.followed ~= game.key then
                 state.followed = game.key;
                 refresh(true);

@@ -6,10 +6,13 @@
 WLWater = WLWater or {};
 --- `folders` are the game's search paths (a game can be several: Half-Life 2 and its episodes),
 --- `icon` is shown in the window's game list, and `always` shows the game even when it is not
---- mounted (Garry's Mod itself includes Counter-Strike: Source's textures).
+--- mounted (Garry's Mod itself includes Counter-Strike: Source's textures). `base` marks the games
+--- whose materials are in every other game's search paths too: another game's full list leaves
+--- them out, so each one is listed under its own game only.
 WLWater.MaterialGames = {
     {
         key = "garrysmod",
+        base = true,
         title = "Garry's Mod",
         folders = {"MOD"},
         icon = "games/16/garrysmod.png",
@@ -18,6 +21,7 @@ WLWater.MaterialGames = {
     },
     {
         key = "hl2",
+        base = true,
         title = "Half-Life 2 & Episodes",
         folders = {"hl2", "episodic", "ep2", "lostcoast"},
         icon = "games/16/hl2.png",
@@ -27,6 +31,7 @@ WLWater.MaterialGames = {
     },
     {
         key = "cstrike",
+        base = true,
         title = "Counter-Strike: Source",
         folders = {"cstrike"},
         icon = "games/16/cstrike.png",
