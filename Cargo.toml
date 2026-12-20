@@ -32,7 +32,7 @@ windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Syste
 
 # Linux: the loaded-object list (`dl_iterate_phdr`) and `dladdr`.
 [target.'cfg(target_os = "linux")'.dependencies]
-libc = "0.2.191"
+libc = "0.2.192"
 
 # One DLL per realm: `server` (gmsv_) and `client` (gmcl_). The release builds enable one
 # each (see build.sh and build.ps1), so each carries only the code it needs; the default has both,
