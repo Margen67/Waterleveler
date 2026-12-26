@@ -248,7 +248,8 @@ The aim is to add each volume to the engine's collision BSP as a `CONTENTS_WATER
 - Done: `brush_sides` (`src/shared/brush.rs`) gives a hull's planes with the bevels box traces need.
 - Done (Windows): the data is found by signature, and `add_brush` (`src/shared/collision.rs`) inserts a brush and takes it out again. With `ENGINE_DLL_X64` set, a test runs the engine's own `CM_PointContents` over the result.
 - Next, in game on the dev branch: `waterlevelercore.AddBrush(x1, y1, z1, x2, y2, z2)` makes one water box with no volume behind it, so no hook answers for it. Check `util.PointContents`, a `MASK_WATER` trace from the top and the sides, swimming, traces elsewhere, `RemoveBrush()`, and a map change with the box still in.
-- Verified in game (dev branch, singleplayer): swimming, bullet splashes, explosion muffling in a larger box, `util.PointContents` (288), and `MASK_WATER` traces from the top and a side. No buoyancy, as expected. Not yet checked: traces elsewhere, the water being gone after `RemoveBrush()`, and a map change with the box still in.
+- Verified in game (dev branch, singleplayer): swimming, bullet splashes, explosion muffling in a larger box, `util.PointContents` (288), and `MASK_WATER` traces from the top and a side. No buoyancy, as expected. `RemoveBrush()` works, and changing maps with the box still in does not crash. Not yet checked: traces elsewhere.
+- A box whose bottom is level with the floor splashes only sometimes, since the hit lands on its boundary; sunk 1 unit into the floor it worked. The brush version still needs `ContactDepth`, and the point handling for shots through a side (see Bullet splashes).
 - A listen server's client shares the collision data, so a dedicated server's clients still need testing once the client adds brushes.
 - Later, now that the box shows this is viable: Linux (needs `engine.so`), the client, several brushes at once, then removing the hooks.
 
