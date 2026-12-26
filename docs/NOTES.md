@@ -247,13 +247,13 @@ The aim is to add each volume to the engine's collision BSP as a `CONTENTS_WATER
 
 - Done: `brush_sides` (`src/shared/brush.rs`) gives a hull's planes with the bevels box traces need. Nothing calls it yet.
 - Done (Windows): the layout below, read from `engine.dll`.
-- Next: a signature for the data, and the same layout from the Linux engine (`engine.so`).
+- Next: a signature for the data in the Windows engine.
 - Then: one static box, server only, with the contents and trace hooks off: check `util.PointContents`, a `MASK_WATER` trace and swimming.
-- Later: leaf insertion and removal, map changes, the shared engine on listen servers, then removing the hooks.
+- Later, once the box shows this is viable: Linux (needs `engine.so`), leaf insertion and removal, map changes, the shared engine on listen servers, then removing the hooks.
 
 ### Collision data in the Windows x64 `engine.dll`
 
-SHA-256 `3eb70108...6c6551`; which game branch it is from is not recorded. The loader (RVA `0x18c940`) gets the map name and a pointer to one global, at RVA `0x88c4c0` in this build (`lea rdx` before the call at `0x189ebe`). Offsets in that global, each as count (`i32`) then pointer:
+SHA-256 `3eb70108...6c6551`; from the dev branch. The loader (RVA `0x18c940`) gets the map name and a pointer to one global, at RVA `0x88c4c0` in this build (`lea rdx` before the call at `0x189ebe`). Offsets in that global, each as count (`i32`) then pointer:
 
 | Count, pointer | Array | Element |
 |---|---|---|
