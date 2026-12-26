@@ -7,6 +7,7 @@ use super::*;
 
 mod brush;
 mod bubble;
+mod collision;
 mod decode;
 mod explosion;
 mod fluid;

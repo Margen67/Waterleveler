@@ -1,0 +1,169 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 Margen67
+
+use super::*;
+use crate::shared::collision::*;
+
+const NONE: Side = Side {
+    plane: std::ptr::null(),
+    surface: 0xffff,
+    bevel: 0,
+};
+
+fn array<T>(values: Vec<T>) -> Array<T> {
+    Array {
+        count: values.len() as i32,
+        data: Box::leak(values.into_boxed_slice()).as_mut_ptr(),
+    }
+}
+
+const fn leaf(contents: i32, first_brush: u16, num_brushes: u16) -> Leaf {
+    Leaf {
+        contents,
+        cluster: 0,
+        area_flags: 0,
+        first_brush,
+        num_brushes,
+        disp_start: 0,
+        disp_count: 0,
+    }
+}
+
+/// A map of two empty leaves split at x = 0 (leaf 1 in front), after the solid leaf 0.
+/// Fills `data` the way the engine's loader would.
+fn fill(data: &mut CollisionData) {
+    let planes = array(vec![Plane {
+        normal: [1.0, 0.0, 0.0],
+        dist: 0.0,
+        kind: 0,
+        signbits: 0,
+    }]);
+    data.nodes = array(vec![Node {
+        plane: planes.data,
+        children: [-2, -3],
+    }]);
+    data.root = data.nodes.data;
+    data.planes = planes;
+    data.leafs = array(vec![leaf(1, 0, 0), leaf(0, 0, 1), leaf(0, 1, 0)]);
+    // One brush already in leaf 1, with no sides and no contents.
+    data.brushes = array(vec![Brush {
+        contents: 0,
+        sides: 0,
+        first_side: 0,
+    }]);
+    data.leaf_brushes = array(vec![0]);
+    data.sides = array(vec![NONE]);
+}
+
+const fn empty() -> CollisionData {
+    // SAFETY: integers, and null pointers.
+    unsafe { std::mem::zeroed() }
+}
+
+fn water_box(lo: [f32; 3], hi: [f32; 3]) -> Hull {
+    let points: Vec<[f32; 3]> = (0..8u8)
+        .map(|i| [0, 1, 2].map(|k| if (i >> k) & 1 == 0 { lo[k] } else { hi[k] }))
+        .collect();
+    Hull::from_points(&points).unwrap().0
+}
+
+fn lists(data: &CollisionData) -> Vec<Vec<u16>> {
+    (0..data.leafs.count as usize)
+        .map(|i| unsafe {
+            let leaf = *data.leafs.data.add(i);
+            (0..usize::from(leaf.num_brushes))
+                .map(|k| {
+                    *data
+                        .leaf_brushes
+                        .data
+                        .add(usize::from(leaf.first_brush) + k)
+                })
+                .collect()
+        })
+        .collect()
+}
+
+#[test]
+fn a_brush_goes_in_the_leaves_it_touches_and_comes_out_again() {
+    let mut data = empty();
+    fill(&mut data);
+    let (brushes, list) = (data.brushes.data, data.leaf_brushes.data);
+    for (lo_x, expected) in [
+        (-32.0, [vec![], vec![0, 1], vec![1]]),
+        (8.0, [vec![], vec![0, 1], vec![]]),
+    ] {
+        let hull = water_box([lo_x, -32.0, 0.0], [32.0, 32.0, 64.0]);
+        let added = unsafe { add_brush(&raw mut data, &hull, Contents::WATER) }.unwrap();
+        assert_eq!(lists(&data), expected);
+        assert_eq!(
+            added.leaf_count(),
+            expected.iter().filter(|l| l.ends_with(&[1])).count()
+        );
+        assert_eq!((data.brushes.count, data.sides.count), (2, 7));
+        // Water must not be in the leaves' own contents.
+        assert!((1..3).all(|i| unsafe { (*data.leafs.data.add(i)).contents } == 0));
+        assert!(unsafe { added.remove() });
+        assert_eq!(lists(&data), [vec![], vec![0], vec![]]);
+        assert_eq!((data.brushes.data, data.leaf_brushes.data), (brushes, list));
+    }
+}
+
+#[test]
+fn a_brush_is_not_removed_from_another_map() {
+    let mut data = empty();
+    fill(&mut data);
+    let hull = water_box([8.0, 0.0, 0.0], [32.0, 32.0, 64.0]);
+    let added = unsafe { add_brush(&raw mut data, &hull, Contents::WATER) }.unwrap();
+    fill(&mut data);
+    let brushes = data.brushes.data;
+    assert!(!unsafe { added.remove() });
+    assert_eq!(data.brushes.data, brushes);
+}
+
+/// The engine's own `CM_PointContents` over data that `add_brush` changed.
+#[test]
+fn the_engine_finds_an_added_brush() {
+    let Some(d) = std::env::var("ENGINE_DLL_X64")
+        .ok()
+        .and_then(|path| std::fs::read(path).ok())
+    else {
+        eprintln!("ENGINE_DLL_X64 not set; skipping");
+        return;
+    };
+    let pe = parse_pe(&d);
+    let image = unsafe { map_image_exec(&d, &pe) };
+    let code = unsafe { std::slice::from_raw_parts(image, pe.size_of_image) };
+    let found = find_sig(code, COLLISION_DATA_SIG);
+    assert_eq!(found.len(), 1);
+    let at = found[0];
+    let rip = |disp: usize, next: usize| {
+        let rel = i32::from_le_bytes(code[at + disp..at + disp + 4].try_into().unwrap());
+        (at + next).wrapping_add_signed(rel as isize)
+    };
+    let data_rva = rip(34, 38);
+    assert_eq!(rip(8, 13), data_rva + 0x98, "numnodes");
+
+    // SAFETY: the image is writable and large enough, and the function only reads this data.
+    unsafe {
+        let data = image.add(data_rva).cast::<CollisionData>();
+        fill(&mut *data);
+        let point_contents: extern "win64" fn(*const [f32; 3], i32) -> i32 =
+            std::mem::transmute(image.add(at));
+        let ask = |p: [f32; 3]| point_contents(&raw const p, 0);
+        let inside = [[-16.0, 0.0, 32.0], [16.0, 0.0, 32.0], [31.0, 31.0, 63.0]];
+        let outside = [[48.0, 0.0, 32.0], [-48.0, 0.0, 32.0], [16.0, 0.0, 65.0]];
+
+        let hull = water_box([-32.0, -32.0, 0.0], [32.0, 32.0, 64.0]);
+        let added = add_brush(data, &hull, Contents::WATER).unwrap();
+        for p in inside {
+            assert_eq!(ask(p), Contents::WATER.bits(), "{p:?}");
+        }
+        for p in outside {
+            assert_eq!(ask(p), 0, "{p:?}");
+        }
+        assert!(added.remove());
+        for p in inside {
+            assert_eq!(ask(p), 0, "{p:?}");
+        }
+    }
+}

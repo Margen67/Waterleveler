@@ -1,11 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 Margen67
 // A hull as the sides of a collision brush, the way vbsp's `AddBrushBevels` builds them.
-// The tests are only built on Linux with both features, like `mod test` in `lib.rs`.
-#![cfg_attr(
-    not(all(test, target_os = "linux", feature = "server", feature = "client")),
-    expect(dead_code, reason = "nothing adds brushes to the engine yet")
-)]
 use super::Hull;
 
 /// One side of a collision brush.
