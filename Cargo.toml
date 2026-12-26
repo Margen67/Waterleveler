@@ -23,7 +23,7 @@ iced-x86 = { version = "1.22.0", default-features = false, features = ["std", "d
 libloading = { version = "0.9.1", optional = true }
 memchr = "2.8.3"
 object = { version = "0.41.0", default-features = false, features = ["read_core", "pe", "elf"] }
-region = "4.0.2"
+region = "4.1.1"
 zerocopy = { version = "0.8.66", features = ["derive"] }
 
 # Windows: the engine modules and the module that loaded this one.
