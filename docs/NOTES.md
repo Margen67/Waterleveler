@@ -246,6 +246,26 @@ Everything is confirmed on Windows and Linux, on the dev and x86-64 branches, in
 The aim is to add each volume to the engine's collision BSP as a `CONTENTS_WATER` brush, so the engine answers point queries and traces itself. A hook is removed only once its replacement works in game.
 
 - Done: `brush_sides` (`src/shared/brush.rs`) gives a hull's planes with the bevels box traces need. Nothing calls it yet.
-- Next: find the loaded BSP (planes, brushes, brush sides, leaves, leaf brushes) in `engine.dll` and `engine.so` by signature. This needs those binaries.
+- Done (Windows): the layout below, read from `engine.dll`.
+- Next: a signature for the data, and the same layout from the Linux engine (`engine.so`).
 - Then: one static box, server only, with the contents and trace hooks off: check `util.PointContents`, a `MASK_WATER` trace and swimming.
 - Later: leaf insertion and removal, map changes, the shared engine on listen servers, then removing the hooks.
+
+### Collision data in the Windows x64 `engine.dll`
+
+SHA-256 `3eb70108...6c6551`; which game branch it is from is not recorded. The loader (RVA `0x18c940`) gets the map name and a pointer to one global, at RVA `0x88c4c0` in this build (`lea rdx` before the call at `0x189ebe`). Offsets in that global, each as count (`i32`) then pointer:
+
+| Count, pointer | Array | Element |
+|---|---|---|
+| `0x68`, `0x70` | brush sides | 16 bytes: `cplane_t*`, `u16` surface, `u16` bevel |
+| `0x78`, `0x80` | box brushes | `0x30` bytes |
+| `0x88`, `0x90` | planes | `0x14` bytes: normal, dist, `u8` type, `u8` signbits |
+| `0x98`, `0xa0` | nodes | 16 bytes: `cplane_t*`, `i32` children[2] (the first pointer in the global also points here) |
+| `0xa8`, `0xb0` | leaves | 16 bytes: `i32` contents, `i16` cluster, area and flags, `u16` first leaf brush at `+8`, `u16` count at `+0xa` |
+| `0xc0`, `0xc8` | leaf brushes | `u16` brush index |
+| `0xd0`, `0xd8` | submodels | `0x40` bytes |
+| `0xe0`, `0xe8` | brushes | 12 bytes: `i32` contents, sides, first side. Sides `-1`: a box brush, and first side is its index |
+
+- A leaf's first leaf brush is a `u16`, so the whole leaf-brush list, with any copies made for added brushes, has to stay under 65536 entries.
+- The arrays come from the engine's map allocator, so swapped-in pointers must be put back before the map unloads.
+- Not checked: whether traces resize their per-brush visited marks when the brush count grows.
