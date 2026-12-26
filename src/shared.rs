@@ -4,6 +4,7 @@
 
 #[macro_use]
 mod abi;
+pub(crate) mod brush;
 #[cfg(any(feature = "server", feature = "client"))]
 mod decode;
 pub(crate) mod hook_state;

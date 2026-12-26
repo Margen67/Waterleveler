@@ -5,6 +5,7 @@
 #![allow(clippy::float_cmp, clippy::items_after_statements)]
 use super::*;
 
+mod brush;
 mod bubble;
 mod decode;
 mod explosion;
