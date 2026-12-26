@@ -4,7 +4,26 @@
 // folder is easy to spot.
 use std::process::Command;
 
+/// Fails the build if a commit in the history has a `Claude-Session` trailer (see CLAUDE.md).
+/// Does nothing without one, or where there is no git history to read.
+fn reject_session_trailers() {
+    let Ok(log) = Command::new("git")
+        .args(["log", "--format=%h", "--grep=^Claude-Session:"])
+        .output()
+    else {
+        return;
+    };
+    let found = String::from_utf8_lossy(&log.stdout);
+    let found: Vec<&str> = found.split_whitespace().collect();
+    assert!(
+        found.is_empty(),
+        "commits with a Claude-Session trailer, remove it from their messages: {}",
+        found.join(" ")
+    );
+}
+
 fn main() {
+    reject_session_trailers();
     let from_git = Command::new("git")
         .args(["rev-parse", "--short", "HEAD"])
         .output()
