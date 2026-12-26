@@ -1,0 +1,94 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 Margen67
+// A hull as the sides of a collision brush, the way vbsp's `AddBrushBevels` builds them.
+#![cfg_attr(
+    not(test),
+    expect(dead_code, reason = "nothing adds brushes to the engine yet")
+)]
+use super::Hull;
+
+/// One side of a collision brush.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct BrushSide {
+    /// `[nx, ny, nz, dist]`, facing outward.
+    pub(crate) plane: [f32; 4],
+    /// Added only so box traces are right: not a face of the hull.
+    pub(crate) bevel: bool,
+}
+
+/// The sides of the brush for `hull`. The engine traces a box by moving each plane out by how
+/// far the box reaches along it, which is too far past sharp edges unless there are extra
+/// planes there. The first six sides are the axial ones (-x, +x, -y, +y, -z, +z), then the
+/// other faces, then the edge bevels.
+pub(crate) fn brush_sides(hull: &Hull) -> Vec<BrushSide> {
+    let corners = || hull.faces.iter().flatten();
+    let mut sides = Vec::with_capacity(hull.planes.len() + 6);
+    for axis in 0..3 {
+        for sign in [-1.0f32, 1.0] {
+            let mut normal = [0.0; 3];
+            normal[axis] = sign;
+            let face = hull
+                .planes
+                .iter()
+                .find(|p| p[axis] * sign > 1.0 - 1e-6)
+                .map(|p| p[3]);
+            let dist = face.unwrap_or_else(|| {
+                corners()
+                    .map(|c| c[axis] * sign)
+                    .fold(f32::NEG_INFINITY, f32::max)
+            });
+            sides.push(BrushSide {
+                plane: [normal[0], normal[1], normal[2], dist],
+                bevel: face.is_none(),
+            });
+        }
+    }
+    for &plane in &hull.planes {
+        if !plane[..3].iter().any(|n| n.abs() > 1.0 - 1e-6) {
+            sides.push(BrushSide {
+                plane,
+                bevel: false,
+            });
+        }
+    }
+    for face in &hull.faces {
+        for (a, b) in face.iter().zip(face.iter().cycle().skip(1)) {
+            let edge = [0, 1, 2].map(|k| b[k] - a[k]);
+            let len = edge[0].hypot(edge[1]).hypot(edge[2]);
+            // An edge along an axis only leads to axial planes, which are all there.
+            if len < 0.5 || edge.iter().any(|e| (e / len).abs() > 1.0 - 1e-5) {
+                continue;
+            }
+            for axis in 0..3 {
+                for sign in [-1.0f32, 1.0] {
+                    // The plane through the edge and parallel to the axis.
+                    let (u, v) = ((axis + 1) % 3, (axis + 2) % 3);
+                    let mut normal = [0.0; 3];
+                    normal[u] = edge[v] * sign;
+                    normal[v] = -edge[u] * sign;
+                    let across = normal[u].hypot(normal[v]);
+                    if across < 1e-4 * len {
+                        continue;
+                    }
+                    let normal = normal.map(|n: f32| n / across);
+                    let along = |p: &[f32; 3]| {
+                        normal[2].mul_add(p[2], normal[1].mul_add(p[1], normal[0] * p[0]))
+                    };
+                    let dist = along(a);
+                    let known = sides.iter().any(|s| {
+                        (s.plane[3] - dist).abs() < 0.01
+                            && (0..3).all(|k| (s.plane[k] - normal[k]).abs() < 1e-4)
+                    });
+                    // It is a side of the brush only if the whole hull is behind it.
+                    if !known && corners().all(|c| along(c) - dist <= 0.1) {
+                        sides.push(BrushSide {
+                            plane: [normal[0], normal[1], normal[2], dist],
+                            bevel: true,
+                        });
+                    }
+                }
+            }
+        }
+    }
+    sides
+}

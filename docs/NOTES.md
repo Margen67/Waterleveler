@@ -240,3 +240,12 @@ Everything is confirmed on Windows and Linux, on the dev and x86-64 branches, in
 - **Infinite Map support** (gmod-infinite-map by meetric1). Volumes should draw only in their own chunk (currently every chunk) and replace the addon's fake water (a global plane at z < -5000) if possible. Done: Rust `SetVolumeActive`; the server stores volumes chunk-relative and sends the chunk; the client reads it. Pending: occupancy gating (`PropUpdateChunk`), client view-chunk placement and shift drawing, `AnyInBox` for the same chunk only, ocean replacement, docs. All new Lua must be a no-op without Infinite Map.
 - **Set aside:** the envmap on the fake water flashes on a pistol shot.
 - **Later:** parent volumes to entities.
+
+## Collision brushes (branch `collision-brush`)
+
+The aim is to add each volume to the engine's collision BSP as a `CONTENTS_WATER` brush, so the engine answers point queries and traces itself. A hook is removed only once its replacement works in game.
+
+- Done: `brush_sides` (`src/shared/brush.rs`) gives a hull's planes with the bevels box traces need. Nothing calls it yet.
+- Next: find the loaded BSP (planes, brushes, brush sides, leaves, leaf brushes) in `engine.dll` and `engine.so` by signature. This needs those binaries.
+- Then: one static box, server only, with the contents and trace hooks off: check `util.PointContents`, a `MASK_WATER` trace and swimming.
+- Later: leaf insertion and removal, map changes, the shared engine on listen servers, then removing the hooks.
