@@ -4,7 +4,17 @@
 
 #[macro_use]
 mod abi;
+// Only the Windows server adds brushes; the tests run both modules on Linux.
+#[cfg(any(
+    all(windows, feature = "server"),
+    all(test, target_os = "linux", feature = "server", feature = "client")
+))]
 pub(crate) mod brush;
+#[cfg(any(
+    all(windows, feature = "server"),
+    all(test, target_os = "linux", feature = "server", feature = "client")
+))]
+pub(crate) mod collision;
 #[cfg(any(feature = "server", feature = "client"))]
 mod decode;
 pub(crate) mod hook_state;

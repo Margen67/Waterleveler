@@ -3,6 +3,8 @@
 // Server realm (gmsv_waterlevelercore).
 
 mod bubble;
+#[cfg(windows)]
+mod collision;
 mod entity;
 mod explosion;
 mod fluid;
@@ -16,6 +18,8 @@ mod state;
 mod windows;
 
 pub(crate) use bubble::*;
+#[cfg(windows)]
+pub(crate) use collision::*;
 pub(crate) use entity::*;
 pub(crate) use explosion::*;
 pub(crate) use fluid::*;

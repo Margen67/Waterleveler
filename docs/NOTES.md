@@ -245,11 +245,10 @@ Everything is confirmed on Windows and Linux, on the dev and x86-64 branches, in
 
 The aim is to add each volume to the engine's collision BSP as a `CONTENTS_WATER` brush, so the engine answers point queries and traces itself. A hook is removed only once its replacement works in game.
 
-- Done: `brush_sides` (`src/shared/brush.rs`) gives a hull's planes with the bevels box traces need. Nothing calls it yet.
-- Done (Windows): the layout below, read from `engine.dll`.
-- Next: a signature for the data in the Windows engine.
-- Then: one static box, server only, with the contents and trace hooks off: check `util.PointContents`, a `MASK_WATER` trace and swimming.
-- Later, once the box shows this is viable: Linux (needs `engine.so`), leaf insertion and removal, map changes, the shared engine on listen servers, then removing the hooks.
+- Done: `brush_sides` (`src/shared/brush.rs`) gives a hull's planes with the bevels box traces need.
+- Done (Windows): the data is found by signature, and `add_brush` (`src/shared/collision.rs`) inserts a brush and takes it out again. With `ENGINE_DLL_X64` set, a test runs the engine's own `CM_PointContents` over the result.
+- Next, in game on the dev branch: `waterlevelercore.AddBrush(x1, y1, z1, x2, y2, z2)` makes one water box with no volume behind it, so no hook answers for it. Check `util.PointContents`, a `MASK_WATER` trace from the top and the sides, swimming, traces elsewhere, `RemoveBrush()`, and a map change with the box still in.
+- Later, once the box shows this is viable: Linux (needs `engine.so`), the client, several brushes at once, then removing the hooks.
 
 ### Collision data in the Windows x64 `engine.dll`
 
@@ -268,4 +267,5 @@ SHA-256 `3eb70108...6c6551`; from the dev branch. The loader (RVA `0x18c940`) ge
 
 - A leaf's first leaf brush is a `u16`, so the whole leaf-brush list, with any copies made for added brushes, has to stay under 65536 entries.
 - The arrays come from the engine's map allocator, so swapped-in pointers must be put back before the map unloads.
-- Not checked: whether traces resize their per-brush visited marks when the brush count grows.
+- `CM_PointContents` starts from the leaf's own contents and adds the brushes', so water must not be set on a leaf. Traces do not look at leaf contents.
+- Traces size their per-brush visited marks from the live brush count, and reread the array pointers each time.
