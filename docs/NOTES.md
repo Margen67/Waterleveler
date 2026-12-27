@@ -256,6 +256,7 @@ The aim is to add each volume to the engine's collision BSP as a `CONTENTS_WATER
 - Done: both modules make their own volume list into brushes (`shared/engine_brushes.rs`), rebuilt on every change, so hull, group, slime and dormant volumes follow it. The test box (`AddBrush`) is gone. The reset message tells a client whether to add brushes (`SetBrushes`): a listen server's host must not, as it shares the server's collision data.
 - The two trace hooks (`GetPointContents`, `TraceRay`) are now installed only when the engine's collision data is not found. Explosion, bubble trail and fluid hooks are unchanged.
 - Verified in game: multiplayer is smooth (Linux on the dev and x86-64 branches), several volumes, hulls and groups, slime and shotgun splashes work, and no crash could be provoked on Linux or Windows.
+- Fixed, not yet tried in game: past about 27-35 volumes (depending on the map) every volume stopped working. The leaf-brush list is indexed by `u16`, each touched leaf got a second copy of its brushes, and an overflow added none. The list is now written out afresh, once for each distinct set of brushes, and only the newest volumes are left out if it still does not fit.
 - Later: delete the fallback hooks, and move volumes without a rebuild of everything.
 
 ### Collision data in the Windows x64 `engine.dll`

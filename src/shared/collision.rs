@@ -4,7 +4,7 @@
 
 use super::brush::brush_sides;
 use super::{Contents, Hull};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 /// `int CM_PointContents(const Vector&, int headnode)` in the Windows x64 `engine.dll`. It
 /// names the collision data twice: `numnodes` in the `cmp` (displacement at +8, the next
@@ -159,9 +159,9 @@ pub(crate) struct AddedBrushes {
     old_sides: Array<Side>,
     old_brushes: Array<Brush>,
     old_leaf_brushes: Array<u16>,
-    /// (leaf, its first leaf brush, its count) as they were.
-    leafs: Vec<(usize, u16, u16)>,
-    /// How many brushes went in: those that touch no leaf are left out.
+    /// Each leaf's first leaf brush and count, as they were.
+    leafs: Vec<(u16, u16)>,
+    /// How many brushes went in: those that touch no leaf, or do not fit, are left out.
     count: usize,
     brushes: Vec<Brush>,
     // The engine reads these through raw pointers.
@@ -219,6 +219,55 @@ unsafe fn leafs_in(
     Ok(found)
 }
 
+/// Every leaf's brushes written out again, with those added to it below brush `end`: the list,
+/// and each leaf's place in it. Leaves with the same brushes share one run, so a volume costs
+/// about one entry for each leaf it touches. `None` if the list would be too long: a leaf's
+/// first entry is a 16-bit index.
+#[allow(clippy::type_complexity)]
+fn lay_out(
+    leafs: &[Leaf],
+    old_list: &[u16],
+    in_leaf: &BTreeMap<usize, Vec<u16>>,
+    end: usize,
+) -> Result<Option<(Vec<u16>, Vec<(u16, u16)>)>, &'static str> {
+    let mut list = Vec::with_capacity(old_list.len());
+    let mut places = Vec::with_capacity(leafs.len());
+    let mut runs = HashMap::<Vec<u16>, u16>::new();
+    for (index, leaf) in leafs.iter().enumerate() {
+        let (start, len) = (usize::from(leaf.first_brush), usize::from(leaf.num_brushes));
+        let mut run = if len == 0 {
+            Vec::new()
+        } else {
+            old_list
+                .get(start..start + len)
+                .ok_or("a leaf's brushes are out of range")?
+                .to_vec()
+        };
+        if let Some(added) = in_leaf.get(&index) {
+            run.extend(added.iter().filter(|&&brush| usize::from(brush) < end));
+        }
+        if run.is_empty() {
+            places.push((0, 0));
+            continue;
+        }
+        let Ok(count) = u16::try_from(run.len()) else {
+            return Ok(None);
+        };
+        let first = if let Some(&first) = runs.get(&run) {
+            first
+        } else {
+            let Ok(first) = u16::try_from(list.len()) else {
+                return Ok(None);
+            };
+            list.extend_from_slice(&run);
+            runs.insert(run, first);
+            first
+        };
+        places.push((first, count));
+    }
+    Ok((list.len() <= 0x1_0000).then_some((list, places)))
+}
+
 /// Adds each hull to the world as a brush of its contents. Leaf contents are left alone: point
 /// queries start from them, so setting water there would fill the whole leaf.
 ///
@@ -252,28 +301,22 @@ pub(crate) unsafe fn add_brushes(
         shapes.push((brush_sides(hull), contents));
     }
 
+    // As many of the brushes, oldest first, as the leaf-brush list has room for.
     let old_leafs = unsafe { d.leafs.as_slice() };
     let old_list = unsafe { d.leaf_brushes.as_slice() };
-    let mut list = old_list.to_vec();
-    let mut moved = Vec::with_capacity(in_leaf.len());
-    let mut before = Vec::with_capacity(in_leaf.len());
-    for (&index, added) in &in_leaf {
-        let leaf = old_leafs[index];
-        let first = u16::try_from(list.len()).map_err(|_| "no room for more leaf brushes")?;
-        let start = usize::from(leaf.first_brush);
-        let kept = old_list
-            .get(start..start + usize::from(leaf.num_brushes))
-            .ok_or("a leaf's brushes are out of range")?;
-        list.extend_from_slice(kept);
-        list.extend_from_slice(added);
-        let count =
-            u16::try_from(kept.len() + added.len()).map_err(|_| "a leaf has too many brushes")?;
-        moved.push((index, first, count));
-        before.push((index, leaf.first_brush, leaf.num_brushes));
+    let first_brush = d.brushes.count as usize;
+    let fit = |count: usize| lay_out(old_leafs, old_list, &in_leaf, first_brush + count);
+    let mut laid = fit(0)?.ok_or("the map's leaf brushes do not fit")?;
+    let (mut fitting, mut over) = (0, shapes.len() + 1);
+    while fitting + 1 < over {
+        let middle = usize::midpoint(fitting, over);
+        match fit(middle)? {
+            Some(found) => (fitting, laid) = (middle, found),
+            None => over = middle,
+        }
     }
-    if list.len() > 0x1_0000 {
-        return Err("no room for more leaf brushes");
-    }
+    shapes.truncate(fitting);
+    let (list, moved) = laid;
 
     let mut planes: Vec<Plane> = shapes
         .iter()
@@ -315,7 +358,10 @@ pub(crate) unsafe fn add_brushes(
         old_sides: d.sides,
         old_brushes: d.brushes,
         old_leaf_brushes: d.leaf_brushes,
-        leafs: before,
+        leafs: old_leafs
+            .iter()
+            .map(|leaf| (leaf.first_brush, leaf.num_brushes))
+            .collect(),
         count: shapes.len(),
         brushes,
         _planes: planes,
@@ -327,7 +373,7 @@ pub(crate) unsafe fn add_brushes(
         (*data).brushes = Array::of(&mut added.brushes);
         (*data).leaf_brushes = Array::of(&mut added.leaf_brushes);
         // The leaves last: each one only ever points into a list that holds its entries.
-        for (index, first, count) in moved {
+        for (index, (first, count)) in moved.into_iter().enumerate() {
             let leaf = (*data).leafs.data.add(index);
             (*leaf).first_brush = first;
             (*leaf).num_brushes = count;
@@ -347,7 +393,7 @@ impl AddedBrushes {
             if (*self.data).brushes.data.cast_const() != self.brushes.as_ptr() {
                 return false;
             }
-            for &(index, first, count) in &self.leafs {
+            for (index, &(first, count)) in self.leafs.iter().enumerate() {
                 let leaf = (*self.data).leafs.data.add(index);
                 (*leaf).first_brush = first;
                 (*leaf).num_brushes = count;

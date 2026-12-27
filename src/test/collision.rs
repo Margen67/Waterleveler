@@ -140,6 +140,48 @@ fn several_brushes_go_in_together_and_one_outside_the_map_is_left_out() {
 }
 
 #[test]
+fn leaves_with_the_same_brushes_share_them() {
+    let mut data = empty();
+    fill(&mut data);
+    data.leafs = array(vec![leaf(1, 0, 0), leaf(0, 0, 1), leaf(0, 1, 1)]);
+    data.leaf_brushes = array(vec![0, 0]);
+    let across = water_box([-32.0, -32.0, 0.0], [32.0, 32.0, 64.0]);
+    let added = unsafe { add_brushes(&raw mut data, &[(&across, Contents::WATER)]) }.unwrap();
+    assert_eq!(lists(&data), [vec![], vec![0, 1], vec![0, 1]]);
+    assert_eq!(data.leaf_brushes.count, 2);
+    assert!(unsafe { added.remove() });
+    assert_eq!(lists(&data), [vec![], vec![0], vec![0]]);
+}
+
+#[test]
+fn brushes_that_do_not_fit_are_left_out() {
+    let mut data = empty();
+    fill(&mut data);
+    // Leaf 1 already lists all but two of the entries a leaf's 16-bit index can start.
+    let full = u16::MAX - 1;
+    data.leafs = array(vec![leaf(1, 0, 0), leaf(0, 0, full), leaf(0, 0, 0)]);
+    data.leaf_brushes = array(vec![0; usize::from(full)]);
+    let front = water_box([8.0, -32.0, 0.0], [32.0, 32.0, 64.0]);
+    let back = water_box([-32.0, -32.0, 0.0], [-8.0, 32.0, 64.0]);
+    // The third brush makes leaf 1's run so long that leaf 2's would start past the last index.
+    let wanted = [
+        (&front, Contents::WATER),
+        (&back, Contents::WATER),
+        (&front, Contents::WATER),
+    ];
+    let added = unsafe { add_brushes(&raw mut data, &wanted) }.unwrap();
+    assert_eq!(added.count(), 2);
+    assert_eq!(lists(&data)[2], [2]);
+    assert_eq!(
+        unsafe { (*data.leafs.data.add(1)).num_brushes },
+        u16::MAX,
+        "the first brush, after the map's own"
+    );
+    assert!(unsafe { added.remove() });
+    assert_eq!(data.leaf_brushes.count, i32::from(full));
+}
+
+#[test]
 fn a_brush_is_not_removed_from_another_map() {
     let mut data = empty();
     fill(&mut data);

@@ -133,7 +133,16 @@ pub(crate) fn sync(list: &VolumeList) {
             .filter_map(|(v, made)| Some((v.hull.as_deref().or(made.as_ref())?, v.contents)))
             .collect();
         match add_brushes(engine.data, &wanted) {
-            Ok(added) => engine.current = Some(added),
+            Ok(added) => {
+                if added.count() < wanted.len() {
+                    debug_log(format!(
+                        "{} of {} volumes are not in the engine (outside the map, or no room)",
+                        wanted.len() - added.count(),
+                        wanted.len()
+                    ));
+                }
+                engine.current = Some(added);
+            }
             Err(why) => debug_log(format!("volumes not added to the engine: {why}")),
         }
     }
