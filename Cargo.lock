@@ -69,7 +69,6 @@ dependencies = [
  "gmod",
  "iced-x86",
  "libc",
- "libloading",
  "memchr",
  "object",
  "region",

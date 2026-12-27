@@ -13,14 +13,12 @@ categories = ["game-development"]
 # its default `hax` feature (signature scanning and detours) is not used, and it needs Rust
 # nightly. `object` reads the PE and ELF headers and `region` changes code protection.
 # `detour` (the server's inline hooks) with `iced-x86` (reading offsets from the code), and
-# `libloading` (the client's `CreateInterface`) with `region` (its one patch) are only built
-# for the realm that uses them.
+# `region` (the client's one patch), are only built for the realm that uses them.
 [dependencies]
 bitflags = "2.13.2"
 detour = { version = "0.11.1", optional = true }
 gmod = { version = "17", default-features = false }
 iced-x86 = { version = "1.22.0", default-features = false, features = ["std", "decoder"], optional = true }
-libloading = { version = "0.9.1", optional = true }
 memchr = "2.8.3"
 object = { version = "0.41.0", default-features = false, features = ["read_core", "pe", "elf"] }
 region = { version = "4.1.1", optional = true }
@@ -39,7 +37,7 @@ libc = "0.2.192"
 [features]
 default = ["server", "client"]
 server = ["dep:detour", "dep:iced-x86"]
-client = ["dep:libloading", "dep:region"]
+client = ["dep:region"]
 
 [lib]
 name = "gmsv_waterlevelercore"

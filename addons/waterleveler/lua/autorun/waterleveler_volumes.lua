@@ -111,6 +111,9 @@ function WLWater.Placement(tr, size, offset)
     return mins, maxs, center;
 end
 
+---@class Entity
+---@field InfMap_GetPos (fun(self: Entity): Vector)? -- the engine's GetPos, under Infinite Map
+
 -- A volume parented to an entity keeps the shape it was made with (mins, maxs, hulls) and is
 -- moved as a whole: each realm follows the entity and hands its module the matrix.
 local function frame(pos, ang)
@@ -129,12 +132,17 @@ function WLWater.ParentPose(ent)
 end
 
 --- Makes `b` (a volume's record) follow an entity that is now at pos, ang.
+---@param b table
+---@param pos Vector
+---@param ang Angle
 function WLWater.Attach(b, pos, ang)
     b.pos, b.ang = pos, ang;
     b.inverse = frame(pos, ang):GetInverseTR();
 end
 
 --- The top three rows of a matrix, as the module's MoveVolume takes them.
+---@param m VMatrix
+---@return number[]
 function WLWater.MatrixRows(m)
     local t = m:ToTable();
     local a, b, c = t[1], t[2], t[3];
@@ -143,7 +151,9 @@ end
 
 --- If the entity `b` follows has moved: sets b.matrix (from the shape the volume was made with
 --- to where it is now) and b.lo, b.hi (the box around that), and returns the matrix.
+---@param b table
 ---@param ent Entity
+---@return VMatrix?
 function WLWater.Follow(b, ent)
     local pos, ang = WLWater.ParentPose(ent);
     if b.pos:IsEqualTol(pos, 0.05) and b.ang:IsEqualTol(ang, 0.05) then return; end
@@ -162,6 +172,7 @@ function WLWater.Follow(b, ent)
 end
 
 --- The box around a volume where it is now.
+---@param b table
 ---@return Vector mins
 ---@return Vector maxs
 function WLWater.Bounds(b)

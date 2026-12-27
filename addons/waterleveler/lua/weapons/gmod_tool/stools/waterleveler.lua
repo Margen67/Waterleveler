@@ -183,7 +183,10 @@ function TOOL:Reload(trace)
     return WLWater.RemoveInBox(mins, maxs) > 0;
 end
 
+---@param tool Tool
+---@param trace TraceResult
 ---@param parent Entity? the entity the new volume follows
+---@return boolean
 local function create(tool, trace, parent)
     local ply = tool:GetOwner();
     if not WLWater or not WLWater.Spawn then
@@ -258,12 +261,16 @@ local function create(tool, trace, parent)
     return true;
 end
 
+---@param trace TraceResult
+---@return boolean
 function TOOL:LeftClick(trace)
     if not trace.Hit then return false; end
     if CLIENT then return true; end
     return create(self, trace);
 end
 
+---@param trace TraceResult
+---@return boolean
 function TOOL:RightClick(trace)
     local ent = trace.Entity;
     if not trace.Hit or ent == nil or not IsValid(ent) then return false; end
