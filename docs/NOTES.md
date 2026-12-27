@@ -252,7 +252,8 @@ The aim is to add each volume to the engine's collision BSP as a `CONTENTS_WATER
 - A box whose bottom is level with the floor splashes only sometimes, since the hit lands on its boundary; sunk 1 unit into the floor it worked. The brush version still needs `ContactDepth`.
 - Decided: side splashes are not worth a hook, so the brush version drops them, and with them the point handling for shots through a side (see Bullet splashes). The client module stays, to add brushes on a dedicated server's clients, and the fleck patch must stay.
 - A listen server's client shares the collision data, so a dedicated server's clients still need testing once the client adds brushes.
-- Later, now that the box shows this is viable: Linux (needs `engine.so`), the client, several brushes at once, then removing the hooks.
+- Done (Linux server, not yet tried in game): `AddBrush` finds the data in the dev branch's `engine_srv.so` and the x86-64 branch's `engine.so`. The layout is the Windows one in both. With `ENGINE_SO_X64` and `ENGINE_SO_X86_64` set, a test runs each engine's `CM_HeadnodeContents` over an added box. The x86-64 branch's Windows `engine.dll` matches the existing signature, and its `CM_PointContents` finds an added box.
+- Later, now that the box shows this is viable: the client, several brushes at once, then removing the hooks.
 
 ### Collision data in the Windows x64 `engine.dll`
 

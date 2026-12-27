@@ -442,11 +442,8 @@ pub(crate) unsafe fn open_server(l: State) -> i32 {
         set_fn(l, t, c"IsHooked", l_is_hooked);
         set_fn(l, t, c"HookStatus", l_hook_status);
         set_fn(l, t, c"HookHits", l_hook_hits);
-        #[cfg(windows)]
-        {
-            set_fn(l, t, c"AddBrush", l_add_brush);
-            set_fn(l, t, c"RemoveBrush", l_remove_brush);
-        }
+        set_fn(l, t, c"AddBrush", l_add_brush);
+        set_fn(l, t, c"RemoveBrush", l_remove_brush);
         l.set_global(c"waterlevelercore".as_ptr()); // pops the table
 
         // Entity metatable: methods + Entity:WaterLevel wrapper.
@@ -510,7 +507,6 @@ pub(crate) unsafe fn close_server(l: State) -> i32 {
         hook_state::uninstall_contents();
         override_clear();
         volumes().clear();
-        #[cfg(windows)]
         remove_test_brush();
 
         hook_remove(l, c"Tick");

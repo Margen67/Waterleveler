@@ -3,14 +3,16 @@
 // The experiment on the `collision-brush` branch: one water box that the engine itself sees,
 // with no volume behind it, so none of the hooks answer for it.
 
-use crate::shared::collision::{add_brush, AddedBrush, CollisionData, COLLISION_DATA_SIG};
+use crate::shared::collision::{add_brush, AddedBrush, CollisionData};
 use crate::*;
 use gmod::lua::State;
-use windows_sys::Win32::System::LibraryLoader::GetModuleHandleA;
 
 static ADDED: Mutex<Option<AddedBrush>> = Mutex::new(None);
 
-unsafe fn collision_data() -> Result<*mut CollisionData, &'static str> {
+#[cfg(windows)]
+unsafe fn find_collision_data() -> Result<*mut CollisionData, &'static str> {
+    use crate::shared::collision::COLLISION_DATA_SIG;
+    use windows_sys::Win32::System::LibraryLoader::GetModuleHandleA;
     unsafe {
         let base = GetModuleHandleA(c"engine.dll".as_ptr().cast()) as *const u8;
         if base.is_null() {
@@ -25,6 +27,26 @@ unsafe fn collision_data() -> Result<*mut CollisionData, &'static str> {
         if rip(8, 13) != std::ptr::addr_of_mut!((*data).nodes.count).cast() {
             return Err("the collision data is laid out differently in this build");
         }
+        Ok(data)
+    }
+}
+
+#[cfg(target_os = "linux")]
+unsafe fn find_collision_data() -> Result<*mut CollisionData, &'static str> {
+    use crate::shared::collision::linux_collision_slot;
+    unsafe {
+        let base = os::engine_base();
+        if base.is_null() {
+            return Err("the engine library is not loaded");
+        }
+        let at = scan_sig(base, linux_sigs::COLLISION_DATA_SIG)?;
+        Ok(os::resolve_global(linux_collision_slot(at)?) as *mut CollisionData)
+    }
+}
+
+unsafe fn collision_data() -> Result<*mut CollisionData, &'static str> {
+    unsafe {
+        let data = find_collision_data()?;
         if (*data).nodes.count <= 0 || (*data).brushes.count <= 0 {
             return Err("no map is loaded");
         }

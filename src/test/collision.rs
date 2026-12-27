@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 Margen67
 
+use super::linux::{elf_matches, map_elf};
 use super::*;
 use crate::shared::collision::*;
 
@@ -164,6 +165,57 @@ fn the_engine_finds_an_added_brush() {
         assert!(added.remove());
         for p in inside {
             assert_eq!(ask(p), 0, "{p:?}");
+        }
+    }
+}
+
+/// The Linux engines: the signature names the collision data, and the engine's own walk over a
+/// headnode's brushes (`CM_HeadnodeContents`) finds an added one.
+#[test]
+fn the_linux_engines_find_an_added_brush() {
+    // The variable, its file, and what the signature names: the data (dev) or its GOT slot.
+    for (env, slot) in [
+        ("ENGINE_SO_X64", 0x0038_ddc0),
+        ("ENGINE_SO_X86_64", 0x004f_3db8),
+    ] {
+        let Some(d) = std::env::var(env)
+            .ok()
+            .and_then(|path| std::fs::read(path).ok())
+        else {
+            eprintln!("{env} not set; skipping");
+            continue;
+        };
+        let found = elf_matches(&d, linux_sigs::COLLISION_DATA_SIG);
+        assert_eq!(found.len(), 1, "{env}");
+        let walk = elf_matches(&d, "55 85 F6 48 89 E5 41 56 41 55 41 54 49 89 FC 53 0F 88");
+        assert_eq!(walk.len(), 1, "{env}");
+
+        // SAFETY: the mapped image is executable, and the walk only reads the data given to it.
+        unsafe {
+            let base = map_elf(&d);
+            let at = base.add(found[0]);
+            assert_eq!(linux_collision_slot(at), Ok(base as usize + slot), "{env}");
+            let contents: extern "sysv64" fn(*const CollisionData, i32) -> i32 =
+                std::mem::transmute(base.add(walk[0]));
+
+            let mut data = empty();
+            fill(&mut data);
+            let hull = water_box([8.0, -32.0, 0.0], [32.0, 32.0, 64.0]);
+            let added = add_brush(&raw mut data, &hull, Contents::WATER).unwrap();
+            // Headnode -2 is leaf 1, which the box is in; -3 is leaf 2.
+            assert_eq!(
+                contents(&raw const data, -2),
+                Contents::WATER.bits(),
+                "{env}"
+            );
+            assert_eq!(contents(&raw const data, -3), 0, "{env}");
+            assert_eq!(
+                contents(&raw const data, 0),
+                Contents::WATER.bits(),
+                "{env}"
+            );
+            assert!(added.remove());
+            assert_eq!(contents(&raw const data, 0), 0, "{env}");
         }
     }
 }

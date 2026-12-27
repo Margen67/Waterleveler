@@ -8,8 +8,35 @@ use super::{Contents, Hull};
 /// `int CM_PointContents(const Vector&, int headnode)` in the Windows x64 `engine.dll`. It
 /// names the collision data twice: `numnodes` in the `cmp` (displacement at +8, the next
 /// instruction at +13) and the data itself in the `lea` (displacement at +34, next at +38).
+#[cfg(any(windows, test))]
 pub(crate) const COLLISION_DATA_SIG: &str = "40 55 48 83 EC 40 83 3D ?? ?? ?? ?? 00 48 8B E9 \
      75 ?? 33 C0 48 83 C4 40 5D C3 48 89 74 24 ?? 48 8D 0D ?? ?? ?? ??";
+
+/// What a match of `linux_sigs::COLLISION_DATA_SIG` names: the collision data itself (dev
+/// branch), or the GOT slot holding its address (x86-64 branch), for `resolve_global`.
+///
+/// # Safety
+/// `at` must be a match of the signature.
+#[cfg(target_os = "linux")]
+pub(crate) unsafe fn linux_collision_slot(at: *const u8) -> Result<usize, &'static str> {
+    unsafe {
+        let rip = |disp: usize, next: usize| {
+            (at as usize + next)
+                .wrapping_add_signed(at.add(disp).cast::<i32>().read_unaligned() as isize)
+        };
+        let slot = rip(3, 7);
+        // The `lea` form's second load is rip-relative too, so its offset is checked here.
+        if *at == 0x4c
+            && rip(31, 35)
+                != slot
+                    + std::mem::offset_of!(CollisionData, submodels)
+                    + std::mem::offset_of!(Array<u8>, data)
+        {
+            return Err("the collision data is laid out differently in this build");
+        }
+        Ok(slot)
+    }
+}
 
 #[repr(C)]
 #[derive(Debug)]

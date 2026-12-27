@@ -8,6 +8,17 @@ use std::ffi::{c_int, c_void, CStr, CString};
 #[cfg(any(feature = "server", feature = "client"))]
 #[allow(dead_code)]
 pub(crate) mod linux_sigs {
+    /// The engine (`engine_srv.so`, `engine.so`): where the map loader reaches the collision
+    /// data. The dev branch takes its address with a `lea`; the x86-64 branch loads it from the
+    /// GOT. Both then read the world model at `+0xd8`, which `linux_collision_slot` checks.
+    pub(crate) const COLLISION_DATA_SIG: &str = concat!(
+        "4C 8D 2D ?? ?? ?? ?? 4C 89 EF E8 ?? ?? ?? ?? 80 3B 00 75 ?? 41 C7 04 24 00 00 00 00 \
+    48 8B 05 ?? ?? ?? ??",
+        " | ",
+        "48 8B 1D ?? ?? ?? ?? 4C 89 E6 48 8D 7B 08 E8 ?? ?? ?? ?? 85 C0 75 ?? 45 84 F6 75 ?? \
+    48 89 DF E8 ?? ?? ?? ?? 4D 85 E4 74 ?? 41 80 3C 24 00 75 ?? 41 C7 45 00 00 00 00 00 \
+    48 8B 83 D8 00 00 00",
+    );
     /// `client.so`: `C_BaseEntity::UpdateWaterState` (the `enginetrace` variable load).
     pub(crate) const CLIENT_TRACE_SIG: &str = concat!(
         "4C 8D 2D ?? ?? ?? ?? 31 D2 4C 89 E6 49 8B 7D 00 48 8B 07 FF 10 A9 30 40 00 00",
@@ -211,6 +222,16 @@ pub(crate) mod lin {
     pub(crate) unsafe fn server_base() -> *const u8 {
         unsafe {
             loaded_module(&[b"/server_srv.so", b"/server.so", b"/server_client.so"])
+                .map_or(std::ptr::null(), |(base, _)| base as *const u8)
+        }
+    }
+
+    /// Load address of the engine (`engine_srv.so` on a dedicated server, `engine.so`, or the
+    /// game client's `engine_client.so`).
+    #[cfg(feature = "server")]
+    pub(crate) unsafe fn engine_base() -> *const u8 {
+        unsafe {
+            loaded_module(&[b"/engine_srv.so", b"/engine.so", b"/engine_client.so"])
                 .map_or(std::ptr::null(), |(base, _)| base as *const u8)
         }
     }
