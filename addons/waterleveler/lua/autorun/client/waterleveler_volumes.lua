@@ -36,6 +36,12 @@ local function readBox()
         persist = true -- as opposed to the tool's preview
     };
 
+    if net.ReadBool() then
+        b.parent = net.ReadUInt(16);
+        local pos = Vector(net.ReadFloat(), net.ReadFloat(), net.ReadFloat());
+        WLWater.Attach(b, pos, Angle(net.ReadFloat(), net.ReadFloat(), net.ReadFloat()));
+    end
+
     -- The chunk the volume is in (the Infinite Map addon; zero elsewhere).
     b.chunk = Vector(net.ReadInt(32), net.ReadInt(32), net.ReadInt(32));
     local hullCount = net.ReadUInt(6);
@@ -99,7 +105,8 @@ function WLWater.AnyInBox(mins, maxs)
     local cv = GetConVar("waterleveler_debug_remove_any");
     local any = cv and cv:GetBool();
     for _, b in ipairs(boxes) do
-        if (b.tool or any) and b.mins.x <= maxs.x and b.maxs.x >= mins.x and b.mins.y <= maxs.y and b.maxs.y >= mins.y and b.mins.z <= maxs.z and b.maxs.z >= mins.z then return true; end
+        local lo, hi = WLWater.Bounds(b);
+        if (b.tool or any) and lo.x <= maxs.x and hi.x >= mins.x and lo.y <= maxs.y and hi.y >= mins.y and lo.z <= maxs.z and hi.z >= mins.z then return true; end
     end
     return false;
 end
@@ -156,9 +163,40 @@ net.Receive("wl_volumes", function()
         if waterlevelercore then waterlevelercore.EndBatch(); end
         if not ok then error(err, 0); end
     elseif mode == modeRemove then
-        local b = byId[net.ReadUInt(32)];
-        if b then removeBox(b); end
+        if waterlevelercore then waterlevelercore.BeginBatch(); end
+        for _ = 1, net.ReadUInt(16) do
+            local b = byId[net.ReadUInt(32)];
+            if b then removeBox(b); end
+        end
+
+        if waterlevelercore then waterlevelercore.EndBatch(); end
     end
+end);
+
+-- Parented volumes follow their entity here too, so that the client's own prediction and
+-- drawing are where the water is.
+hook.Add("Think", "wl_volumes_follow", function()
+    local batching = false;
+    for _, b in ipairs(boxes) do
+        if b.parent then
+            local parent = Entity(b.parent);
+            local m = IsValid(parent) and not parent:IsDormant() and WLWater.Follow(b, parent);
+            if m then
+                -- The draw order, and where it is culled from, follow.
+                drawDirty, b.radius = true, nil;
+                if waterlevelercore and b.moduleId then
+                    if not batching then
+                        batching = true;
+                        waterlevelercore.BeginBatch();
+                    end
+
+                    waterlevelercore.MoveVolume(b.moduleId, WLWater.MatrixRows(m));
+                end
+            end
+        end
+    end
+
+    if batching then waterlevelercore.EndBatch(); end
 end);
 
 -- The Water Volume tool picks the materials of the top face and of the
@@ -223,8 +261,10 @@ local function wrapLightmappedWater(m, base, bump)
     end
 
     -- The loaded material reports no $envmap (GetString and GetTexture cannot see it), but its
-    -- brush reflects the sky: the .vmt has env_cubemap, masked by the bump map's alpha.
-    params["$envmap"] = params["$envmap"] or "env_cubemap";
+    -- brush reflects the sky: the .vmt has env_cubemap, masked by the bump map's alpha. A mesh
+    -- has no cubemap of its own to stand for that, so the engine's default one is used.
+    local envmap = params["$envmap"];
+    if not envmap or envmap:lower() == "env_cubemap" then params["$envmap"] = "engine/defaultcubemap"; end
     params["$normalmapalphaenvmapmask"] = params["$normalmapalphaenvmapmask"] or 1;
     -- Both frames are set from Lua, at 21 frames per second like the original's proxies, and by
     -- nothing else: a proxy writing $frame as well ran on its own clock, so the two fought and the
@@ -481,7 +521,6 @@ local function mat(name)
             end
         end
 
-        entry.shared = entry.mat == m or entry.mat == fallback;
         cache[name] = entry;
     end
     return entry;
@@ -997,7 +1036,7 @@ local function drawLines(bx, c, ignoreZ, slot)
     end
 
     outlineMatrix:SetTranslation(bx.mins);
-    cam.PushModelMatrix(outlineMatrix);
+    cam.PushModelMatrix(bx.matrix and bx.matrix * outlineMatrix or outlineMatrix);
     render.SetMaterial(solidMaterial);
     render.SetColorModulation(1, 1, 1);
     render.SetBlend(1);
@@ -1087,19 +1126,6 @@ local function playerInWater()
 end
 
 local passInWater;
-local ignoreZFlag = 32768; -- $ignorez in $flags
-local function setWaterDepth(entry)
-    local inWater = passInWater;
-    if not batching then inWater = playerInWater(); end
-    if not entry.shared and entry.inWater == inWater then return; end
-    entry.inWater = inWater;
-    local flags = entry.mat:GetInt("$flags");
-    local wanted = inWater and bit.bor(flags, ignoreZFlag) or bit.band(flags, bit.bnot(ignoreZFlag));
-    if wanted == flags then return; end
-    entry.mat:SetInt("$flags", wanted);
-    if entry.shared then return flags; end
-end
-
 local function drawVolume(bx)
     if bx.hull and not bx.faces then -- a hull without the client module
         return;
@@ -1246,12 +1272,22 @@ drawFill = function(bx, fill)
     end
 
     if built.mesh then
-        local restoreFlags;
-        if not fill then restoreFlags = setWaterDepth(built.entry); end
+        -- From under water the material is drawn over the world.
+        local ignoreZ = false;
+        if not fill then
+            if batching then
+                ignoreZ = passInWater;
+            else
+                ignoreZ = playerInWater();
+            end
+        end
+
         setFaceState(built.entry);
+        if ignoreZ then cam.IgnoreZ(true); end
+        if bx.matrix then cam.PushModelMatrix(bx.matrix); end
         built.mesh:Draw();
-        -- The map and props can use the same material.
-        if restoreFlags then built.entry.mat:SetInt("$flags", restoreFlags); end
+        if bx.matrix then cam.PopModelMatrix(); end
+        if ignoreZ then cam.IgnoreZ(false); end
     end
 
     if moved then cam.PopModelMatrix(); end
@@ -1327,11 +1363,12 @@ hook.Add("PreDrawTranslucentRenderables", "wl_volumes_draw", function(depth, sky
         local count = 0;
         for i = 1, #boxes do
             local bx = boxes[i];
-            -- A volume never moves or changes size, so these are made once.
+            -- Made once, and again after a parented volume has moved (its size never changes).
             local radius = bx.radius;
             if not radius then
                 local centre = (bx.mins + bx.maxs) * 0.5;
                 radius = (bx.maxs - bx.mins):Length() * 0.5;
+                if bx.matrix then centre = bx.matrix * centre; end
                 bx.centreX, bx.centreY, bx.centreZ, bx.radius = centre.x, centre.y, centre.z, radius;
             end
 
@@ -1371,13 +1408,16 @@ hook.Add("PreDrawTranslucentRenderables", "wl_volumes_draw", function(depth, sky
     batching = false;
 end);
 
--- Debugging: what do the client's own water queries answer?
+-- The first volume around the point, and how deep the point is below the top of its box.
 local function volumeAt(p)
     for i, b in ipairs(boxes) do
-        if p.x >= b.mins.x and p.x <= b.maxs.x and p.y >= b.mins.y and p.y <= b.maxs.y and p.z >= b.mins.z and p.z <= b.maxs.z then return i, b.maxs.z - p.z; end
+        -- A parented volume's box is in the shape's own space.
+        local q = b.matrix and b.matrix:GetInverseTR() * p or p;
+        if q.x >= b.mins.x and q.x <= b.maxs.x and q.y >= b.mins.y and q.y <= b.maxs.y and q.z >= b.mins.z and q.z <= b.maxs.z then return i, b.maxs.z - q.z; end
     end
 end
 
+-- Debugging: what do the client's own water queries answer?
 local function describe()
     local ply = LocalPlayer();
     if not IsValid(ply) then return "no player"; end
@@ -1393,52 +1433,13 @@ concommand.Add("waterleveler_client_status", function()
     print("[waterleveler] map: " .. game.GetMap());
     if not waterlevelercore then return print("[waterleveler] client module not loaded (gmcl_waterlevelercore missing or failed): the client's water queries do not see volumes"); end
     print("[waterleveler] " .. waterlevelercore.HookStatus());
-    local hits, calls = waterlevelercore.ContentsHits();
-    print(("[waterleveler] contents hook: %s | volumes: %d (script knows %d) | point queries answered with water: %d of %d seen | traces stopped at the surface: %d | engine brushes: %d"):format(waterlevelercore.IsContentsHooked(), waterlevelercore.VolumeCount(), #boxes, hits, calls or 0, waterlevelercore.TraceHits(), waterlevelercore.BrushCount()));
+    print(("[waterleveler] volumes: %d (script knows %d) | engine brushes: %d"):format(waterlevelercore.VolumeCount(), #boxes, waterlevelercore.BrushCount()));
     for i, b in ipairs(boxes) do
-        print(("[waterleveler] volume #%d %s .. %s (%s) depth %.0f"):format(i, b.mins, b.maxs, b.liquid, b.maxs.z - b.mins.z));
+        local lo, hi = WLWater.Bounds(b);
+        print(("[waterleveler] volume #%d %s .. %s (%s) depth %.0f"):format(i, lo, hi, b.liquid, hi.z - lo.z));
     end
 
     print("[waterleveler] " .. describe());
-end);
-
-concommand.Add("waterleveler_client_debug", function(_, _, args)
-    if not waterlevelercore then return print("[waterleveler] client module not loaded"); end
-    local off = args[1] == "0" or args[1] == nil and timer.Exists("wl_client_debug");
-    if off then
-        waterlevelercore.SetDebug(0);
-        timer.Remove("wl_client_debug");
-        local lines = waterlevelercore.TakeDebugLog();
-        if lines ~= "" then print("[client]\n" .. lines); end
-        return print("[waterleveler] client debug log off");
-    end
-
-    waterlevelercore.SetDebug(1);
-    timer.Create("wl_client_debug", 0.25, 0, function()
-        local lines = waterlevelercore.TakeDebugLog();
-        if lines ~= "" then print("[client]\n" .. lines); end
-    end);
-
-    print("[waterleveler] client debug log on: point queries just outside or inside a volume are printed (waterleveler_client_debug again, or waterleveler_client_debug 0, stops it)");
-end);
-
-local watching, lastContents, lastTraces = false, 0, 0;
-concommand.Add("waterleveler_watch", function(_, _, args)
-    watching = args[1] ~= nil and args[1] ~= "0" or args[1] == nil and not watching;
-    if not watching then
-        timer.Remove("wl_watch");
-        return print("[waterleveler] watch off");
-    end
-
-    print("[waterleveler] watch on: each line shows how many point queries and traces the engine made against the volumes during the last second");
-    lastContents = waterlevelercore and waterlevelercore.ContentsHits() or 0;
-    lastTraces = waterlevelercore and waterlevelercore.TraceHits() or 0;
-    timer.Create("wl_watch", 1, 0, function()
-        local c = waterlevelercore and waterlevelercore.ContentsHits() or 0;
-        local t = waterlevelercore and waterlevelercore.TraceHits() or 0;
-        print(("[waterleveler] +%d point queries, +%d traces | %s"):format(c - lastContents, t - lastTraces, describe()));
-        lastContents, lastTraces = c, t;
-    end);
 end);
 
 -- Fully submerged (water level 3): the water screen warp. It is drawn here, by this script
@@ -1454,7 +1455,62 @@ end
 
 cvars.AddChangeCallback("waterleveler_underwater_flecks", applyFlecks, "wl_volumes_flecks");
 applyFlecks();
+-- The warp a material asks for: the normal map and refract amount of its $bottommaterial (what
+-- a map's water shows from below), else its own; the engine's water warp for what neither has.
+local warps, warpCount = {}, 0;
+local function warpFor(name)
+    local warp = warps[name];
+    if warp then return warp; end
+    local own = name ~= "" and Material(name) or nil;
+    if own and own:IsError() then own = nil; end
+    local below;
+    local bottom = own and own:GetString("$bottommaterial");
+    if bottom and bottom ~= "" then
+        below = Material(bottom);
+        if below:IsError() then below = nil; end
+    end
+
+    local function param(key)
+        local value = below and below:GetString(key);
+        if value and value ~= "" then return value; end
+        value = own and own:GetString(key);
+        if value and value ~= "" then return value; end
+    end
+
+    warp = {
+        material = "effects/water_warp01",
+        amount = tonumber(param("$refractamount")) or 0.1
+    };
+
+    local normal = param("$normalmap") or param("$bumpmap");
+    if normal then
+        warpCount = warpCount + 1;
+        local made = "wl_warp_" .. warpCount;
+        CreateMaterial(made, "Refract", {
+            ["$normalmap"] = normal,
+            ["$bumpframe"] = 0,
+            ["$refractamount"] = warp.amount,
+            ["$bluramount"] = 0,
+            Proxies = {
+                AnimatedTexture = {
+                    animatedtexturevar = "$normalmap",
+                    animatedtextureframenumvar = "$bumpframe",
+                    animatedtextureframerate = 21
+                }
+            },
+        });
+
+        warp.material = "!" .. made;
+    end
+
+    warps[name] = warp;
+    return warp;
+end
+
 hook.Add("RenderScreenspaceEffects", "wl_volumes_overlay", function()
     local ply = LocalPlayer();
-    if warpEnabled and IsValid(ply) and ply:Alive() and ply:WaterLevel() >= 3 then DrawMaterialOverlay("effects/water_warp01", 0.1); end
+    if not (warpEnabled and IsValid(ply) and ply:Alive() and ply:WaterLevel() >= 3) then return; end
+    local i = volumeAt(ply:EyePos());
+    local warp = warpFor(i and boxes[i].material or "");
+    DrawMaterialOverlay(warp.material, warp.amount);
 end);

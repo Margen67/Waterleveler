@@ -23,9 +23,9 @@ end
 
 --- Raw module table, for anything the wrappers do not cover.
 lib.Core = core;
---- true when the engine hooks are installed (volumes affect contents/traces).
+--- true when the volumes are brushes in the engine (it answers point queries and traces itself).
 function lib.IsAvailable()
-    return core.IsContentsHooked();
+    return core.HasBrushes();
 end
 
 --- Add a volume from two corner vectors (any order). `liquid` is "water" (default) or

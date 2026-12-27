@@ -32,6 +32,7 @@ pub(crate) struct Hull {
     pub(crate) faces: Vec<Vec<[f32; 3]>>,
 }
 
+#[cfg(feature = "server")]
 /// Where a segment crosses a hull: the fractions at which it enters and leaves (not
 /// clamped to 0..1) and the face it enters through (`normal` is zero when it starts inside).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -91,14 +92,6 @@ fn corners_of(planes: &[([f64; 3], f64)]) -> Vec<[f64; 3]> {
 
 fn dot32(n: &[f32; 4], p: [f32; 3]) -> f32 {
     n[2].mul_add(p[2], n[1].mul_add(p[1], n[0] * p[0]))
-}
-
-/// How far a box of half-size `ext` reaches along `plane`'s normal.
-fn reach(plane: &[f32; 4], ext: [f32; 3]) -> f32 {
-    plane[2].abs().mul_add(
-        ext[2],
-        plane[1].abs().mul_add(ext[1], plane[0].abs() * ext[0]),
-    )
 }
 
 /// The box around a set of corners as (min, max).
@@ -377,6 +370,57 @@ impl Hull {
         ))
     }
 
+    /// The box from `lo` to `hi` as a hull; `None` if it has no volume.
+    pub(crate) fn from_box(lo: [f32; 3], hi: [f32; 3]) -> Option<Self> {
+        let points: Vec<[f32; 3]> = (0..8u8)
+            .map(|i| [0, 1, 2].map(|k| if (i >> k) & 1 == 0 { lo[k] } else { hi[k] }))
+            .collect();
+        Self::from_points(&points).ok().map(|(hull, _, _)| hull)
+    }
+
+    /// This hull rotated and then moved by `m`, a 3x4 matrix in rows (`p' = R p + t`), and the
+    /// box around the result.
+    pub(crate) fn transformed(&self, m: &[f32; 12]) -> (Self, [f32; 3], [f32; 3]) {
+        let turn = |p: [f32; 3]| {
+            [0, 4, 8].map(|r| m[r + 2].mul_add(p[2], m[r + 1].mul_add(p[1], m[r] * p[0])))
+        };
+        let mut lo = [f32::INFINITY; 3];
+        let mut hi = [f32::NEG_INFINITY; 3];
+        let faces: Vec<Vec<[f32; 3]>> = self
+            .faces
+            .iter()
+            .map(|face| {
+                face.iter()
+                    .map(|&c| {
+                        let turned = turn(c);
+                        let p = [0, 1, 2].map(|k| turned[k] + m[k * 4 + 3]);
+                        for k in 0..3 {
+                            lo[k] = lo[k].min(p[k]);
+                            hi[k] = hi[k].max(p[k]);
+                        }
+                        p
+                    })
+                    .collect()
+            })
+            .collect();
+        let planes: Vec<[f32; 4]> = self
+            .planes
+            .iter()
+            .map(|&[x, y, z, d]| {
+                let n = turn([x, y, z]);
+                let shift = n[2].mul_add(m[11], n[1].mul_add(m[7], n[0] * m[3]));
+                [n[0], n[1], n[2], d + shift]
+            })
+            .collect();
+        let surface = Self::surface_of(planes.iter().copied()).unwrap_or([0.0, 0.0, 1.0, hi[2]]);
+        let hull = Self {
+            planes,
+            surface,
+            faces,
+        };
+        (hull, lo, hi)
+    }
+
     /// The most upward-facing plane (highest `normal.z`, above zero), the higher one on a tie.
     fn surface_of(planes: impl IntoIterator<Item = [f32; 4]>) -> Option<[f32; 4]> {
         planes.into_iter().filter(|p| p[2] > 0.0).reduce(|best, p| {
@@ -507,39 +551,14 @@ impl Hull {
         pieces
     }
 
-    /// True if `p` is inside, or touching, the hull grown by a box of half-size `ext`.
-    pub(crate) fn contains(&self, p: [f32; 3], ext: [f32; 3]) -> bool {
-        if ext.iter().all(|&e| e == 0.0) {
-            return self.contains_point(p);
-        }
-        self.planes
-            .iter()
-            .all(|pl| dot32(pl, p) - pl[3] <= reach(pl, ext))
-    }
-
-    /// `contains(p, [0.0; 3])` without computing how far a zero-size box reaches along each
-    /// plane (always 0), which the point queries would otherwise pay for on every plane.
+    /// True if `p` is inside, or touching, the hull.
     pub(crate) fn contains_point(&self, p: [f32; 3]) -> bool {
         self.planes.iter().all(|pl| dot32(pl, p) - pl[3] <= 0.0)
     }
 
-    /// Where the segment `s + t*d` crosses the hull grown by `ext`, `None` if it never does.
-    /// A point ray (no extents) takes a copy of the loop that skips how far the box reaches
-    /// along each plane, which is always 0.
-    pub(crate) fn clip(&self, s: [f32; 3], d: [f32; 3], ext: [f32; 3]) -> Option<HullClip> {
-        if ext.iter().all(|&e| e == 0.0) {
-            self.clip_by::<true>(s, d, ext)
-        } else {
-            self.clip_by::<false>(s, d, ext)
-        }
-    }
-
-    fn clip_by<const POINT: bool>(
-        &self,
-        s: [f32; 3],
-        d: [f32; 3],
-        ext: [f32; 3],
-    ) -> Option<HullClip> {
+    #[cfg(feature = "server")]
+    /// Where the segment `s + t*d` crosses the hull, `None` if it never does.
+    pub(crate) fn clip(&self, s: [f32; 3], d: [f32; 3]) -> Option<HullClip> {
         let mut clip = HullClip {
             enter: f32::NEG_INFINITY,
             exit: f32::INFINITY,
@@ -547,11 +566,7 @@ impl Hull {
             dist: 0.0,
         };
         for pl in &self.planes {
-            let dist = if POINT {
-                dot32(pl, s) - pl[3]
-            } else {
-                dot32(pl, s) - pl[3] - reach(pl, ext)
-            };
+            let dist = dot32(pl, s) - pl[3];
             let slope = dot32(pl, d);
             if slope.abs() < 1e-9 {
                 if dist > 0.0 {

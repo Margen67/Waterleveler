@@ -4,7 +4,6 @@
 
 mod bubble;
 mod entity;
-mod explosion;
 mod fluid;
 // The engine's constants and layouts, per platform: Windows (also under `cfg(test)`) or Linux.
 #[cfg(not(any(windows, test)))]
@@ -17,7 +16,6 @@ mod windows;
 
 pub(crate) use bubble::*;
 pub(crate) use entity::*;
-pub(crate) use explosion::*;
 pub(crate) use fluid::*;
 #[cfg(not(any(windows, test)))]
 pub(crate) use linux::*;

@@ -183,33 +183,6 @@ pub(crate) unsafe extern "win64" fn fake_set_flags(_: *mut c_void, f: u16) {
 }
 
 #[test]
-pub(crate) fn slime_volumes_report_slime_and_only_water_is_a_surface() {
-    let vols = [
-        vol(1, [0.0; 3], [100.0; 3], Contents::SLIME),
-        water(2, [200.0, 0.0, 0.0], [300.0, 100.0, 100.0]),
-    ];
-    assert_eq!(contents_at(&vols, [50.0; 3]), Contents::SLIME);
-    assert_eq!(contents_at(&vols, [250.0, 50.0, 50.0]), Contents::WATER);
-    assert_eq!(contents_at(&vols, [150.0; 3]), Contents::empty());
-    let both = [
-        vols[0].clone(),
-        Volume {
-            id: 3,
-            ..vols[0].clone()
-        },
-        Volume {
-            id: 4,
-            contents: Contents::WATER,
-            ..vols[0].clone()
-        },
-    ];
-    assert_eq!(
-        contents_at(&both, [50.0; 3]),
-        Contents::SLIME | Contents::WATER
-    );
-}
-
-#[test]
 pub(crate) fn fluid_defaults_match_a_map_water_brush() {
     let d = FluidSettings::default();
     assert_eq!(

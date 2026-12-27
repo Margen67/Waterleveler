@@ -61,7 +61,7 @@ pub(crate) fn clip_bubble_trail_by(vols: &[Volume], from: [f32; 3], d: [f32; 3])
             continue;
         };
         if let Some(h) = v.hull.as_deref() {
-            let Some(c) = h.clip(from, d, [0.0; 3]) else {
+            let Some(c) = h.clip(from, d) else {
                 continue;
             };
             t0 = t0.max(c.enter);
@@ -107,6 +107,14 @@ pub(crate) fn clip_bubble_trail_by(vols: &[Volume], from: [f32; 3], d: [f32; 3])
     BubbleClip::Clipped(at(a), at(b), b - a)
 }
 
+/// A `Vector` the engine passes by pointer.
+///
+/// # Safety
+/// `at` must be valid for reads of three floats.
+pub(crate) const unsafe fn read_vec3(at: *const f32) -> [f32; 3] {
+    unsafe { at.cast::<[f32; 3]>().read_unaligned() }
+}
+
 engine_abi_item! {
 /// Replacement for `UTIL_BubbleTrail` (the engine's calling convention).
 pub(crate) unsafe fn hook_bubble_trail(
@@ -121,13 +129,10 @@ pub(crate) unsafe fn hook_bubble_trail(
         if !from.is_null() && !to.is_null() {
             let f = read_vec3(from);
             let t = read_vec3(to);
-            // A trail that stays clear of every volume is kept as it is, without a copy
-            // of the snapshot. No lock is held when the original is called (it calls
-            // back into the point-contents hook).
+            // Never waits inside an engine callback; no lock is held when the original
+            // is called.
             let d = [t[0] - f[0], t[1] - f[1], t[2] - f[2]];
-            if let Some(vols) =
-                snapshot_if(|v| !segment_misses_bounds(v.bounds, f, d, [0.0; 3]))
-            {
+            if let Ok(vols) = VOLUMES.try_lock() {
                 action = clip_bubble_trail_by(&vols, f, d);
             }
         }

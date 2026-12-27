@@ -1,13 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 Margen67
-// Which of the crate's names this code needs depends on the build.
-use crate::shared::engine_brushes;
+// The server's hooks and the buoyancy fluids.
 use crate::*;
 
-#[cfg(feature = "server")]
 pub(crate) static WATER_LEVEL_DETOUR: Mutex<Option<detour::RawDetour>> = Mutex::new(None);
 
-#[cfg(feature = "server")]
 pub(crate) unsafe fn install() -> Result<usize, &'static str> {
     unsafe {
         let base = os::server_base();
@@ -15,100 +12,36 @@ pub(crate) unsafe fn install() -> Result<usize, &'static str> {
             return Err("the server module is not loaded");
         }
         let target = scan_image(base)?;
-        learn_water_level_layout(target)?;
         let detour = install_detour(target, hook_set_water_level as *const (), &TRAMPOLINE)?;
         *WATER_LEVEL_DETOUR.lock_unpoisoned() = Some(detour);
         Ok(target as usize - base as usize)
     }
 }
 
-#[cfg(feature = "server")]
 pub(crate) fn uninstall() {
     let taken = WATER_LEVEL_DETOUR.lock_unpoisoned().take();
     // Dropping the detour restores the function's original bytes.
     drop(taken);
 }
 
-#[cfg(feature = "server")]
 pub(crate) fn active() -> bool {
     WATER_LEVEL_DETOUR.lock_unpoisoned().is_some()
 }
 
-/// (vtable slot address, original function pointer)
-pub(crate) static CONTENTS: Mutex<Vec<(usize, usize, usize)>> = Mutex::new(Vec::new());
-
-/// Hooks `IEngineTrace::GetPointContents` and `TraceRay` via the engine object that
-/// `server.dll` itself uses (found through `UpdateWaterState`).
-#[cfg(feature = "server")]
-unsafe fn install_trace_hooks(base: *const u8) -> Result<Report, &'static str> {
-    unsafe {
-        let func = scan_sig(base, UPDATE_WATER_STATE_SIG)?;
-        let trace = trace_global_from(func)?.read();
-        let (slot, original) = install_contents_hook(trace, &PLATFORM)?;
-        let mut hooks = vec![(
-            slot,
-            original,
-            hook_get_point_contents as *const () as usize,
-        )];
-
-        // Ray_t layout: where this build keeps m_IsSwept.
-        let ray_note = match server_ray_swept_offset(base) {
-            Ok(off) => {
-                RAY_SWEPT_OFFSET.store(off, Ordering::SeqCst);
-                Report::success(format!(" (Ray_t m_IsSwept at +{off:#x})"))
-            }
-            Err(why) => {
-                RAY_SWEPT_OFFSET.store(RAY_SWEPT_OFFSET_OLD, Ordering::SeqCst);
-                Report::warning(format!(" (Ray_t layout assumed old: {why})"))
-            }
-        };
-
-        // Second hook: traces. If it fails the point-contents hook stays.
-        let trace_hook = hook_trace_ray as *const () as usize;
-        let summary = match install_slot_hook(
-            trace,
-            TRACE_RAY_SLOT,
-            trace_hook,
-            &ORIGINAL_TRACE_RAY,
-            &PLATFORM,
-        ) {
-            Ok((entry, orig)) => {
-                hooks.push((entry, orig, trace_hook));
-                Report::success("GetPointContents + TraceRay").join(&ray_note)
-            }
-            Err(why) => Report::warning(format!(
-                "GetPointContents only (TraceRay hook failed: {why})"
-            )),
-        };
-        *CONTENTS.lock_unpoisoned() = hooks;
-        Ok(summary)
-    }
-}
-
-#[cfg(feature = "server")]
-/// Makes the server see the volumes (as engine brushes, or else through the trace hooks) and
-/// hooks what else treats them as water.
-#[allow(clippy::too_many_lines)]
-pub(crate) unsafe fn install_contents() -> Result<Report, &'static str> {
+/// The two other server hooks: bubble trails, and fluids destroyed while props are in them.
+pub(crate) unsafe fn install_extras() -> Result<Report, &'static str> {
     unsafe {
         let base = os::server_base();
         if base.is_null() {
             return Err("the server module is not loaded");
         }
-        // The trace hooks stand in for brushes where the engine's data was not found.
-        let summary = if engine_brushes::available() {
-            Report::success("engine brushes")
-        } else {
-            install_trace_hooks(base)?
-        };
-
-        // Third hook: bubble trails are clipped to the volume they are in.
+        // Bubble trails are clipped to the volume they are in.
         let bubble = match scan_sig(base, BUBBLE_TRAIL_SIG)
             .and_then(|t| install_detour(t, hook_bubble_trail as *const (), &BUBBLE_TRAMPOLINE))
         {
             Ok(detour) => {
                 *BUBBLE.lock_unpoisoned() = Some(detour);
-                Report::success(" + UTIL_BubbleTrail")
+                Report::success(", UTIL_BubbleTrail")
             }
             Err(why) => Report::warning(format!(" (bubble-trail clipping inactive: {why})")),
         };
@@ -123,103 +56,42 @@ pub(crate) unsafe fn install_contents() -> Result<Report, &'static str> {
         }) {
             Ok(detour) => {
                 *FLUID_END_TOUCH.lock_unpoisoned() = Some(detour);
-                Report::success(" + FluidEndTouch")
+                Report::success(", FluidEndTouch")
             }
             Err(why) => Report::warning(format!(
                 " (removing a volume with props in it may crash: {why})"
             )),
         };
-        if let Ok(t) = scan_sig(base, DISPATCH_EFFECT_SIG) {
-            DISPATCH_EFFECT_ADDR.store(t as usize, Ordering::SeqCst);
-        }
-
-        // Explosion events in a volume become the water explosion effect.
-        let te_note = (|| -> Result<(), &'static str> {
-            if DISPATCH_EFFECT_ADDR.load(Ordering::SeqCst) == 0 {
-                return Err("DispatchEffect not found");
-            }
-            let vtable = te_explosion_vtable(base)?;
-            TE_EXPLOSION_VTABLE.store(vtable, Ordering::SeqCst);
-            let create = scan_sig(base, TE_CREATE_SIG)?;
-            let detour = install_detour(create, hook_te_create as *const (), &ORIGINAL_TE_CREATE)?;
-            *TE_HOOK.lock_unpoisoned() = Some(detour);
-            Ok(())
-        })();
-        let te_note = match te_note {
-            Ok(()) => Report::success(" + explosion events"),
-            Err(why) => Report::warning(format!(" (explosion events not hooked: {why})")),
-        };
-
-        // The world entity, named as the hit entity of every water hit. If it
-        // cannot be found, water hits that the engine gave no entity are
-        // skipped rather than reported without one.
-        let world_note = match entity_array_global(base) {
-            Ok(g) => {
-                ENTITY_ARRAY_GLOBAL.store(g, Ordering::SeqCst);
-                Report::success("")
-            }
-            Err(why) => Report::warning(format!(" (world entity unknown: {why})")),
-        };
-
-        // Fourth: explosives in a volume take the water explosion.
-        let mut patches = Vec::new();
-        for i in 0..EXPLOSION_TARGETS.len() {
-            let r = find_explosion_target(base, i).and_then(|t| {
-                install_detour(
-                    t,
-                    EXPLOSION_HOOKS[i] as *const (),
-                    &EXPLOSION_TRAMPOLINES[i],
-                )
-            });
-            if let Ok(detour) = r {
-                patches.push(detour);
-            }
-        }
-        let explosion = if patches.len() == EXPLOSION_TARGETS.len() {
-            Report::success(format!(" + {0}/{0} explosion checks", patches.len()))
-        } else {
-            Report::warning(format!(
-                " (only {}/{} explosion checks hooked)",
-                patches.len(),
-                EXPLOSION_TARGETS.len()
-            ))
-        };
-        *EXPLOSIONS.lock_unpoisoned() = patches;
-        Ok(summary
-            .join(&bubble)
-            .join(&end_touch)
-            .join(&explosion)
-            .join(&te_note)
-            .join(&world_note))
+        Ok(bubble.join(&end_touch))
     }
 }
 
-#[cfg(feature = "server")]
-pub(crate) static EXPLOSIONS: Mutex<Vec<detour::RawDetour>> = Mutex::new(Vec::new());
-#[cfg(feature = "server")]
-pub(crate) static TE_HOOK: Mutex<Option<detour::RawDetour>> = Mutex::new(None);
-
-#[cfg(feature = "server")]
 pub(crate) static BUBBLE: Mutex<Option<detour::RawDetour>> = Mutex::new(None);
-#[cfg(feature = "server")]
 pub(crate) static FLUID_END_TOUCH: Mutex<Option<detour::RawDetour>> = Mutex::new(None);
 
-#[cfg(feature = "server")]
 /// (id, controller pointer, contents) for every fluid this module created.
 pub(crate) static FLUIDS: Mutex<Vec<(u32, usize, c_int)>> = Mutex::new(Vec::new());
-#[cfg(feature = "server")]
 static NEXT_FLUID: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
-#[cfg(feature = "server")]
+/// Where the server keeps its physics environment pointer: found once, as the signature
+/// scan reads the whole module and every fluid attach and detach needs it.
+static PHYSENV: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+
 unsafe fn physenv() -> Result<*mut c_void, &'static str> {
     unsafe {
-        let base = os::server_base();
-        if base.is_null() {
-            return Err("the server module is not loaded");
-        }
-        let at = scan_sig(base, PHYSENV_SIG)
-            .map_err(|_| "physics environment pointer not found in server.dll")?;
-        let env = physenv_global_from(at)?.read();
+        let global = if let Some(&global) = PHYSENV.get() {
+            global
+        } else {
+            let base = os::server_base();
+            if base.is_null() {
+                return Err("the server module is not loaded");
+            }
+            let at = scan_sig(base, PHYSENV_SIG)
+                .map_err(|_| "physics environment pointer not found in server.dll")?;
+            let global = physenv_global_from(at)? as usize;
+            *PHYSENV.get_or_init(|| global)
+        };
+        let env = (global as *const *mut c_void).read();
         if env.is_null() {
             return Err("the physics environment has not been created yet");
         }
@@ -227,7 +99,6 @@ unsafe fn physenv() -> Result<*mut c_void, &'static str> {
     }
 }
 
-#[cfg(feature = "server")]
 pub(crate) unsafe fn fluid_attach(
     object: usize,
     plane: [f32; 4],
@@ -262,7 +133,6 @@ pub(crate) unsafe fn fluid_attach(
     }
 }
 
-#[cfg(feature = "server")]
 pub(crate) unsafe fn fluid_detach(id: u32) -> bool {
     unsafe {
         let taken = {
@@ -281,7 +151,6 @@ pub(crate) unsafe fn fluid_detach(id: u32) -> bool {
     }
 }
 
-#[cfg(feature = "server")]
 pub(crate) unsafe fn fluid_detach_all() {
     unsafe {
         let ids: Vec<u32> = FLUIDS.lock_unpoisoned().iter().map(|f| f.0).collect();
@@ -291,91 +160,12 @@ pub(crate) unsafe fn fluid_detach_all() {
     }
 }
 
-#[cfg(feature = "server")]
 pub(crate) fn fluid_count() -> usize {
     FLUIDS.lock_unpoisoned().len()
 }
 
-pub(crate) unsafe fn uninstall_contents() {
-    unsafe {
-        RAY_SWEPT_OFFSET.store(RAY_SWEPT_OFFSET_OLD, Ordering::SeqCst);
-        #[cfg(feature = "server")]
-        {
-            DISPATCH_EFFECT_ADDR.store(0, Ordering::SeqCst);
-            drop(TE_HOOK.lock_unpoisoned().take());
-            TE_EXPLOSION_VTABLE.store(0, Ordering::SeqCst);
-            drop(std::mem::take(&mut *EXPLOSIONS.lock_unpoisoned()));
-            drop(FLUID_END_TOUCH.lock_unpoisoned().take());
-            forget_dead_fluids();
-            // Bubble detour first: it calls through the trampoline, not the slots.
-            drop(BUBBLE.lock_unpoisoned().take());
-        }
-        let taken = std::mem::take(&mut *CONTENTS.lock_unpoisoned());
-        for (entry, original, hook) in taken.into_iter().rev() {
-            uninstall_slot_hook(entry, hook, original, &PLATFORM);
-        }
-    }
-}
-
-pub(crate) fn contents_active() -> bool {
-    engine_brushes::available() || !CONTENTS.lock_unpoisoned().is_empty()
-}
-
-#[cfg(all(feature = "client", any(windows, target_os = "linux")))]
-/// Client realm: the same two hooks on the client's own `IEngineTrace`, so what the
-/// client does with water (ripples and splashes, the underwater sound filter,
-/// prediction) sees the volumes the Lua side gave it.
-pub(crate) unsafe fn install_client_contents() -> Result<Report, &'static str> {
-    unsafe {
-        if engine_brushes::available() {
-            return Ok(Report::success("engine brushes"));
-        }
-        let base = os::client_base();
-        if base.is_null() {
-            return Err("client.dll is not loaded");
-        }
-        let at = scan_sig(base, CLIENT_TRACE_SIG)?;
-        let trace = trace_global_from_load(at)?.read();
-        let (slot, original) = install_contents_hook(trace, &PLATFORM)?;
-        let mut hooks = vec![(
-            slot,
-            original,
-            hook_get_point_contents as *const () as usize,
-        )];
-        // TraceRay needs the Ray_t layout and a world entity to name in the result;
-        // without either only the point contents are hooked.
-        let entities = os::client_interface(c"VClientEntityList003");
-        // Where this build keeps m_IsSwept.
-        let ray = client_ray_swept_offset(base);
-        let note = match (ray, entities) {
-            (Ok(off), e) if e != 0 => {
-                RAY_SWEPT_OFFSET.store(off, Ordering::SeqCst);
-                CLIENT_ENTITY_LIST.store(e, Ordering::SeqCst);
-                let trace_hook = hook_trace_ray as *const () as usize;
-                match install_slot_hook(
-                    trace,
-                    TRACE_RAY_SLOT,
-                    trace_hook,
-                    &ORIGINAL_TRACE_RAY,
-                    &PLATFORM,
-                ) {
-                    Ok((entry, orig)) => {
-                        hooks.push((entry, orig, trace_hook));
-                        Report::success(format!(
-                            "GetPointContents + TraceRay (Ray_t m_IsSwept at +{off:#x})"
-                        ))
-                    }
-                    Err(why) => Report::warning(format!(
-                        "GetPointContents only (TraceRay hook failed: {why})"
-                    )),
-                }
-            }
-            (Err(why), _) => {
-                Report::warning(format!("GetPointContents only (Ray_t layout: {why})"))
-            }
-            _ => Report::warning("GetPointContents only (no VClientEntityList003)"),
-        };
-        *CONTENTS.lock_unpoisoned() = hooks;
-        Ok(note)
-    }
+pub(crate) fn uninstall_extras() {
+    drop(FLUID_END_TOUCH.lock_unpoisoned().take());
+    forget_dead_fluids();
+    drop(BUBBLE.lock_unpoisoned().take());
 }

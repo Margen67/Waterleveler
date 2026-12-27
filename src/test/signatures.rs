@@ -4,21 +4,6 @@
 use super::*;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-#[test]
-pub(crate) fn client_trace_signature_and_ray_helper_match_once_in_client_dll() {
-    let Some(d) = client_dll() else {
-        eprintln!("CLIENT_DLL_X64 not set; skipping");
-        return;
-    };
-    let pe = parse_pe(&d);
-    let (_, _, _, text_raw, text_size, _) =
-        pe.sections.iter().find(|s| s.0 == ".text").unwrap().clone();
-    let text = &d[text_raw..text_raw + text_size];
-    for sig in [CLIENT_TRACE_SIG, RAY_HELPER_SIG] {
-        assert_eq!(find_all(text, &parse_sig(sig)).len(), 1, "{sig}");
-    }
-}
-
 /// The fleck patch: the signature is `CreateWaterEffects`' water level check, and its last two
 /// bytes are the `jae` that skips the early return (`mov byte ptr [rcx+disp32], 1; ... ret`).
 #[test]
@@ -98,24 +83,6 @@ pub(crate) fn scan_image_finds_the_function() {
 }
 
 #[test]
-pub(crate) fn ray_helper_signature_gives_the_swept_offset() {
-    let Some(d) = server_dll() else {
-        eprintln!("SERVER_DLL_X64 not set; skipping");
-        return;
-    };
-    let pe = parse_pe(&d);
-    let img = map_image(&d, &pe);
-    unsafe {
-        let f = scan_sig(img.as_ptr(), RAY_HELPER_SIG).expect("ray helper must match exactly once");
-        let off = ray_swept_offset_from(f).expect("m_IsSwept offset");
-        assert!(
-            off == 0x41 || off == 0x49,
-            "unexpected m_IsSwept offset {off:#x}"
-        );
-    }
-}
-
-#[test]
 pub(crate) fn every_hook_target_can_be_detoured_and_restored() {
     let Some(d) = server_dll() else {
         eprintln!("SERVER_DLL_X64 not set; skipping");
@@ -125,7 +92,7 @@ pub(crate) fn every_hook_target_can_be_detoured_and_restored() {
     unsafe {
         let base = map_image_exec(&d, &pe);
         let slot = AtomicUsize::new(0);
-        let mut targets = vec![
+        let targets = [
             (
                 "SetWaterLevel",
                 scan_sig(base, SIG),
@@ -141,19 +108,7 @@ pub(crate) fn every_hook_target_can_be_detoured_and_restored() {
                 scan_sig(base, FLUID_END_TOUCH_SIG),
                 hook_fluid_end_touch as *const (),
             ),
-            (
-                "CBaseTempEntity::Create",
-                scan_sig(base, TE_CREATE_SIG),
-                hook_te_create as *const (),
-            ),
         ];
-        for (i, hook) in EXPLOSION_HOOKS.iter().enumerate() {
-            targets.push((
-                "explosion check",
-                find_explosion_target(base, i),
-                *hook as *const (),
-            ));
-        }
         for (name, target, hook) in targets {
             let target = target.unwrap_or_else(|e| panic!("{name}: {e}"));
             let before = std::slice::from_raw_parts(target, 32).to_vec();
@@ -226,8 +181,6 @@ pub(crate) fn find_all_agrees_with_the_naive_matcher_on_the_real_server_dll() {
         SIG,
         BUBBLE_TRAIL_SIG,
         FLUID_END_TOUCH_SIG,
-        TE_CREATE_SIG,
-        ENTITY_ARRAY_SIG,
         "48 8B ?? ?? ?? FF 15",
         "?? ?? ?? ??",
         "00 00 00 00 00 00 00 00 00 00 00 00",

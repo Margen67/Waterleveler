@@ -52,101 +52,6 @@ fn near(a: [f32; 3], b: [f32; 3], tol: f32) -> bool {
     (0..3).all(|i| (a[i] - b[i]).abs() <= tol)
 }
 
-fn same_outcome(a: Option<TraceOutcome>, b: Option<TraceOutcome>) -> bool {
-    use TraceOutcome::*;
-    match (a, b) {
-        (None, None) => true,
-        (Some(Inside { origin: a, .. }), Some(Inside { origin: b, .. })) => near(a, b, 1e-3),
-        (Some(Leaves { left_at: a }), Some(Leaves { left_at: b })) => match (a, b) {
-            (Some(a), Some(b)) => (a - b).abs() < 1e-4,
-            (None, None) => true,
-            _ => false,
-        },
-        (
-            Some(Enters {
-                end: e1,
-                fraction: f1,
-                normal: n1,
-                plane_dist: d1,
-                ..
-            }),
-            Some(Enters {
-                end: e2,
-                fraction: f2,
-                normal: n2,
-                plane_dist: d2,
-                ..
-            }),
-        ) => {
-            near(e1, e2, 1e-2)
-                && (f1 - f2).abs() < 1e-4
-                && near(n1, n2, 1e-4)
-                && (d1 - d2).abs() < 1e-2
-        }
-        _ => false,
-    }
-}
-
-#[test]
-fn box_hull_matches_box_path() {
-    let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
-    for round in 0..4000 {
-        let a = rng.point(-300.0, 300.0);
-        let b = rng.point(-300.0, 300.0);
-        let lo = [a[0].min(b[0]), a[1].min(b[1]), a[2].min(b[2])];
-        let hi = [
-            a[0].max(b[0]) + 4.0,
-            a[1].max(b[1]) + 4.0,
-            a[2].max(b[2]) + 4.0,
-        ];
-        let boxed = [water(1, lo, hi)];
-        let hulled = [hull_volume(1, &corners(lo, hi))];
-        let start = rng.point(-500.0, 500.0);
-        let end = rng.point(-500.0, 500.0);
-        let ext = if round % 3 == 0 {
-            [
-                rng.range(0.0, 20.0),
-                rng.range(0.0, 20.0),
-                rng.range(0.0, 20.0),
-            ]
-        } else {
-            [0.0; 3]
-        };
-        let ray = RayFields {
-            start,
-            delta: [end[0] - start[0], end[1] - start[1], end[2] - start[2]],
-            offset: [0.0; 3],
-            extents: ext,
-        };
-        let current = if round % 2 == 0 {
-            1.0
-        } else {
-            rng.range(0.05, 1.0)
-        };
-        assert!(
-            same_outcome(
-                plan_trace_in(
-                    &boxed,
-                    &ray,
-                    segment_span(ray.start, ray.delta),
-                    current,
-                    Contents::WATER
-                ),
-                plan_trace_in(
-                    &hulled,
-                    &ray,
-                    segment_span(ray.start, ray.delta),
-                    current,
-                    Contents::WATER
-                ),
-            ),
-            "round {round}: {ray:?} current {current}"
-        );
-        let p = rng.point(-500.0, 500.0);
-        assert_eq!(boxed[0].contains_point(p), hulled[0].contains_point(p));
-    }
-}
-
 #[test]
 fn box_hull_has_six_faces_and_a_flat_surface() {
     let (hull, lo, hi) = Hull::from_points(&corners([0.0; 3], [64.0, 32.0, 16.0])).unwrap();
@@ -183,15 +88,15 @@ fn random_hulls_hold_their_points_and_every_plane_is_a_face() {
             assert!(on >= 3, "a face with fewer than 3 points");
         }
         for p in &points {
-            assert!(hull.contains(*p, [0.0; 3]) || points.len() > 3);
+            assert!(hull.contains_point(*p) || points.len() > 3);
         }
         // The average of the points is inside; a point far away is not.
         let c = points
             .iter()
             .fold([0.0; 3], |a, p| [a[0] + p[0], a[1] + p[1], a[2] + p[2]]);
         let c = c.map(|v| v / points.len() as f32);
-        assert!(hull.contains(c, [0.0; 3]));
-        assert!(!hull.contains([1000.0, 0.0, 0.0], [0.0; 3]));
+        assert!(hull.contains_point(c));
+        assert!(!hull.contains_point([1000.0, 0.0, 0.0]));
     }
 }
 
@@ -204,16 +109,11 @@ fn segment_clip_agrees_with_point_samples() {
             let s = rng.point(-200.0, 200.0);
             let e = rng.point(-200.0, 200.0);
             let d = [e[0] - s[0], e[1] - s[1], e[2] - s[2]];
-            let ext = if rng.next() < 0.5 {
-                [0.0; 3]
-            } else {
-                [3.0, 3.0, 5.0]
-            };
-            let clip = hull.clip(s, d, ext);
+            let clip = hull.clip(s, d);
             for k in 0..=200 {
                 let t = k as f32 / 200.0;
                 let p = [s[0] + d[0] * t, s[1] + d[1] * t, s[2] + d[2] * t];
-                let inside = hull.contains(p, ext);
+                let inside = hull.contains_point(p);
                 let predicted = clip.is_some_and(|c| t >= c.enter && t <= c.exit);
                 // Samples within a hair of a boundary may land either side.
                 if inside != predicted {
@@ -246,69 +146,17 @@ fn clip_reports_the_face_it_enters_through() {
     );
     let h = tri.hull.as_deref().unwrap();
     // Straight down onto the top.
-    let c = h
-        .clip([10.0, 10.0, 200.0], [0.0, 0.0, -200.0], [0.0; 3])
-        .unwrap();
+    let c = h.clip([10.0, 10.0, 200.0], [0.0, 0.0, -200.0]).unwrap();
     assert_eq!(c.normal, [0.0, 0.0, 1.0]);
     assert!((c.enter - 136.0 / 200.0).abs() < 1e-5);
     // Sideways through the slanted face (x + y = 64): normal (1, 1, 0) / sqrt 2.
-    let c = h
-        .clip([100.0, 100.0, 30.0], [-100.0, -100.0, 0.0], [0.0; 3])
-        .unwrap();
+    let c = h.clip([100.0, 100.0, 30.0], [-100.0, -100.0, 0.0]).unwrap();
     let r = std::f32::consts::FRAC_1_SQRT_2;
     assert!(near(c.normal, [r, r, 0.0], 1e-6));
     assert!((c.dist - 64.0 * r).abs() < 1e-4);
     // A point just outside the slanted face is not inside, one just inside is.
     assert!(!tri.contains_point([33.0, 33.0, 10.0]));
     assert!(tri.contains_point([31.0, 31.0, 10.0]));
-}
-
-#[test]
-fn trace_enters_through_a_tilted_face() {
-    // A 45 degree cube: its top is two faces tilted away from each other.
-    let r = std::f32::consts::FRAC_1_SQRT_2 * 64.0;
-    let diamond = hull_volume(
-        1,
-        &[
-            [0.0, -r, 0.0],
-            [0.0, r, 0.0],
-            [0.0, 0.0, -r],
-            [0.0, 0.0, r],
-            [128.0, -r, 0.0],
-            [128.0, r, 0.0],
-            [128.0, 0.0, -r],
-            [128.0, 0.0, r],
-        ],
-    );
-    let ray = RayFields {
-        start: [64.0, -r - 20.0, 20.0],
-        delta: [0.0, 100.0, 0.0],
-        offset: [0.0; 3],
-        extents: [0.0; 3],
-    };
-    // y runs towards the diamond's upper left face (normal (0, -1, 1) / sqrt 2).
-    let Some(TraceOutcome::Enters {
-        normal,
-        plane_dist,
-        fraction,
-        ..
-    }) = plan_trace_in(
-        &[diamond],
-        &ray,
-        segment_span(ray.start, ray.delta),
-        1.0,
-        Contents::WATER,
-    )
-    else {
-        panic!("no entry");
-    };
-    let n = std::f32::consts::FRAC_1_SQRT_2;
-    assert!(near(normal, [0.0, -n, n], 1e-5), "{normal:?}");
-    assert!((plane_dist - n * r).abs() < 1e-3);
-    assert!(fraction > 0.0 && fraction < 1.0);
-    assert_eq!(plane_class([0.0, -n, n]), (4, 0b010));
-    assert_eq!(plane_class([0.0, 0.0, 1.0]), (2, 0));
-    assert_eq!(plane_class([-1.0, 0.0, 0.0]), (0, 0b001));
 }
 
 #[test]
@@ -413,10 +261,9 @@ fn hull_volumes_in_a_list_use_the_hull_for_every_point_query() {
     list.push(water(2, [200.0; 3], [264.0; 3]));
     let outside_hull_inside_box = [50.0, 50.0, 10.0];
     assert!(!list.contains(outside_hull_inside_box));
-    assert_eq!(list.contents_at(outside_hull_inside_box), Contents::empty());
     assert!(list.contains([10.0, 10.0, 10.0]));
-    assert_eq!(list.contents_at([210.0; 3]), Contents::WATER);
-    // Past the list length where the tree takes over.
+    assert!(list.contains([210.0; 3]));
+    // Among many.
     for i in 0..20 {
         let o = 1000.0 + 100.0 * i as f32;
         list.push(water(10 + i, [o; 3], [o + 10.0; 3]));
@@ -487,79 +334,6 @@ fn faces_are_counter_clockwise_polygons_on_their_planes() {
     }
 }
 
-#[test]
-fn a_ray_starting_in_the_box_above_a_sloped_face_still_enters() {
-    // A wedge: 64 wide, the top slopes from z = 64 at x = 0 down to z = 0 at x = 64.
-    let wedge = hull_volume(
-        1,
-        &[
-            [0.0, 0.0, 0.0],
-            [64.0, 0.0, 0.0],
-            [0.0, 0.0, 64.0],
-            [0.0, 64.0, 0.0],
-            [64.0, 64.0, 0.0],
-            [0.0, 64.0, 64.0],
-        ],
-    );
-    // Starts inside the box (x 60, z 40 is above the slope) and goes straight down.
-    let ray = RayFields {
-        start: [60.0, 32.0, 40.0],
-        delta: [0.0, 0.0, -100.0],
-        offset: [0.0; 3],
-        extents: [0.0; 3],
-    };
-    assert!(!wedge.contains_point(ray.start));
-    let Some(TraceOutcome::Enters {
-        normal, fraction, ..
-    }) = plan_trace_in(
-        std::slice::from_ref(&wedge),
-        &ray,
-        segment_span(ray.start, ray.delta),
-        1.0,
-        Contents::WATER,
-    )
-    else {
-        panic!("no entry");
-    };
-    let n = std::f32::consts::FRAC_1_SQRT_2;
-    assert!(near(normal, [n, 0.0, n], 1e-5));
-    assert!((fraction - 0.36).abs() < 0.02, "{fraction}");
-    // Sideways from the same spot into the sloped face.
-    let ray = RayFields {
-        delta: [-100.0, 0.0, 0.0],
-        ..ray
-    };
-    assert!(matches!(
-        plan_trace_in(
-            &[wedge],
-            &ray,
-            segment_span(ray.start, ray.delta),
-            1.0,
-            Contents::WATER
-        ),
-        Some(TraceOutcome::Enters { .. })
-    ));
-}
-
-#[test]
-fn a_point_a_hair_below_a_volume_counts_as_inside_but_not_beside_or_above_it() {
-    let mut list = VolumeList::new();
-    list.push(water(1, [0.0; 3], [64.0; 3]));
-    list.push(hull_volume(2, &corners([200.0; 3], [264.0; 3])));
-    for base in [[32.0, 32.0, 0.0], [232.0, 232.0, 200.0]] {
-        let mut below = base;
-        below[2] -= 1e-5;
-        assert!(list.contents_at(below).is_empty());
-        assert_eq!(list.contents_near(below), Contents::WATER, "{below:?}");
-        let mut well_below = base;
-        well_below[2] -= 0.5;
-        assert!(list.contents_near(well_below).is_empty());
-    }
-    // Beside a side wall or above the top face it does not: a hit there is outside the volume.
-    assert!(list.contents_near([64.001, 32.0, 32.0]).is_empty());
-    assert!(list.contents_near([32.0, 32.0, 64.001]).is_empty());
-}
-
 /// A roof: a triangular prism whose ridge runs along y at x = 0, so it has two upward faces.
 fn roof() -> Hull {
     let mut pts = Vec::new();
@@ -600,8 +374,8 @@ fn a_roof_is_two_pieces_with_one_surface_each() {
             rng.range(-10.0, 110.0),
             rng.range(-10.0, 50.0),
         ];
-        let in_hull = hull.contains(p, [0.0; 3]);
-        let in_piece = parts.iter().any(|h| h.contains(p, [0.0; 3]));
+        let in_hull = hull.contains_point(p);
+        let in_piece = parts.iter().any(|h| h.contains_point(p));
         // Points within a hair of a face may go either way.
         let hair = hull
             .planes
@@ -720,6 +494,7 @@ fn a_group_is_inside_wherever_any_of_its_hulls_is() {
         max: *max,
         contents: Contents::WATER,
         hull: Some(Arc::new((*h).clone())),
+        rest: None,
     })
     .collect();
     let mut list = VolumeList::new();
@@ -887,178 +662,6 @@ fn group_faces_all_lie_on_the_union_boundary() {
     assert_eq!(bad, 0, "faces not on the union boundary");
 }
 
-/// A deterministic pseudo-random number generator for the property tests below.
-fn rng(seed: &mut u32) -> f32 {
-    *seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-    (*seed >> 8) as f32 / (1u32 << 24) as f32
-}
-
-/// The query `contents_near` is meant to be: the exact test, then one nudged up.
-fn contents_near_reference(list: &VolumeList, p: [f32; 3]) -> Contents {
-    let exact = list.contents_at(p);
-    if !exact.is_empty() {
-        return exact;
-    }
-    let mut nudged = p;
-    nudged[2] += POINT_TOLERANCE;
-    list.contents_at(nudged)
-}
-
-fn random_list(seed: &mut u32, with_hulls: bool) -> (Vec<Volume>, VolumeList) {
-    let n = 1 + (rng(seed) * 30.0) as usize;
-    let mut vols = Vec::new();
-    for i in 0..n {
-        let lo = [
-            (rng(seed) * 8.0).floor() * 16.0,
-            (rng(seed) * 8.0).floor() * 16.0,
-            (rng(seed) * 4.0).floor() * 16.0,
-        ];
-        let size = [
-            16.0 * (1.0 + (rng(seed) * 3.0).floor()),
-            16.0 * (1.0 + (rng(seed) * 3.0).floor()),
-            16.0 * (1.0 + (rng(seed) * 3.0).floor()),
-        ];
-        let hi = [lo[0] + size[0], lo[1] + size[1], lo[2] + size[2]];
-        let mut v = if with_hulls && rng(seed) < 0.4 {
-            // A wedge: the box with one top edge sloped down.
-            hull_volume(
-                i as u32,
-                &[
-                    lo,
-                    [hi[0], lo[1], lo[2]],
-                    [lo[0], hi[1], lo[2]],
-                    [hi[0], hi[1], lo[2]],
-                    [lo[0], lo[1], hi[2]],
-                    [hi[0], lo[1], hi[2]],
-                ],
-            )
-        } else {
-            water(i as u32, lo, hi)
-        };
-        if rng(seed) < 0.3 {
-            v.contents = Contents::SLIME;
-        }
-        vols.push(v);
-    }
-    let mut list = VolumeList::new();
-    for v in &vols {
-        list.push(v.clone());
-    }
-    (vols, list)
-}
-
-fn random_point(seed: &mut u32, vols: &[Volume]) -> [f32; 3] {
-    // Half the points sit on, just inside or just outside a face of some volume.
-    let v = &vols[(rng(seed) * vols.len() as f32) as usize % vols.len()];
-    let mut p = [0.0; 3];
-    for axis in 0..3 {
-        p[axis] = v.min[axis] + rng(seed) * (v.max[axis] - v.min[axis]);
-    }
-    if rng(seed) < 0.5 {
-        let axis = (rng(seed) * 3.0) as usize % 3;
-        let face = if rng(seed) < 0.5 {
-            v.min[axis]
-        } else {
-            v.max[axis]
-        };
-        let offsets = [
-            0.0,
-            POINT_TOLERANCE,
-            -POINT_TOLERANCE,
-            POINT_TOLERANCE * 0.99,
-            POINT_TOLERANCE * 1.01,
-            -POINT_TOLERANCE * 1.01,
-            POINT_TOLERANCE * 2.0,
-            -POINT_TOLERANCE * 2.5,
-            1.0,
-        ];
-        p[axis] = face + offsets[(rng(seed) * offsets.len() as f32) as usize % offsets.len()];
-    } else if rng(seed) < 0.3 {
-        p = [rng(seed) * 200.0, rng(seed) * 200.0, rng(seed) * 100.0];
-    }
-    p
-}
-
-#[test]
-fn point_queries_match_a_plain_scan_for_mixed_box_and_hull_lists() {
-    let mut seed = 987_654_321u32;
-    for case in 0..400 {
-        let (vols, list) = random_list(&mut seed, case % 4 != 0);
-        for _ in 0..200 {
-            let p = random_point(&mut seed, &vols);
-            let scan = vols
-                .iter()
-                .filter(|v| v.contains_point(p))
-                .fold(Contents::empty(), |acc, v| acc | v.contents);
-            assert_eq!(list.contents_at(p), scan, "case {case} {p:?}");
-            assert_eq!(list.contains(p), vols.iter().any(|v| v.contains_point(p)));
-        }
-    }
-}
-
-#[test]
-fn contents_near_matches_the_exact_then_nudged_lookups() {
-    let mut seed = 24_681_357u32;
-    for case in 0..400 {
-        let (vols, list) = random_list(&mut seed, case % 3 != 0);
-        for _ in 0..200 {
-            let p = random_point(&mut seed, &vols);
-            assert_eq!(
-                list.contents_near(p),
-                contents_near_reference(&list, p),
-                "case {case} {p:?}"
-            );
-        }
-    }
-}
-
-#[test]
-fn contains_point_is_contains_with_no_extents() {
-    let mut seed = 13_579_246u32;
-    for case in 0..200 {
-        let (vols, _) = random_list(&mut seed, true);
-        for v in vols.iter().filter(|v| v.hull.is_some()) {
-            let hull = v.hull.as_deref().unwrap();
-            for _ in 0..100 {
-                let p = random_point(&mut seed, &vols);
-                assert_eq!(
-                    hull.contains_point(p),
-                    hull.contains(p, [0.0; 3]),
-                    "case {case} {p:?}"
-                );
-            }
-        }
-    }
-}
-
-#[test]
-fn a_batch_indexes_once_and_matches_adding_one_by_one() {
-    let boxes: Vec<Volume> = (0..40)
-        .map(|i| {
-            let x = i as f32 * 100.0;
-            water(i, [x, 0.0, 0.0], [x + 64.0, 64.0, 64.0])
-        })
-        .collect();
-    let mut one_by_one = VolumeList::new();
-    for v in &boxes {
-        one_by_one.push(v.clone());
-    }
-    let mut batched = VolumeList::new();
-    batched.begin_batch();
-    for v in &boxes {
-        batched.push(v.clone());
-    }
-    // Mid-batch the index is not built yet: only the list changed.
-    assert_eq!(batched.len(), 40);
-    assert!(batched.bounds.is_none());
-    batched.end_batch();
-    assert_eq!(batched.bounds, one_by_one.bounds);
-    for x in [-10.0, 10.0, 70.0, 1010.0, 3910.0, 3990.0, 5000.0] {
-        let p = [x, 32.0, 32.0];
-        assert_eq!(batched.contents_at(p), one_by_one.contents_at(p), "{p:?}");
-    }
-}
-
 #[test]
 fn group_faces_of_far_apart_hulls_are_each_hulls_own_faces() {
     let boxes = [
@@ -1079,4 +682,37 @@ fn group_faces_of_far_apart_hulls_are_each_hulls_own_faces() {
     ];
     let refs: Vec<&Hull> = near.iter().collect();
     assert!(Hull::group_faces(&refs).len() < 12);
+}
+
+#[test]
+fn a_moved_volume_starts_from_its_first_shape_every_time() {
+    let mut list = VolumeList::new();
+    list.push(water(1, [0.0; 3], [64.0, 16.0, 8.0]));
+    // A quarter turn about the z axis, then 100 along x.
+    let turn = [
+        0.0, -1.0, 0.0, 100.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0,
+    ];
+    list.move_to(1, &turn);
+    list.move_to(1, &turn);
+    assert!(
+        near(list[0].min, [84.0, 0.0, 0.0], 1e-3),
+        "{:?}",
+        list[0].min
+    );
+    assert!(
+        near(list[0].max, [100.0, 64.0, 8.0], 1e-3),
+        "{:?}",
+        list[0].max
+    );
+    assert!(list.contains([92.0, 60.0, 4.0]));
+    assert!(!list.contains([32.0, 8.0, 4.0]));
+    let surface = list[0].hull.as_deref().unwrap().surface;
+    assert!((surface[2] - 1.0).abs() < 1e-5 && (surface[3] - 8.0).abs() < 1e-3);
+    // Back where it was.
+    list.move_to(
+        1,
+        &[1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0],
+    );
+    assert!(list.contains([32.0, 8.0, 4.0]));
+    assert!(!list.contains([92.0, 60.0, 4.0]));
 }

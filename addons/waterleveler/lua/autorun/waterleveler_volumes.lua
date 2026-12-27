@@ -10,26 +10,17 @@
 --   waterleveler_status         (server) hook status, counters, your water level
 --   waterleveler_probe          (server) where your feet, waist and eyes are against the nearest
 --                               volume (its box, its surface) and your water level
---   waterleveler_debug [0|1]    (server) toggles, or sets with 0/1; on, it prints the status of both realms, then every water trace
---                               near a volume, every small hull trace (shotgun pellets) and every
---                               point query just outside one, as the hooks answered them; runs the
---                               status again when stopped
 --   waterleveler_explode        (server) explode where you look, through the normal
---                               explosion path (water explosion, sound, particles)
---   waterleveler_client_status  (client) client hook status, counters, where your eyes are
---   waterleveler_client_debug [0|1]  (client) toggles; the client's point queries near volumes (also
---                               started and stopped by waterleveler_debug)
+--                               explosion path
+--   waterleveler_client_status  (client) client status, where your eyes are
 --   waterleveler_material_info [material]  (client) how a material is wrapped for drawing
 --   waterleveler_envmap_strength / waterleveler_envmap_contrast  (client convars) the
 --                               reflection of world-water style materials
---   waterleveler_watch [0|1]    (client) print, once a second, what the client's water
---                               queries answer at your eyes (underwater muffling)
 --
 -- The volume is REAL to the engine's water logic (swimming, WaterLevel(),
--- OnEntityWaterLevelChanged, bullet splashes) because the module makes the engine report
--- CONTENTS_WATER for every point inside it and stops traces at its faces. The translucent
--- box you see (when the volume has a material) is only a client-side placeholder: there is
--- no real water surface shader.
+-- OnEntityWaterLevelChanged, bullet splashes) because the module adds it to the map's
+-- collision data as a water brush. The translucent box you see (when the volume has a
+-- material) is only drawn by the script: there is no real water surface shader.
 WLWater = WLWater or {};
 --- How far the collision box of a volume placed by `WLWater.Placement` reaches into the surface
 --- it rests on. The client draws the bottom of the volume this much shorter. The engine tests
@@ -118,6 +109,63 @@ function WLWater.Placement(tr, size, offset)
         maxs.z = maxs.z + depth;
     end
     return mins, maxs, center;
+end
+
+-- A volume parented to an entity keeps the shape it was made with (mins, maxs, hulls) and is
+-- moved as a whole: each realm follows the entity and hands its module the matrix.
+local function frame(pos, ang)
+    local m = Matrix();
+    m:SetTranslation(pos);
+    m:SetAngles(ang);
+    return m;
+end
+
+--- Where the entity a volume follows is (chunk-relative with the Infinite Map addon).
+---@param ent Entity
+---@return Vector pos
+---@return Angle ang
+function WLWater.ParentPose(ent)
+    return (ent.InfMap_GetPos or ent.GetPos)(ent), ent:GetAngles();
+end
+
+--- Makes `b` (a volume's record) follow an entity that is now at pos, ang.
+function WLWater.Attach(b, pos, ang)
+    b.pos, b.ang = pos, ang;
+    b.inverse = frame(pos, ang):GetInverseTR();
+end
+
+--- The top three rows of a matrix, as the module's MoveVolume takes them.
+function WLWater.MatrixRows(m)
+    local t = m:ToTable();
+    local a, b, c = t[1], t[2], t[3];
+    return {a[1], a[2], a[3], a[4], b[1], b[2], b[3], b[4], c[1], c[2], c[3], c[4]};
+end
+
+--- If the entity `b` follows has moved: sets b.matrix (from the shape the volume was made with
+--- to where it is now) and b.lo, b.hi (the box around that), and returns the matrix.
+---@param ent Entity
+function WLWater.Follow(b, ent)
+    local pos, ang = WLWater.ParentPose(ent);
+    if b.pos:IsEqualTol(pos, 0.05) and b.ang:IsEqualTol(ang, 0.05) then return; end
+    b.pos, b.ang = pos, ang;
+    local m = frame(pos, ang) * b.inverse;
+    local mins, maxs = b.mins, b.maxs;
+    local lo, hi = m * mins, m * mins;
+    for i = 1, 7 do
+        local p = m * Vector(bit.band(i, 1) == 0 and mins.x or maxs.x, bit.band(i, 2) == 0 and mins.y or maxs.y, bit.band(i, 4) == 0 and mins.z or maxs.z);
+        lo.x, lo.y, lo.z = math.min(lo.x, p.x), math.min(lo.y, p.y), math.min(lo.z, p.z);
+        hi.x, hi.y, hi.z = math.max(hi.x, p.x), math.max(hi.y, p.y), math.max(hi.z, p.z);
+    end
+
+    b.matrix, b.lo, b.hi = m, lo, hi;
+    return m;
+end
+
+--- The box around a volume where it is now.
+---@return Vector mins
+---@return Vector maxs
+function WLWater.Bounds(b)
+    return b.lo or b.mins, b.hi or b.maxs;
 end
 
 --- The tool's preset shapes.

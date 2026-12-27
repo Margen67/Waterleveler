@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 Margen67
 
+use crate::shared::engine_brushes;
 use crate::*;
 use gmod::lua::{State, LUA_TNIL, LUA_TNONE, LUA_TNUMBER, LUA_TSTRING, LUA_TTABLE, LUA_TUSERDATA};
 use std::borrow::Cow;
@@ -71,6 +72,7 @@ impl Report {
         Self::new(LogLevel::Success, text)
     }
 
+    #[cfg(feature = "server")]
     pub(crate) fn warning(text: impl Into<String>) -> Self {
         Self::new(LogLevel::Warning, text)
     }
@@ -113,7 +115,11 @@ pub(crate) unsafe fn lua_print(l: State, msg: &str) {
 pub(crate) unsafe fn l_hook_status(l: State) -> i32 {
     // The short commit hash: shows which build is really loaded.
     let build = env!("WL_BUILD");
-    let status = format!("{} [build {build}]", *HOOK_STATUS.lock_unpoisoned());
+    let mut status = format!("{} [build {build}]", *HOOK_STATUS.lock_unpoisoned());
+    let problem = engine_brushes::problem();
+    if !problem.is_empty() {
+        status = format!("{status} ({problem})");
+    }
     unsafe { l.push_string(&status) };
     1
 }
@@ -194,6 +200,7 @@ fn insert_volume(
             max,
             contents,
             hull,
+            rest: None,
         });
         id
     });
@@ -314,6 +321,7 @@ pub(crate) unsafe fn l_add_hull_group(l: State) -> i32 {
                     max,
                     contents,
                     hull: Some(Arc::new(hull)),
+                    rest: None,
                 }));
                 id
             });
@@ -509,7 +517,7 @@ pub(crate) unsafe fn l_remove_volume(l: State) -> i32 {
         let id = l.to_number(1) as u32;
         let removed = {
             let mut vols = volumes();
-            // Look through the shared reference first: a mutable one republishes the snapshot.
+            // Look through the shared reference first: a mutable one rebuilds the brushes.
             let known = vols.with_id(id).next().is_some();
             if known {
                 vols.retain(|v| v.id != id);
@@ -522,7 +530,7 @@ pub(crate) unsafe fn l_remove_volume(l: State) -> i32 {
 }
 
 /// waterleveler.SetVolumeActive(id, active) -> bool
-/// Switches a volume off (`false`: the engine, the traces and the point queries no longer see
+/// Switches a volume off (`false`: the engine and the point queries no longer see
 /// it, but it keeps its id) or on again. Returns false if there is no such volume or it
 /// already was so.
 #[gmod::lua_function]
@@ -532,7 +540,7 @@ pub(crate) unsafe fn l_set_volume_active(l: State) -> i32 {
         let active = l.get_boolean(2);
         let moved = {
             let mut vols = volumes();
-            // Look through the shared reference first: a mutable one republishes the snapshot.
+            // Look through the shared reference first: a mutable one rebuilds the brushes.
             let pending = if active {
                 vols.dormant.iter().any(|v| v.id == id)
             } else {
@@ -551,14 +559,14 @@ pub(crate) fn l_clear_volumes(_l: State) {
     volumes().clear();
 }
 
-/// `waterleveler.BeginBatch()`: the volumes added from now on are indexed (and published to the
-/// engine hooks) once, by `EndBatch`, instead of one by one. Always follow it with `EndBatch`.
+/// `waterleveler.BeginBatch()`: the changes made from now on reach the engine once, at
+/// `EndBatch`, instead of one by one. Always follow it with `EndBatch`.
 #[gmod::lua_function]
 pub(crate) fn l_begin_batch(_l: State) {
     volumes().begin_batch();
 }
 
-/// `waterleveler.EndBatch()`: indexes and publishes what was added since `BeginBatch`.
+/// `waterleveler.EndBatch()`: rebuilds the brushes once for what changed since `BeginBatch`.
 #[gmod::lua_function]
 pub(crate) fn l_end_batch(_l: State) {
     volumes().end_batch();
@@ -598,50 +606,42 @@ pub(crate) unsafe fn l_brush_count(l: State) -> i32 {
     }
 }
 
-/// `waterleveler.IsContentsHooked()`
+/// `waterleveler.HasBrushes()` - whether the engine's collision data was found
 #[gmod::lua_function]
-pub(crate) unsafe fn l_is_contents_hooked(l: State) -> i32 {
+pub(crate) unsafe fn l_has_brushes(l: State) -> i32 {
     unsafe {
-        l.push_boolean(hook_state::contents_active());
+        l.push_boolean(engine_brushes::available());
         1
     }
 }
 
-/// `waterleveler.ContentsHits()` - engine point queries answered with water, and all point queries seen
+/// waterleveler.MoveVolume(id, matrix) -> bool
+/// Puts a volume where `matrix` takes the shape it was made with: 12 numbers, the top three
+/// rows of a `VMatrix` (rotation and translation, no scale). Inside a batch, many volumes move
+/// for one rebuild.
 #[gmod::lua_function]
-pub(crate) unsafe fn l_contents_hits(l: State) -> i32 {
+pub(crate) unsafe fn l_move_volume(l: State) -> i32 {
     unsafe {
-        let n = VOLUME_HITS.load(Ordering::Relaxed);
-        l.push_number(n as f64);
-        l.push_number(CONTENTS_CALLS.load(Ordering::Relaxed) as f64);
-        2
-    }
-}
-
-/// `waterleveler.SetDebug(1|0)` - log what the hooks answer near a volume (read it with `TakeDebugLog`)
-#[gmod::lua_function]
-pub(crate) unsafe fn l_set_debug(l: State) {
-    unsafe {
-        DEBUG.store(l.to_number(1) != 0.0, Ordering::Relaxed);
-    }
-}
-
-/// `waterleveler.TakeDebugLog()` -> string: the log lines since the last call, empties the log
-#[gmod::lua_function]
-pub(crate) unsafe fn l_take_debug_log(l: State) -> i32 {
-    unsafe {
-        let text = take_debug_log();
-        l.push_string(&text);
-        1
-    }
-}
-
-/// `waterleveler.TraceHits()` - engine traces rewritten as water-surface hits
-#[gmod::lua_function]
-pub(crate) unsafe fn l_trace_hits(l: State) -> i32 {
-    unsafe {
-        let n = TRACE_HITS.load(Ordering::Relaxed);
-        l.push_number(n as f64);
+        let id = l.to_number(1) as u32;
+        let mut m = [0f32; 12];
+        if l.lua_type(2) != LUA_TTABLE {
+            l.push_boolean(false);
+            return 1;
+        }
+        for (i, slot) in m.iter_mut().enumerate() {
+            l.raw_geti(2, i as i32 + 1);
+            *slot = l.to_number(-1) as f32;
+            l.set_top(-2);
+        }
+        let known = {
+            let mut vols = volumes();
+            let known = m.iter().all(|n| n.is_finite()) && vols.with_id(id).next().is_some();
+            if known {
+                vols.move_to(id, &m);
+            }
+            known
+        };
+        l.push_boolean(known);
         1
     }
 }

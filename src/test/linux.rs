@@ -3,8 +3,6 @@
 
 use super::*;
 
-pub(crate) const FUNC_LEN: usize = 0xbb;
-
 /// A real 64-bit Linux build the tests can run against, and what is known about it. The files
 /// come from the environment (a build whose variables are unset is skipped).
 pub(crate) struct Build {
@@ -13,16 +11,9 @@ pub(crate) struct Build {
     client_env: &'static str,
     /// RVA of `CBaseEntity::SetWaterLevel`.
     pub(crate) set_water_level: usize,
-    pub(crate) water_level: usize,
     pub(crate) eflags: usize,
-    pub(crate) swept: usize,
     /// RVAs of the variables' loads: the variable itself, or its GOT slot (x86-64 branch).
-    pub(crate) enginetrace: usize,
     pub(crate) physenv: usize,
-    pub(crate) entity_array: usize,
-    pub(crate) client_enginetrace: usize,
-    /// Where the displacement is in the `UpdateWaterState` match.
-    pub(crate) upd_disp: usize,
 }
 
 pub(crate) const BUILDS: [Build; 3] = [
@@ -31,28 +22,16 @@ pub(crate) const BUILDS: [Build; 3] = [
         server_env: "SERVER_SO_X64",
         client_env: "CLIENT_SO_X64",
         set_water_level: 0x00bd_b670,
-        water_level: 0x2db,
         eflags: 0x1c0,
-        swept: 0x41,
-        enginetrace: 0x01b1_6f78,
         physenv: 0x01a0_da30,
-        entity_array: 0x0193_b850,
-        client_enginetrace: 0x0121_0fd0,
-        upd_disp: 95,
     },
     Build {
         name: "x86-64 branch",
         server_env: "SERVER_SO_X86_64",
         client_env: "CLIENT_SO_X86_64",
         set_water_level: 0x0092_1590,
-        water_level: 0x2d3,
         eflags: 0x1b8,
-        swept: 0x49,
-        enginetrace: 0x019e_17b0,
         physenv: 0x01ba_9b40,
-        entity_array: 0x019e_18a0,
-        client_enginetrace: 0x012c_5f88,
-        upd_disp: 104,
     },
     // The x86-64 branch's `server_client.so`, the one the game client loads (the client
     // library is the same).
@@ -61,14 +40,8 @@ pub(crate) const BUILDS: [Build; 3] = [
         server_env: "SERVER_SO_X86_64_CLIENT",
         client_env: "CLIENT_SO_X86_64",
         set_water_level: 0x0092_8f40,
-        water_level: 0x2d3,
         eflags: 0x1b8,
-        swept: 0x49,
-        enginetrace: 0x01a4_b6f8,
         physenv: 0x01c1_4a20,
-        entity_array: 0x01a4_b7e8,
-        client_enginetrace: 0x012c_5f88,
-        upd_disp: 104,
     },
 ];
 
@@ -117,52 +90,15 @@ pub(crate) fn linux_signatures_are_unique_in_server_so() {
             eprintln!("{} not set; skipping", build.server_env);
             continue;
         };
-        let mut sigs = vec![
+        let sigs = [
             ("SetWaterLevel", l::SIG.to_string()),
-            ("UpdateWaterState", l::UPDATE_WATER_STATE_SIG.to_string()),
             ("FluidEndTouch", l::FLUID_END_TOUCH_SIG.to_string()),
             ("UTIL_BubbleTrail", l::BUBBLE_TRAIL_SIG.to_string()),
-            ("DispatchEffect", l::DISPATCH_EFFECT_SIG.to_string()),
-            ("CBaseTempEntity::Create", l::TE_CREATE_SIG.to_string()),
             ("physenv user", l::PHYSENV_SIG.to_string()),
-            ("ray setup", l::RAY_INIT_SIG.to_string()),
         ];
-        for t in l::EXPLOSION_TARGETS {
-            sigs.push(("explosion target", t.join(" | ")));
-        }
         for (name, sig) in sigs {
             let m = elf_matches(&d, &sig);
             assert_eq!(m.len(), 1, "{}: {name}: {} matches", build.name, m.len());
-        }
-        // the entity array idiom has many sites, all naming one global
-        let sites = elf_matches(&d, l::ENTITY_ARRAY_SIG);
-        assert!(sites.len() > 1, "{}", build.name);
-    }
-}
-
-#[test]
-pub(crate) fn linux_client_trace_signature_finds_the_enginetrace_variable() {
-    for build in &BUILDS {
-        let Some(d) = build.client() else {
-            eprintln!("{} not set; skipping", build.client_env);
-            continue;
-        };
-        let m = elf_matches(&d, linux_sigs::CLIENT_TRACE_SIG);
-        assert_eq!(m.len(), 1, "{}: {} matches", build.name, m.len());
-        unsafe {
-            let base = map_elf(&d);
-            let at = scan_sig(base, linux_sigs::CLIENT_TRACE_SIG).expect("matches once");
-            assert_eq!(at as usize - base as usize, m[0]);
-            // `C_BaseEntity::UpdateWaterState` loads the `enginetrace` variable (or its GOT
-            // slot), the one its `TraceRay` calls use. (The tests build with the Windows
-            // constants, so the Linux signature is passed.)
-            let var = last_global(&decode_match(at, linux_sigs::CLIENT_TRACE_SIG)).expect("a load");
-            assert_eq!(
-                var - base as usize,
-                build.client_enginetrace,
-                "{}",
-                build.name
-            );
         }
     }
 }
@@ -247,42 +183,16 @@ unsafe fn patches_install(build: &Build, d: &[u8]) {
         drop(detour);
         assert_eq!(std::slice::from_raw_parts(text, 32), &before[..]);
 
-        // CBaseTempEntity::Create: its prologue holds a rip-relative lea, which the
-        // trampoline has to rewrite
-        let create = scan_sig(base, l::TE_CREATE_SIG).expect("Create");
-        let before = std::slice::from_raw_parts(create, 32).to_vec();
-        let detour =
-            install_detour(create, hook_te_create as *const (), &slot).expect("detour Create");
-        assert_ne!(std::slice::from_raw_parts(create, 5), &before[..5]);
-        drop(detour);
-        assert_eq!(std::slice::from_raw_parts(create, 32), &before[..]);
-
-        // globals, decoded from the matches (the tests build with the Windows constants, so
-        // the Linux signatures are passed explicitly)
-        let upd = scan_sig(base, l::UPDATE_WATER_STATE_SIG).expect("UpdateWaterState");
-        let enginetrace = last_global(&decode_match(upd, l::UPDATE_WATER_STATE_SIG)).unwrap();
-        assert_eq!(enginetrace - base as usize, build.enginetrace);
+        // the global, decoded from the match (the tests build with the Windows constants, so
+        // the Linux signature is passed explicitly)
         let env = scan_sig(base, l::PHYSENV_SIG).expect("physenv user");
         let physenv = only_global(&decode_match(env, l::PHYSENV_SIG)).unwrap();
         assert_eq!(physenv - base as usize, build.physenv);
-        for at in scan_sig_all(base, l::ENTITY_ARRAY_SIG).expect("entity array idiom") {
-            let array = only_global(&decode_match(at, l::ENTITY_ARRAY_SIG)).unwrap();
-            assert_eq!(array - base as usize, build.entity_array);
-        }
-
-        // every explosion function and the other hooked prologues can be detoured and
-        // restored (the x86-64 branch's helicopter bomb starts with a rip-relative lea)
-        let mut targets: Vec<String> = l::EXPLOSION_TARGETS.iter().map(|t| t.join(" | ")).collect();
-        targets.extend([
-            l::BUBBLE_TRAIL_SIG.to_string(),
-            l::FLUID_END_TOUCH_SIG.to_string(),
-            l::DISPATCH_EFFECT_SIG.to_string(),
-            l::UPDATE_WATER_STATE_SIG.to_string(),
-        ]);
-        for sig in targets {
-            let at = scan_sig(base, &sig).expect("matches once");
+        // the other hooked prologues can be detoured and restored
+        for sig in [l::BUBBLE_TRAIL_SIG, l::FLUID_END_TOUCH_SIG] {
+            let at = scan_sig(base, sig).expect("matches once");
             let before = std::slice::from_raw_parts(at, 32).to_vec();
-            let detour = install_detour(at, hook_te_create as *const (), &slot)
+            let detour = install_detour(at, hook_set_water_level as *const (), &slot)
                 .unwrap_or_else(|why| panic!("{}: detour of {sig}: {why:?}", build.name));
             assert_ne!(std::slice::from_raw_parts(at, 5), &before[..5]);
             drop(detour);

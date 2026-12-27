@@ -74,13 +74,6 @@ pub(crate) fn only_global(code: &[Instruction]) -> Result<usize, &'static str> {
     }
 }
 
-/// The global that the match's last RIP-relative load refers to.
-pub(crate) fn last_global(code: &[Instruction]) -> Result<usize, &'static str> {
-    global_loads(code)
-        .last()
-        .ok_or("the matched code does not load a global")
-}
-
 /// The displacement of a memory operand addressed off a general register (not RIP or RSP),
 /// if it is an offset into a game object rather than a stack slot or a small field.
 #[cfg(all(feature = "server", any(windows, test, target_os = "linux")))]
@@ -97,44 +90,6 @@ fn object_field(i: &Instruction) -> Option<usize> {
 
 #[cfg(all(feature = "server", any(windows, test, target_os = "linux")))]
 const LAYOUT_ERROR: &str = "the entity layout is not the expected one (different game build?)";
-
-/// `m_nWaterLevel`'s offset in `CBaseEntity::SetWaterLevel` on Windows: the `movzx`, `cmp`,
-/// `lea` and `mov` that name it must all agree (the vtable `call` in between is not a field).
-#[cfg(all(feature = "server", any(windows, test)))]
-pub(crate) fn water_level_offset(code: &[Instruction]) -> Result<usize, &'static str> {
-    water_level_offset_in(code, 4)
-}
-
-/// The same for `places` field accesses. GCC compares the level in registers
-/// (`cmp r13b,sil`), so the Linux function names the field in three places, not four.
-#[cfg(all(feature = "server", any(windows, test, target_os = "linux")))]
-pub(crate) fn water_level_offset_in(
-    code: &[Instruction],
-    places: usize,
-) -> Result<usize, &'static str> {
-    let mut offsets = code
-        .iter()
-        .filter(|i| {
-            matches!(
-                i.code(),
-                Code::Movzx_r32_rm8 | Code::Cmp_rm8_r8 | Code::Lea_r64_m | Code::Mov_rm8_r8
-            )
-        })
-        .filter_map(object_field);
-    let first = offsets.next().ok_or(LAYOUT_ERROR)?;
-    let mut count = 1;
-    for offset in offsets {
-        if offset != first {
-            return Err(LAYOUT_ERROR);
-        }
-        count += 1;
-    }
-    if count == places {
-        Ok(first)
-    } else {
-        Err(LAYOUT_ERROR)
-    }
-}
 
 /// `m_iEFlags`' offset in `CCollisionEvent::FluidEndTouch`: the `and [entity+x],
 /// ~EFL_TOUCHING_FLUID`.
@@ -185,97 +140,4 @@ pub(crate) fn fluid_layout_via_load(code: &[Instruction]) -> Result<(usize, usiz
         .find_map(entity_slot)
         .ok_or(LAYOUT_ERROR)?;
     Ok((flags, event))
-}
-
-/// Where the `Ray_t` is, relative to the stack pointer, in the engine's helper that builds
-/// one from two points. Read from the disassembly; not part of the matched bytes.
-#[cfg(any(windows, test))]
-const RAY_OFFSET_IN_FRAME: i64 = 0x40;
-
-/// `Ray_t::m_IsSwept`'s offset, from the ray helper (`mov rax,rsp; push rbx; sub rsp,N`,
-/// then `mov byte [rax+disp],1` with the `Ray_t` at `rsp+0x40`): the byte lies `disp` from
-/// the entry stack pointer, and the `Ray_t` starts `8 * pushes + N - 0x40` below it.
-#[cfg(any(windows, test))]
-pub(crate) fn ray_swept_offset(code: &[Instruction]) -> Result<usize, &'static str> {
-    const WRONG: &str = "the ray helper is not the expected code (different game build?)";
-    let mut pushes = 0i64;
-    let mut frame = None;
-    for i in code {
-        match i.code() {
-            Code::Push_r64 if frame.is_none() => pushes += 1,
-            Code::Sub_rm64_imm8 | Code::Sub_rm64_imm32
-                if frame.is_none() && i.op0_register() == Register::RSP =>
-            {
-                frame = Some(i.immediate(1) as i64);
-            }
-            _ => {}
-        }
-    }
-    let frame = frame.ok_or(WRONG)?;
-    let disp = code
-        .iter()
-        .find(|i| {
-            i.code() == Code::Mov_rm8_imm8
-                && i.memory_base() == Register::RAX
-                && i.immediate8() == 1
-        })
-        .map(|i| i.memory_displacement64() as i64)
-        .ok_or(WRONG)?;
-    usize::try_from(disp + 8 * pushes + frame - RAY_OFFSET_IN_FRAME)
-        .ok()
-        .filter(|o| (0x30..0x80).contains(o))
-        .ok_or(WRONG)
-}
-
-/// `Ray_t::m_IsSwept`'s offset from the Linux code that sets a ray up inline (GCC inlines the
-/// helper): `mov byte [rbp-a],1` is `m_IsRay`, `mov [rbp-a+1],al` (or `setne [rbp-a+1]`) is
-/// `m_IsSwept`, and the `lea rax,[rbp-b]; mov rsi,rax` (or `lea rsi,[rbp-b]`) that hands the
-/// ray to `TraceRay` gives where the `Ray_t` starts, so the offset is the distance between the
-/// two displacements.
-#[cfg(target_os = "linux")]
-pub(crate) fn ray_swept_offset_inline(code: &[Instruction]) -> Result<usize, &'static str> {
-    const WRONG: &str = "the ray setup is not the expected code (different game build?)";
-    let on_frame = |i: &Instruction| i.memory_base() == Register::RBP;
-    let is_ray = code
-        .iter()
-        .find(|i| i.code() == Code::Mov_rm8_imm8 && on_frame(i) && i.immediate8() == 1)
-        .map(|i| i.memory_displacement64() as i64)
-        .ok_or(WRONG)?;
-    let swept = code
-        .iter()
-        .find(|i| matches!(i.code(), Code::Mov_rm8_r8 | Code::Setne_rm8) && on_frame(i))
-        .map(|i| i.memory_displacement64() as i64)
-        .ok_or(WRONG)?;
-    let is_lea = |i: &Instruction| i.code() == Code::Lea_r64_m && on_frame(i);
-    let ray = code
-        .windows(2)
-        .find(|w| {
-            is_lea(&w[0])
-                && (w[0].op0_register() == Register::RSI
-                    || (w[1].code() == Code::Mov_rm64_r64
-                        && w[1].op0_register() == Register::RSI
-                        && w[1].op1_register() == w[0].op0_register()))
-        })
-        .map(|w| w[0].memory_displacement64() as i64)
-        // or, with the ray's address kept in a spill slot, where its first three floats
-        // (`m_Start`) are stored: `movss [rbp-d],x; movss [rbp-d+4],x; movss [rbp-d+8],x`
-        .or_else(|| {
-            let stores: Vec<i64> = code
-                .iter()
-                .take_while(|i| i.code() != Code::Mov_rm8_imm8)
-                .filter(|i| i.code() == Code::Movss_xmmm32_xmm && on_frame(i))
-                .map(|i| i.memory_displacement64() as i64)
-                .collect();
-            stores
-                .windows(3)
-                .find_map(|w| (w[1] == w[0] + 4 && w[2] == w[0] + 8).then_some(w[0]))
-        })
-        .ok_or(WRONG)?;
-    if swept != is_ray + 1 {
-        return Err(WRONG);
-    }
-    usize::try_from(swept - ray)
-        .ok()
-        .filter(|o| (0x30..0x80).contains(o))
-        .ok_or(WRONG)
 }

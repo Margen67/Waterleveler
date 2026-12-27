@@ -17,6 +17,7 @@ supported.
 | Buoyancy         | Props float; damping, currents, torque and viscosity are adjustable        |
 | Explosions       | Underwater explosions use the water effect, with the muffled sound         |
 | Bubble trails    | Bullets leave bubbles, clipped to the volume                               |
+| Moving water     | A volume can be parented to an entity and moves and turns with it          |
 | Water or slime   | Slime has its own splashes, slower wading and physics material             |
 | Underwater view  | The screen warp and underwater sound muffling work                         |
 | Multiplayer      | Clients that join later see every volume; undo and cleanup work            |
@@ -49,6 +50,7 @@ Tools tab > Construction > **Water Volume**.
 | Control        | What it does                                                          |
 |----------------|-----------------------------------------------------------------------|
 | Left click     | Create a volume where you aim; it rests on the surface you aim at     |
+| Right click    | The same, parented to the entity you look at                          |
 | Reload         | Remove every volume that touches the preview                          |
 | Shape          | Box, triangle, diamond, slope, or the groups L, staircase, U and ring |
 | Size, Offset, Pitch, Yaw, Roll | Size per axis (or all at once), an offset per axis, and the shape turned on every axis |
@@ -83,6 +85,7 @@ local id = WLWater.Spawn(ply, mins, maxs, {
     outline = true,                         -- default false: draw the edges
     outlineColor = Color(90, 190, 255),     -- default: the liquid's color
     fluidOptions = { damping = 0.05, currentx = 100 },
+    parent = ent,                           -- default nil: the volume follows this entity
 })
 
 WLWater.RemoveBox(id)                       -- remove it everywhere
@@ -135,7 +138,7 @@ Overrides are dropped when the entity is removed and when the module unloads.
 
 | Function                       | Returns                                         |
 |--------------------------------|-------------------------------------------------|
-| `waterleveler.IsAvailable()`   | Whether the module loaded                       |
+| `waterleveler.IsAvailable()`   | Whether volumes work (the engine's data found)  |
 | `waterleveler.IsHooked()`      | Whether the engine hook is active               |
 | `waterleveler.HookStatus()`    | Which hooks are active and where                |
 
@@ -159,7 +162,8 @@ Tests need the game's binaries, which are not in the repo. Each environment vari
 
 | Variable                   | File                                               |
 |----------------------------|----------------------------------------------------|
-| `SERVER_DLL_X64`           | Windows `server.dll`                               |
+| `SERVER_DLL_X64`, `CLIENT_DLL_X64`, `ENGINE_DLL_X64` | Windows `server.dll`, `client.dll`, `engine.dll` |
+| `ENGINE_SO_X64`, `ENGINE_SO_X86_64` | Linux dev `engine_srv.so`, x86-64 `engine.so` |
 | `SERVER_SO_X64`, `CLIENT_SO_X64`       | Linux dev branch `server_srv.so`, `client.so` |
 | `SERVER_SO_X86_64`, `CLIENT_SO_X86_64` | Linux x86-64 branch `server.so`, `client.so`  |
 | `SERVER_SO_X86_64_CLIENT`  | The x86-64 branch game client's `server_client.so` |

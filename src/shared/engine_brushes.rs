@@ -69,7 +69,14 @@ pub(crate) unsafe fn open() -> Result<(), &'static str> {
     Ok(())
 }
 
-/// Whether the volumes can be brushes, which makes the trace hooks unnecessary.
+/// Why the last `sync` left volumes out of the engine; empty if it did not.
+static PROBLEM: Mutex<String> = Mutex::new(String::new());
+
+pub(crate) fn problem() -> String {
+    PROBLEM.lock_unpoisoned().clone()
+}
+
+/// Whether the engine's collision data was found.
 pub(crate) fn available() -> bool {
     ENGINE.lock_unpoisoned().is_some()
 }
@@ -96,13 +103,6 @@ pub(crate) fn count() -> usize {
         .map_or(0, AddedBrushes::count)
 }
 
-fn box_hull(lo: [f32; 3], hi: [f32; 3]) -> Option<Hull> {
-    let points: Vec<[f32; 3]> = (0..8u8)
-        .map(|i| [0, 1, 2].map(|k| if (i >> k) & 1 == 0 { lo[k] } else { hi[k] }))
-        .collect();
-    Hull::from_points(&points).ok().map(|(hull, _, _)| hull)
-}
-
 /// Makes the engine's brushes match `list`. Called for every change to the volumes.
 // The lock is held for the whole swap.
 #[allow(clippy::significant_drop_tightening)]
@@ -125,25 +125,32 @@ pub(crate) fn sync(list: &VolumeList) {
         // A box volume has no hull of its own.
         let boxes: Vec<Option<Hull>> = list
             .iter()
-            .map(|v| v.hull.is_none().then(|| box_hull(v.min, v.max)).flatten())
+            .map(|v| {
+                v.hull
+                    .is_none()
+                    .then(|| Hull::from_box(v.min, v.max))
+                    .flatten()
+            })
             .collect();
         let wanted: Vec<(&Hull, Contents)> = list
             .iter()
             .zip(&boxes)
             .filter_map(|(v, made)| Some((v.hull.as_deref().or(made.as_ref())?, v.contents)))
             .collect();
+        let problem = &mut *PROBLEM.lock_unpoisoned();
+        problem.clear();
         match add_brushes(engine.data, &wanted) {
             Ok(added) => {
                 if added.count() < wanted.len() {
-                    debug_log(format!(
+                    *problem = format!(
                         "{} of {} volumes are not in the engine (outside the map, or no room)",
                         wanted.len() - added.count(),
                         wanted.len()
-                    ));
+                    );
                 }
                 engine.current = Some(added);
             }
-            Err(why) => debug_log(format!("volumes not added to the engine: {why}")),
+            Err(why) => *problem = format!("volumes not added to the engine: {why}"),
         }
     }
 }

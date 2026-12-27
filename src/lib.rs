@@ -1,66 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 Margen67
-//! `waterlevelercore` - per-entity water level overrides and fake water volumes for
-//! Garry's Mod, as a server module (`gmsv_`) and a client module (`gmcl_`) built from this
-//! one crate with the `server` and `client` features (see `Cargo.toml`). The volumes work on
-//! the 64-bit Windows server and client and on the 64-bit Linux server and client.
+//! `waterlevelercore` - per-entity water level overrides and water volumes for Garry's Mod, as
+//! a server module (`gmsv_`) and a client module (`gmcl_`) built from this one crate with the
+//! `server` and `client` features (see `Cargo.toml`), for 64-bit Windows and Linux.
 //!
-//! The server module registers the global table `waterlevelercore` (the `waterleveler` Lua
-//! library in `addons/waterleveler/lua/includes/modules` wraps it and adds helpers) and methods
-//! on the Entity metatable:
+//! Both modules register the global table `waterlevelercore`; on the server the `waterleveler`
+//! Lua library (`addons/waterleveler/lua/includes/modules`) wraps it, and Entity methods are
+//! added. `docs/NOTES.md` lists the functions.
 //!
-//! ```lua
-//! require("waterlevelercore")   -- raw module; the `waterleveler` Lua library wraps it
-//! waterleveler.Set(ent, 3)        -- or ent:SetWaterLevelOverride(3)
-//! waterleveler.Get(ent)           -- or ent:GetWaterLevelOverride()  -> number | nil
-//! waterleveler.Clear(ent)         -- or ent:ClearWaterLevelOverride()
-//! waterleveler.ClearAll()
-//! waterleveler.IsHooked()         -- true if the engine hook is active
-//! waterleveler.HookStatus()       -- human readable hook status
-//! waterleveler.HookHits()         -- how many engine calls were overridden
-//! waterleveler.SetSaveKey("m_nWaterLevel") -- datamap key written every tick; "" disables
+//! A water volume is a brush added to the map's collision data, so the engine answers point
+//! queries and traces itself. The server detours `CBaseEntity::SetWaterLevel` (the overrides),
+//! `UTIL_BubbleTrail` and `FluidEndTouch`; the client patches out the underwater flecks on
+//! request.
 //!
-//! -- Water volumes (Windows x64 and Linux x64 server): world-space boxes the engine treats as water. The client
-//! -- module has the volume functions, the counters, `SetDebug`, `TakeDebugLog` and `HookStatus`.
-//! local id = waterleveler.AddVolume(x1, y1, z1, x2, y2, z2 [, "water" | "slime"])
-//! waterleveler.RemoveVolume(id)
-//! waterleveler.ClearVolumes()
-//! waterleveler.VolumeCount()
-//! waterleveler.PointInVolume(x, y, z)  -- pure lookup
-//! waterleveler.BrushCount()            -- volume brushes in the engine's collision data
-//! waterleveler.IsContentsHooked()
-//! waterleveler.ContentsHits()          -- engine point queries answered with water
-//! waterleveler.TraceHits()             -- traces rewritten as water-surface hits
-//! waterleveler.BubbleClips()           -- server: bullet bubble trails clipped to a volume
-//! waterleveler.ExplosionFixes()        -- server: explosives forced into water
-//! waterleveler.ExplosionsRedirected()  -- server: explosion events sent as the water explosion
-//! waterleveler.AttachFluid(physobj, nx, ny, nz, dist [, damping] [, options]) -- server: buoyancy
-//! waterleveler.DetachFluid(id)
-//! waterleveler.FluidCount()
-//! waterleveler.SetDebug(1)             -- log what the hooks answer near a volume
-//! waterleveler.TakeDebugLog()          -- ...and read (and empty) that log
-//! ```
-//!
-//! Water volumes work by swapping vtable slots of the engine's `IEngineTrace` object:
-//! slot 0 (`GetPointContents`) so points inside a box also report `CONTENTS_WATER`, and slot 4
-//! (`TraceRay`) so rays and hulls that enter a box are stopped at it like at a water brush
-//! (bullet splashes, ripples, explosions). No machine code is patched for those two.
-//!
-//! The water level overrides have three layers:
-//!   1. Engine hook (64-bit `server.dll` or Linux `server_srv.so` only): `CBaseEntity::SetWaterLevel`
-//!      is detoured, so the engine itself uses the override. That also keeps
-//!      networking and `GM:OnEntityWaterLevelChanged` consistent.
-//!   2. `Entity:WaterLevel()` is wrapped, so Lua always sees the override.
-//!   3. Every server tick the override is also written into the entity's
-//!      datamap via `Entity:SetSaveValue(key, level)`. This covers code paths
-//!      that write the byte directly instead of calling `SetWaterLevel`, and
-//!      is the only engine-side layer when the hook is not installed (its signature did
-//!      not match this game build).
-//!
-//! Overrides are dropped automatically when the entity is removed.
-//!
-//! The Lua C API is resolved at runtime from the already-loaded `lua_shared`
-//! library (dlsym / `GetProcAddress`), so there are no link-time dependencies.
+//! The Lua C API is resolved at runtime from the already-loaded `lua_shared` library, so there
+//! are no link-time dependencies.
 
 #![allow(clippy::missing_safety_doc)]
 // The unit tests need both modules (and Linux x86-64), so the test build of a one-feature
@@ -107,27 +61,6 @@ pub(crate) use shared::*;
 
 #[cfg(not(all(target_arch = "x86_64", any(target_os = "linux", windows))))]
 compile_error!("waterlevelercore supports x86-64 Windows and x86-64 Linux only");
-
-// ---------------------------------------------------------------------------
-// Engine hook: CBaseEntity::SetWaterLevel(int) (x86-64 only)
-// ---------------------------------------------------------------------------
-//
-// Layout facts below were read out of the 64-bit Windows server.dll:
-//   * SetWaterLevel(this = rcx, level = edx) is a non-virtual function with 18
-//     direct call sites; its first 15 bytes are three position-independent
-//     `mov [rsp+x], reg` instructions, so they can be relocated verbatim.
-//   * m_nWaterLevel is a byte at this+0x2ab.
-//   * The entity index is `*(i16*)(*(void**)(this + 0x30) + 6)` (m_pPev ->
-//     m_EdictIndex); this is exactly what the Lua binding Entity:EntIndex does.
-
-// ---------------------------------------------------------------------------
-// Client realm (gmcl_waterlevelercore)
-// ---------------------------------------------------------------------------
-//
-// Nothing about the water explosion is patched on the client: its effect finds the
-// surface itself with a MASK_WATER trace up from the blast point and picks the
-// underwater sound from that distance, so the client's hooked trace (see `shared/trace.rs`)
-// is all it needs.
 
 /// Set once the Lua API is loaded: `gmod13_close` must not touch it otherwise.
 static LUA_LOADED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);

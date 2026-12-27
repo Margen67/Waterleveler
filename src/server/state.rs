@@ -2,16 +2,11 @@
 // Copyright (C) 2026 Margen67
 
 use crate::*;
-use std::ffi::CString;
 use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
-use std::sync::Mutex;
 
 // ---------------------------------------------------------------------------
 // State
 // ---------------------------------------------------------------------------
-
-/// `None` = default key, `Some("")` = engine writes disabled.
-pub(crate) static SAVE_KEY: Mutex<Option<String>> = Mutex::new(None);
 
 /// The settings of a fluid controller (`fluidparams_t`) besides its surface plane.
 ///
@@ -53,8 +48,7 @@ const NO_OVERRIDE: u8 = u8::MAX;
 /// so the water-level hook (called for every entity) never takes a lock.
 static LEVELS: [AtomicU8; MAX_ENTITIES] = [const { AtomicU8::new(NO_OVERRIDE) }; MAX_ENTITIES];
 
-/// How many entities have an override, so the tick hook can skip scanning the table when
-/// there are none.
+/// How many entities have an override, so clearing them can stop early.
 pub(crate) static OVERRIDE_COUNT: AtomicUsize = AtomicUsize::new(0);
 
 fn slot(idx: i32) -> Option<&'static AtomicU8> {
@@ -93,27 +87,5 @@ pub(crate) fn override_clear() {
             break;
         }
         override_remove(idx as i32);
-    }
-}
-
-/// Every override, in entity order.
-pub(crate) fn override_entries() -> Vec<(i32, u8)> {
-    if OVERRIDE_COUNT.load(Ordering::Relaxed) == 0 {
-        return Vec::new();
-    }
-    (0..MAX_ENTITIES as i32)
-        .filter_map(|idx| override_get(idx).map(|level| (idx, level)))
-        .collect()
-}
-
-pub(crate) fn save_key() -> Option<CString> {
-    let key = SAVE_KEY
-        .lock_unpoisoned()
-        .clone()
-        .unwrap_or_else(|| DEFAULT_SAVE_KEY.to_string());
-    if key.is_empty() {
-        None
-    } else {
-        CString::new(key).ok()
     }
 }

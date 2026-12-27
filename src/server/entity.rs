@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Margen67
 
 use crate::*;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::Ordering;
 
 engine_abi_item! {
 /// The replacement for `CBaseEntity::SetWaterLevel`, in the engine's calling
@@ -24,76 +24,4 @@ pub(crate) unsafe fn hook_set_water_level(this: *mut c_void, level: c_int) {
         original(this, level);
     }
 }
-}
-
-/// Address of the `enginetrace` pointer variable referenced by
-/// The `enginetrace` variable that `UpdateWaterState` loads (`func` = start of that function).
-pub(crate) unsafe fn trace_global_from(
-    func: *const u8,
-) -> Result<*const *mut c_void, &'static str> {
-    unsafe {
-        let code = decode_match(func, UPDATE_WATER_STATE_SIG);
-        last_global(&code).map(|global| os::resolve_global(global) as *const *mut c_void)
-    }
-}
-
-pub(crate) static ENTITY_ARRAY_GLOBAL: AtomicUsize = AtomicUsize::new(0);
-
-/// Address of the global holding the entity array, if every match of the
-/// idiom agrees on it.
-pub(crate) unsafe fn entity_array_global(base: *const u8) -> Result<usize, &'static str> {
-    unsafe {
-        let all = scan_sig_all(base, ENTITY_ARRAY_SIG)?;
-        let mut global = 0usize;
-        for at in all {
-            let g = only_global(&decode_match(at, ENTITY_ARRAY_SIG))?;
-            if global != 0 && global != g {
-                return Err("entity array idiom resolves to different globals");
-            }
-            global = g;
-        }
-        if global == 0 {
-            return Err("entity array idiom not found");
-        }
-        Ok(os::resolve_global(global))
-    }
-}
-
-// The entity layout of the running game build. It differs between builds (the dev branch's
-// server has everything 8 bytes further on than the default branch's), so both platforms
-// read it from the signature matches (`learn_*`); until then, the platform's constants
-// are used.
-pub(crate) static WATER_LEVEL_OFFSET: AtomicUsize = AtomicUsize::new(ENTITY_WATER_LEVEL_OFFSET);
-
-pub(crate) static ORIGIN_OFFSET: AtomicUsize = AtomicUsize::new(ENTITY_ORIGIN_OFFSET);
-
-pub(crate) static EFLAGS_OFFSET: AtomicUsize = AtomicUsize::new(ENTITY_EFLAGS_OFFSET);
-
-pub(crate) static EVENT_SLOT: AtomicUsize = AtomicUsize::new(ENTITY_EVENT_SLOT);
-
-/// `m_vecAbsOrigin` is this far after `m_nWaterLevel` in `CBaseEntity` (0x2ab -> 0x33c in the
-/// default Windows build, 0x2d3 -> 0x364 in the x86-64 branch's Linux build, 0x2db -> 0x36c in
-/// the dev branch's).
-pub(crate) const ORIGIN_AFTER_WATER_LEVEL: usize = 0x91;
-
-/// Raises `this`'s water level to 2 if its origin is in a volume.
-pub(crate) unsafe fn raise_water_level_in_volume(this: *mut u8) {
-    unsafe {
-        if this.is_null() {
-            return;
-        }
-        let p = read_vec3(
-            this.add(ORIGIN_OFFSET.load(Ordering::Relaxed))
-                .cast::<f32>(),
-        );
-        // try_lock: never wait (the original calls back into the contents hook).
-        let inside = snapshot_with(|v| v.may_contain(p), |v| v.contains(p)).unwrap_or(false);
-        if inside {
-            let level = this.add(WATER_LEVEL_OFFSET.load(Ordering::Relaxed));
-            if level.read() < 2 {
-                level.write(2);
-                bump(&EXPLOSION_FIXES);
-            }
-        }
-    }
 }

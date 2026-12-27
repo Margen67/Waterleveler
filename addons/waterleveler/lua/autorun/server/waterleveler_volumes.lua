@@ -13,6 +13,9 @@ util.AddNetworkString("wl_volumes");
 ---@field WLVolumeId integer
 ---@field WLFluidOptions table
 ---@field WLFluid integer
+---@field WLRest Vector -- where a parented volume's entity was made
+---@field WLPlane number[] -- the surface plane the fluid was last attached with
+---@field WLAttachedAt number?
 ---@field CHUNK_OFFSET Vector? -- set by the Infinite Map addon
 -- Buoyancy. Creates the same kind of engine object a map's
 -- water brush uses: a static physics box with the liquid's material that
@@ -58,6 +61,8 @@ do
         local id, err = waterleveler.AttachFluid(phys, surface[1], surface[2], surface[3], top, self.WLFluidOptions);
         if not id then return print("[waterleveler] AttachFluid failed: " .. tostring(err)); end
         self.WLFluid = id;
+        -- Kept as made: a parented volume's surface is worked out from it.
+        self.WLSurface, self.WLPlane = surface, surface;
         -- Rays (crowbar, bullets, the use key) must pass through: the water
         -- is not a solid thing. The fluid controller lives on the physics
         -- object and keeps working.
@@ -101,7 +106,7 @@ hook.Add("CanProperty", "wl_fluid_lock", function(_, _, ent) if isFluid(ent) the
 hook.Add("EntityTakeDamage", "wl_fluid_lock", function(ent) if isFluid(ent) then return true; end end);
 local boxes = {}; -- id -> { mins = Vector, maxs = Vector }
 -- The clients get the volumes as a few small messages: a reset, then batches of volumes to add
--- (a new volume is a batch of one), and the id of a removed volume. Nothing is resent when one
+-- (a new volume is a batch of one), and the ids of removed volumes. Nothing is resent when one
 -- volume changes, and a message never gets near the net size limit.
 local modeReset, modeAdd, modeRemove = 0, 1, 2;
 local batchSize = 128;
@@ -127,6 +132,18 @@ local function writeBox(id, b)
     net.WriteBool(b.solid);
     net.WriteBool(b.outline);
     net.WriteBool(b.tool);
+    net.WriteBool(b.inverse ~= nil);
+    if b.inverse then
+        -- The entity followed, and where it was when the volume was made.
+        net.WriteUInt(b.parentIndex, 16);
+        net.WriteFloat(b.pos0.x);
+        net.WriteFloat(b.pos0.y);
+        net.WriteFloat(b.pos0.z);
+        net.WriteFloat(b.ang0.p);
+        net.WriteFloat(b.ang0.y);
+        net.WriteFloat(b.ang0.r);
+    end
+
     net.WriteInt(b.chunk.x, 32);
     net.WriteInt(b.chunk.y, 32);
     net.WriteInt(b.chunk.z, 32);
@@ -198,15 +215,147 @@ local function sync(ply)
     sendAdded(ids, ply);
 end
 
---- Removes a volume (by id) from the module and the clients. Used when its entity goes.
-function WLWater.RemoveBox(id)
-    if not boxes[id] then return; end
-    waterleveler.RemoveVolume(id);
-    boxes[id] = nil;
+local parented = {}; -- id -> record, for the volumes that follow an entity
+-- An entity is not floated by the water it carries: that would lift it forever.
+local function setBuoyancy(ent, on)
+    for i = 0, ent:GetPhysicsObjectCount() - 1 do
+        local phys = ent:GetPhysicsObjectNum(i);
+        if IsValid(phys) then
+            if on then
+                phys:SetMaterial(phys:GetMaterial()); -- the material's own ratio again
+            else
+                phys:SetBuoyancyRatio(0);
+            end
+        end
+    end
+end
+
+local function unparent(id, b)
+    parented[id] = nil;
+    local parent = b.parent;
+    if not IsValid(parent) then return; end
+    parent:RemoveCallOnRemove("wl_volume_" .. id);
+    for _, other in pairs(parented) do
+        if other.parent == parent and other.floats then return; end
+    end
+
+    if b.floats then setBuoyancy(parent, true); end
+end
+
+-- Removals are gathered and done together: each change to the volumes rebuilds the engine's
+-- brushes, so an undo or cleanup of many would otherwise do that once per volume, in both realms.
+local pending = {};
+local function flushRemoved()
+    local ids = pending;
+    pending = {};
+    waterleveler.BeginBatch();
+    for _, id in ipairs(ids) do
+        waterleveler.RemoveVolume(id);
+    end
+
+    waterleveler.EndBatch();
     net.Start("wl_volumes");
     net.WriteUInt(modeRemove, 2);
-    net.WriteUInt(id, 32);
+    net.WriteUInt(#ids, 16);
+    for _, id in ipairs(ids) do
+        net.WriteUInt(id, 32);
+    end
+
     net.Broadcast();
+end
+
+--- Removes a volume (by id) from the module and the clients, at the end of this tick. Used when
+--- its entity goes.
+function WLWater.RemoveBox(id)
+    local b = boxes[id];
+    if not b then return; end
+    boxes[id] = nil;
+    unparent(id, b);
+    if #pending == 0 then timer.Simple(0, flushRemoved); end
+    pending[#pending + 1] = id;
+end
+
+-- A parented volume's entity (and with it the fluid) goes where the volume does. The fluid's
+-- surface plane is fixed when it is attached, so it is attached again when the plane has changed
+-- enough, at most four times a second.
+local function moveFluid(e, b)
+    local m = b.matrix;
+    local at = m * e.WLRest + b.shift;
+    local ang = m:GetAngles();
+    e:SetPos(at);
+    e:SetAngles(ang);
+    local phys = e:GetPhysicsObject();
+    if IsValid(phys) then
+        phys:SetPos(at);
+        phys:SetAngles(ang);
+    end
+end
+
+local function refloat(e, b, now)
+    local s = e.WLSurface;
+    if not e.WLFluid or not s or now - (e.WLAttachedAt or 0) < 0.25 then return; end
+    local m, old = b.matrix, e.WLPlane;
+    local origin = m:GetTranslation();
+    local n = m * Vector(s[1], s[2], s[3]) - origin;
+    local d = s[4] + n:Dot(origin);
+    if n.x * old[1] + n.y * old[2] + n.z * old[3] > 0.9994 and math.abs(d - old[4]) < 1 then return; end
+    local phys = e:GetPhysicsObject();
+    if not IsValid(phys) then return; end
+    waterleveler.DetachFluid(e.WLFluid);
+    e.WLFluid = waterleveler.AttachFluid(phys, n.x, n.y, n.z, d, e.WLFluidOptions);
+    e.WLPlane, e.WLAttachedAt = {n.x, n.y, n.z, d}, now;
+end
+
+hook.Add("Tick", "wl_volumes_follow", function()
+    if not next(parented) then return; end
+    local now, batching = CurTime(), false;
+    for id, b in pairs(parented) do
+        local e, parent = b.handle, b.parent;
+        if IsValid(e) and IsValid(parent) then
+            local m = WLWater.Follow(b, parent);
+            if m then
+                if not batching then
+                    batching = true;
+                    waterleveler.BeginBatch();
+                end
+
+                waterleveler.MoveVolume(id, WLWater.MatrixRows(m));
+                moveFluid(e, b);
+                for _, extra in ipairs(e.WLExtras or {}) do
+                    if IsValid(extra) then moveFluid(extra, b); end
+                end
+            end
+
+            if b.matrix then
+                refloat(e, b, now);
+                for _, extra in ipairs(e.WLExtras or {}) do
+                    if IsValid(extra) then refloat(extra, b, now); end
+                end
+            end
+        end
+    end
+
+    if batching then waterleveler.EndBatch(); end
+end);
+
+-- Ties a new volume (its record and its entities) to opts.parent.
+local function parentVolume(id, b, e, parent)
+    b.parent, b.parentIndex, b.handle = parent, parent:EntIndex(), e;
+    b.pos0, b.ang0 = WLWater.ParentPose(parent);
+    WLWater.Attach(b, b.pos0, b.ang0);
+    local function rest(f)
+        f.WLRest = (f.InfMap_GetPos or f.GetPos)(f);
+    end
+
+    rest(e);
+    for _, extra in ipairs(e.WLExtras or {}) do
+        rest(extra);
+    end
+
+    parented[id] = b;
+    parent:CallOnRemove("wl_volume_" .. id, function() if IsValid(e) then e:Remove(); end end);
+    b.floats = e.WLFluidOptions ~= nil;
+    if b.floats then setBuoyancy(parent, false); end
 end
 
 -- Debug: let the tool remove volumes that other Lua created too (replicated: the tool's
@@ -220,7 +369,8 @@ function WLWater.RemoveInBox(mins, maxs)
         local b = boxes[e.WLVolumeId];
         if b and (b.tool or removeAny:GetBool()) then
             -- The box is global; a volume's own is relative to its chunk.
-            local lo, hi = b.mins + b.shift, b.maxs + b.shift;
+            local lo, hi = WLWater.Bounds(b);
+            lo, hi = lo + b.shift, hi + b.shift;
             if lo.x <= maxs.x and hi.x >= mins.x and lo.y <= maxs.y and hi.y >= mins.y and lo.z <= maxs.z and hi.z >= mins.z then
                 e:Remove(); -- OnRemove removes the volume
                 removed = removed + 1;
@@ -322,6 +472,7 @@ local function finish(ply, id, box, opts)
         extra:Spawn();
     end
 
+    if IsValid(opts.parent) then parentVolume(id, box, e, opts.parent); end
     sendAdded({id});
     if IsValid(ply) then
         local size = maxs - mins;
@@ -349,6 +500,7 @@ end
 ---   outlineColor  the liquid's colour, opaque (a Color)
 ---   fluidOptions  {} (the options of waterleveler.AttachFluid: damping 0.01, torque 0,
 ---                 viscosity 0, aerodynamics false, no current; `contents` follows liquid)
+---   parent        nil (an entity: the volume moves and turns with it, and goes when it does)
 --- mins and maxs may be any two opposite corners.
 --- Returns the volume id, or nil, err.
 function WLWater.Spawn(ply, mins, maxs, opts)
@@ -459,9 +611,7 @@ local allowed = WLWater.Allowed;
 --- Prints the server's status, and asks the caller's client to print its own.
 local function printStatus(caller)
     print("[waterleveler] " .. waterleveler.HookStatus());
-    print(("[waterleveler] contents hook: %s | volumes: %d | point queries answered with water: %d | traces stopped at the surface: %d | bubble trails clipped: %d | explosives forced into water: %d | engine brushes: %d"):format(waterleveler.IsContentsHooked(), waterleveler.VolumeCount(), waterleveler.ContentsHits(), waterleveler.TraceHits(), waterleveler.BubbleClips(), waterleveler.ExplosionFixes(), waterleveler.BrushCount()));
-    print(("[waterleveler] explosion events sent as the water explosion: %d"):format(waterleveler.ExplosionsRedirected()));
-    print(("[waterleveler] fluid controllers: %d"):format(waterleveler.FluidCount()));
+    print(("[waterleveler] volumes: %d | engine brushes: %d | bubble trails clipped: %d | fluid controllers: %d"):format(waterleveler.VolumeCount(), waterleveler.BrushCount(), waterleveler.BubbleClips(), waterleveler.FluidCount()));
     local ply = resolve(caller);
     if IsValid(ply) then
         local p = ply:GetPos();
@@ -470,44 +620,6 @@ local function printStatus(caller)
 end
 
 concommand.Add("waterleveler_status", printStatus);
-concommand.Add("waterleveler_debug", function(caller, _, args)
-    local ply = resolve(caller);
-    if IsValid(ply) and not ply:IsSuperAdmin() then return; end
-    -- No argument toggles; 0 and 1 set it.
-    local on;
-    if args[1] == nil then
-        on = not timer.Exists("wl_debug");
-    else
-        on = args[1] ~= "0";
-    end
-
-    -- The status, from both realms, before the log starts and after it ends.
-    local function status()
-        printStatus(caller);
-        if IsValid(ply) then ply:ConCommand("waterleveler_client_status"); end
-    end
-
-    if on then
-        status();
-        waterleveler.SetDebug(1);
-        if IsValid(ply) then ply:ConCommand("waterleveler_client_debug 1"); end
-        timer.Create("wl_debug", 0.25, 0, function()
-            local lines = waterleveler.TakeDebugLog();
-            if lines ~= "" then print(lines); end
-        end);
-
-        print("[waterleveler] debug log on: every water trace near a volume, every small hull trace (shotgun pellets) and every point just outside one is printed (waterleveler_debug again, or waterleveler_debug 0, stops it)");
-    else
-        waterleveler.SetDebug(0);
-        if IsValid(ply) then ply:ConCommand("waterleveler_client_debug 0"); end
-        timer.Remove("wl_debug");
-        local lines = waterleveler.TakeDebugLog();
-        if lines ~= "" then print(lines); end
-        print("[waterleveler] debug log off");
-        status();
-    end
-end);
-
 concommand.Add("waterleveler_probe", function(caller)
     local ply = resolve(caller);
     if not IsValid(ply) then return; end
@@ -518,9 +630,10 @@ concommand.Add("waterleveler_probe", function(caller)
     local best, bestDistance;
     for _, b in pairs(boxes) do
         local eyes = points[3][2];
-        local dx = math.max(b.mins.x - eyes.x, 0, eyes.x - b.maxs.x);
-        local dy = math.max(b.mins.y - eyes.y, 0, eyes.y - b.maxs.y);
-        local dz = math.max(b.mins.z - eyes.z, 0, eyes.z - b.maxs.z);
+        local lo, hi = WLWater.Bounds(b);
+        local dx = math.max(lo.x - eyes.x, 0, eyes.x - hi.x);
+        local dy = math.max(lo.y - eyes.y, 0, eyes.y - hi.y);
+        local dz = math.max(lo.z - eyes.z, 0, eyes.z - hi.z);
         local distance = dx * dx + dy * dy + dz * dz;
         if not bestDistance or distance < bestDistance then best, bestDistance = b, distance; end
     end
@@ -531,10 +644,11 @@ concommand.Add("waterleveler_probe", function(caller)
         return;
     end
 
-    print(("[waterleveler] nearest volume: mins %s, maxs %s (surface z = %.2f)"):format(best.mins, best.maxs, best.maxs.z));
+    local lo, hi = WLWater.Bounds(best);
+    print(("[waterleveler] nearest volume: mins %s, maxs %s (surface z = %.2f)"):format(lo, hi, hi.z));
     for _, point in ipairs(points) do
         local p = point[2];
-        print(("[waterleveler]   %-5s z = %.2f, %.2f below the surface, inside a volume (module): %s, inside this box (script): %s"):format(point[1], p.z, best.maxs.z - p.z, waterleveler.PointInVolume(p.x, p.y, p.z), p:WithinAABox(best.mins, best.maxs)));
+        print(("[waterleveler]   %-5s z = %.2f, %.2f below the surface, inside a volume (module): %s, inside this box (script): %s"):format(point[1], p.z, hi.z - p.z, waterleveler.PointInVolume(p.x, p.y, p.z), p:WithinAABox(lo, hi)));
     end
 end);
 
@@ -622,14 +736,14 @@ concommand.Add("waterleveler_explode", function(caller)
     e:Spawn();
     e:Fire("Explode", "");
     e:Fire("Kill", "", 1);
-    print(("[waterleveler] env_explosion at %s, inside a volume: %s, redirected so far: %d"):format(pos, waterleveler.PointInVolume(pos.x, pos.y, pos.z), waterleveler.ExplosionsRedirected()));
+    print(("[waterleveler] env_explosion at %s, inside a volume: %s"):format(pos, waterleveler.PointInVolume(pos.x, pos.y, pos.z)));
 end);
 
 -- "Clean up everything" (game.CleanUpMap) removes the fluid entities; the volumes
 -- themselves live in the module and the script, so they go too.
 hook.Add("PostCleanupMap", "wl_volumes_cleanup", function()
     waterleveler.ClearVolumes();
-    boxes = {};
+    boxes, parented, pending = {}, {}, {};
     sync();
 end);
 

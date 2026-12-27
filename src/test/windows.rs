@@ -90,16 +90,3 @@ pub(crate) unsafe fn rwx(len: usize) -> *mut u8 {
         p.cast::<u8>()
     }
 }
-
-// Same signature as the Windows implementation it stands in for.
-#[allow(clippy::unnecessary_wraps)]
-pub(crate) const fn t_writable(_: *mut u8, _: usize) -> Option<u32> {
-    Some(0)
-}
-
-pub(crate) const fn t_restore(_: *mut u8, _: usize, _: u32) {}
-
-pub(crate) const TEST_PLATFORM: Platform = Platform {
-    make_writable: t_writable,
-    restore_protect: t_restore,
-};

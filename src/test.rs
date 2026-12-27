@@ -9,14 +9,14 @@ mod brush;
 mod bubble;
 mod collision;
 mod decode;
-mod explosion;
 mod fluid;
 mod hull;
-mod layout;
 mod linux;
 mod signatures;
-mod trace;
 mod windows;
+
+/// Tests that touch the shared VOLUMES / hook statics must not interleave.
+pub(crate) static TEST_LOCK: Mutex<()> = Mutex::new(());
 
 /// A volume of the given contents.
 pub(crate) const fn vol(id: u32, min: [f32; 3], max: [f32; 3], contents: Contents) -> Volume {
@@ -26,6 +26,7 @@ pub(crate) const fn vol(id: u32, min: [f32; 3], max: [f32; 3], contents: Content
         max,
         contents,
         hull: None,
+        rest: None,
     }
 }
 
@@ -35,6 +36,4 @@ pub(crate) const fn water(id: u32, min: [f32; 3], max: [f32; 3]) -> Volume {
 }
 
 pub(crate) use linux::*;
-pub(crate) use signatures::*;
-pub(crate) use trace::*;
 pub(crate) use windows::*;

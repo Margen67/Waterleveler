@@ -69,6 +69,12 @@ pub(crate) unsafe fn destroy_fluid(env: *mut c_void, fluid: *mut c_void) {
     }
 }
 
+// The entity layout differs between game builds, so both platforms read it from the
+// `FluidEndTouch` match (`learn_fluid_layout`); until then, the constants are used.
+pub(crate) static EFLAGS_OFFSET: AtomicUsize = AtomicUsize::new(ENTITY_EFLAGS_OFFSET);
+
+pub(crate) static EVENT_SLOT: AtomicUsize = AtomicUsize::new(ENTITY_EVENT_SLOT);
+
 pub(crate) static FLUID_END_TOUCH_TRAMPOLINE: AtomicUsize = AtomicUsize::new(0);
 
 bitflags::bitflags! {

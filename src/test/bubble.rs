@@ -102,7 +102,8 @@ pub(crate) fn bubble_hook_clips_count_and_releases_the_lock() {
         BUBBLE_TRAMPOLINE.store(fake_bubble_trail as *const () as usize, Ordering::SeqCst);
         BUBBLE_CALLS.lock().unwrap().clear();
         let clips = BUBBLE_CLIPS.load(Ordering::Relaxed);
-        volumes().set(vec![water(1, [0.0; 3], [128.0; 3])]);
+        volumes().clear();
+        volumes().push(water(1, [0.0; 3], [128.0; 3]));
 
         let from = [64.0f32, 64.0, 64.0];
         let to = [1064.0f32, 64.0, 64.0];
@@ -143,4 +144,14 @@ pub(crate) fn bubble_hook_clips_count_and_releases_the_lock() {
 
         volumes().clear();
     }
+}
+
+#[test]
+pub(crate) fn read_vec3_needs_no_alignment() {
+    let mut buf = [0u8; 16];
+    for (i, v) in [1.5f32, -2.5, 3.5].into_iter().enumerate() {
+        buf[1 + i * 4..5 + i * 4].copy_from_slice(&v.to_le_bytes());
+    }
+    let v = unsafe { read_vec3(buf.as_ptr().add(1).cast::<f32>()) };
+    assert_eq!(v, [1.5, -2.5, 3.5]);
 }

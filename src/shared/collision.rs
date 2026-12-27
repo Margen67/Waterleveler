@@ -306,17 +306,22 @@ pub(crate) unsafe fn add_brushes(
     let old_list = unsafe { d.leaf_brushes.as_slice() };
     let first_brush = d.brushes.count as usize;
     let fit = |count: usize| lay_out(old_leafs, old_list, &in_leaf, first_brush + count);
-    let mut laid = fit(0)?.ok_or("the map's leaf brushes do not fit")?;
-    let (mut fitting, mut over) = (0, shapes.len() + 1);
-    while fitting + 1 < over {
-        let middle = usize::midpoint(fitting, over);
-        match fit(middle)? {
-            Some(found) => (fitting, laid) = (middle, found),
-            None => over = middle,
+    // Nearly always they all fit, so that is tried first.
+    let (fitting, (list, moved)) = if let Some(laid) = fit(shapes.len())? {
+        (shapes.len(), laid)
+    } else {
+        let mut laid = fit(0)?.ok_or("the map's leaf brushes do not fit")?;
+        let (mut fitting, mut over) = (0, shapes.len());
+        while fitting + 1 < over {
+            let middle = usize::midpoint(fitting, over);
+            match fit(middle)? {
+                Some(found) => (fitting, laid) = (middle, found),
+                None => over = middle,
+            }
         }
-    }
+        (fitting, laid)
+    };
     shapes.truncate(fitting);
-    let (list, moved) = laid;
 
     let mut planes: Vec<Plane> = shapes
         .iter()

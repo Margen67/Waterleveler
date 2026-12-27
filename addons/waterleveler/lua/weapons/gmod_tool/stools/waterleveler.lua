@@ -3,6 +3,8 @@
 -- Water Volume tool (Tools tab > Construction).
 --   Left click: create a water volume where you are looking. It rests against the
 --               surface you aim at and can be moved along each axis with Offset.
+--   Right click: the same, parented to the entity you are looking at: the water moves and
+--               turns with it.
 --   Reload:     remove the water volumes that touch the preview.
 -- Needs the waterleveler addon's autorun script (WLWater) and the binary module.
 cleanup.Register("waterleveler");
@@ -132,6 +134,7 @@ if CLIENT then
     language.Add("tool.waterleveler.name", "Water Volume");
     language.Add("tool.waterleveler.desc", "Create a water volume that behaves like real water");
     language.Add("tool.waterleveler.left", "Create a water volume");
+    language.Add("tool.waterleveler.right", "Create a water volume parented to the entity you are looking at");
     language.Add("tool.waterleveler.reload", "Remove the water volumes that touch the preview");
     language.Add("Undone_Water Volume", "Undone Water Volume");
     language.Add("Cleanup_waterleveler", "Water volumes");
@@ -141,6 +144,9 @@ end
 TOOL.Information = {
     {
         name = "left"
+    },
+    {
+        name = "right"
     },
     {
         name = "reload"
@@ -177,10 +183,9 @@ function TOOL:Reload(trace)
     return WLWater.RemoveInBox(mins, maxs) > 0;
 end
 
-function TOOL:LeftClick(trace)
-    if not trace.Hit then return false; end
-    if CLIENT then return true; end
-    local ply = self:GetOwner();
+---@param parent Entity? the entity the new volume follows
+local function create(tool, trace, parent)
+    local ply = tool:GetOwner();
     if not WLWater or not WLWater.Spawn then
         ply:ChatPrint("[waterleveler] the water module is not loaded");
         return false;
@@ -192,31 +197,32 @@ function TOOL:LeftClick(trace)
     end
 
     local function get(name)
-        return self:GetClientNumber(name);
+        return tool:GetClientNumber(name);
     end
 
     local size = readSize(get);
     local mins, maxs = WLWater.Placement(trace, size, readOffset(get, size));
-    local localPoints, _, _, _, _, _, localHulls = readShape(self:GetClientInfo("shape"), size, get("pitch"), get("yaw"), get("roll"));
-    local material = self:GetClientInfo("material");
+    local localPoints, _, _, _, _, _, localHulls = readShape(tool:GetClientInfo("shape"), size, get("pitch"), get("yaw"), get("roll"));
+    local material = tool:GetClientInfo("material");
     local solid = isSolid(material);
     local opts = {
         tool = true,
-        liquid = self:GetClientInfo("liquid"), -- the spawn functions normalize it
-        fluid = self:GetClientNumber("fluid", 1) ~= 0,
+        parent = parent,
+        liquid = tool:GetClientInfo("liquid"), -- the spawn functions normalize it
+        fluid = tool:GetClientNumber("fluid", 1) ~= 0,
         fluidOptions = {
-            damping = math.Clamp(self:GetClientNumber("fluid_damping", 0.01), -maxFluid, maxFluid),
-            torque = math.Clamp(self:GetClientNumber("fluid_torque"), -maxFluid, maxFluid),
-            viscosity = math.Clamp(self:GetClientNumber("fluid_viscosity"), -maxFluid, maxFluid),
-            aerodynamics = self:GetClientNumber("fluid_aero") ~= 0,
-            currentx = math.Clamp(self:GetClientNumber("fluid_current_x"), -maxCurrent, maxCurrent),
-            currenty = math.Clamp(self:GetClientNumber("fluid_current_y"), -maxCurrent, maxCurrent),
-            currentz = math.Clamp(self:GetClientNumber("fluid_current_z"), -maxCurrent, maxCurrent),
+            damping = math.Clamp(tool:GetClientNumber("fluid_damping", 0.01), -maxFluid, maxFluid),
+            torque = math.Clamp(tool:GetClientNumber("fluid_torque"), -maxFluid, maxFluid),
+            viscosity = math.Clamp(tool:GetClientNumber("fluid_viscosity"), -maxFluid, maxFluid),
+            aerodynamics = tool:GetClientNumber("fluid_aero") ~= 0,
+            currentx = math.Clamp(tool:GetClientNumber("fluid_current_x"), -maxCurrent, maxCurrent),
+            currenty = math.Clamp(tool:GetClientNumber("fluid_current_y"), -maxCurrent, maxCurrent),
+            currentz = math.Clamp(tool:GetClientNumber("fluid_current_z"), -maxCurrent, maxCurrent),
         },
         material = solid and "" or material,
         solid = solid,
         color = readColor(get, "color"),
-        outline = self:GetClientNumber("outline") ~= 0,
+        outline = tool:GetClientNumber("outline") ~= 0,
         outlineColor = readColor(get, "outline"),
     };
 
@@ -250,6 +256,19 @@ function TOOL:LeftClick(trace)
         return false;
     end
     return true;
+end
+
+function TOOL:LeftClick(trace)
+    if not trace.Hit then return false; end
+    if CLIENT then return true; end
+    return create(self, trace);
+end
+
+function TOOL:RightClick(trace)
+    local ent = trace.Entity;
+    if not trace.Hit or ent == nil or not IsValid(ent) then return false; end
+    if CLIENT then return true; end
+    return create(self, trace, ent);
 end
 
 if CLIENT then
