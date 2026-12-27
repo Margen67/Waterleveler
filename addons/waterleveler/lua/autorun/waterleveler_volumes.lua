@@ -113,7 +113,6 @@ end
 
 ---@class Entity
 ---@field InfMap_GetPos (fun(self: Entity): Vector)? -- the engine's GetPos, under Infinite Map
-
 -- A volume parented to an entity keeps the shape it was made with (mins, maxs, hulls) and is
 -- moved as a whole: each realm follows the entity and hands its module the matrix.
 local function frame(pos, ang)
