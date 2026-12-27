@@ -228,7 +228,6 @@ pub(crate) mod lin {
 
     /// Load address of the engine (`engine_srv.so` on a dedicated server, `engine.so`, or the
     /// game client's `engine_client.so`).
-    #[cfg(feature = "server")]
     pub(crate) unsafe fn engine_base() -> *const u8 {
         unsafe {
             loaded_module(&[b"/engine_srv.so", b"/engine.so", b"/engine_client.so"])

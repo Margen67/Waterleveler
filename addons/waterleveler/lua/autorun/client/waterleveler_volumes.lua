@@ -128,7 +128,11 @@ net.Receive("wl_volumes", function()
 
         drawDirty = true;
         boxes, byId = {}, {};
-        if waterlevelercore then waterlevelercore.ClearVolumes(); end
+        local ownBrushes = net.ReadBool();
+        if waterlevelercore then
+            waterlevelercore.ClearVolumes();
+            waterlevelercore.SetBrushes(ownBrushes);
+        end
     elseif mode == modeAdd then
         -- The module rebuilds its index once for the whole message, not once per volume.
         if waterlevelercore then waterlevelercore.BeginBatch(); end
@@ -1390,7 +1394,7 @@ concommand.Add("waterleveler_client_status", function()
     if not waterlevelercore then return print("[waterleveler] client module not loaded (gmcl_waterlevelercore missing or failed): the client's water queries do not see volumes"); end
     print("[waterleveler] " .. waterlevelercore.HookStatus());
     local hits, calls = waterlevelercore.ContentsHits();
-    print(("[waterleveler] contents hook: %s | volumes: %d (script knows %d) | point queries answered with water: %d of %d seen | traces stopped at the surface: %d"):format(waterlevelercore.IsContentsHooked(), waterlevelercore.VolumeCount(), #boxes, hits, calls or 0, waterlevelercore.TraceHits()));
+    print(("[waterleveler] contents hook: %s | volumes: %d (script knows %d) | point queries answered with water: %d of %d seen | traces stopped at the surface: %d | engine brushes: %d"):format(waterlevelercore.IsContentsHooked(), waterlevelercore.VolumeCount(), #boxes, hits, calls or 0, waterlevelercore.TraceHits(), waterlevelercore.BrushCount()));
     for i, b in ipairs(boxes) do
         print(("[waterleveler] volume #%d %s .. %s (%s) depth %.0f"):format(i, b.mins, b.maxs, b.liquid, b.maxs.z - b.mins.z));
     end

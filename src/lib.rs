@@ -27,6 +27,7 @@
 //! waterleveler.ClearVolumes()
 //! waterleveler.VolumeCount()
 //! waterleveler.PointInVolume(x, y, z)  -- pure lookup
+//! waterleveler.BrushCount()            -- volume brushes in the engine's collision data
 //! waterleveler.IsContentsHooked()
 //! waterleveler.ContentsHits()          -- engine point queries answered with water
 //! waterleveler.TraceHits()             -- traces rewritten as water-surface hits

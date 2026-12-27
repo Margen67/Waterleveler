@@ -496,6 +496,7 @@ impl Drop for VolumesGuard {
             // Runs before the mutex is released, so copies are published in edit order.
             let copy = (!self.guard.is_empty()).then(|| Arc::new((*self.guard).clone()));
             SNAPSHOT.store(copy);
+            crate::shared::engine_brushes::sync(&self.guard);
         }
     }
 }

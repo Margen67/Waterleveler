@@ -253,7 +253,10 @@ The aim is to add each volume to the engine's collision BSP as a `CONTENTS_WATER
 - Decided: side splashes are not worth a hook, so the brush version drops them, and with them the point handling for shots through a side (see Bullet splashes). The client module stays, to add brushes on a dedicated server's clients, and the fleck patch must stay.
 - Verified on Windows and Linux (dev and x86-64 branches, the game and `srcds`): singleplayer, listen and multiplayer behave as expected. A listen server's host shares the server's collision data; other clients do not have the brush, so they mispredict until the client module adds it too.
 - Done (Linux server, verified in game): `AddBrush` finds the data in the dev branch's `engine_srv.so` and the x86-64 branch's `engine.so`. The layout is the Windows one in both. With `ENGINE_SO_X64` and `ENGINE_SO_X86_64` set, a test runs each engine's `CM_HeadnodeContents` over an added box. The x86-64 branch's Windows `engine.dll` matches the existing signature, and its `CM_PointContents` finds an added box.
-- Later, now that the box shows this is viable: the client, several brushes at once, then removing the hooks.
+- Done, not yet tried in game: both modules make their own volume list into brushes (`shared/engine_brushes.rs`), rebuilt on every change, so hull, group, slime and dormant volumes follow it. The test box (`AddBrush`) is gone. The reset message tells a client whether to add brushes (`SetBrushes`): a listen server's host must not, as it shares the server's collision data.
+- The two trace hooks (`GetPointContents`, `TraceRay`) are now installed only when the engine's collision data is not found. Explosion, bubble trail and fluid hooks are unchanged.
+- To check: that a dedicated server's client survives disconnecting and changing maps (its module must restore the engine's arrays before the engine frees them), shotgun pellets, and many volumes at once.
+- Later: delete the fallback hooks, and move volumes without a rebuild of everything.
 
 ### Collision data in the Windows x64 `engine.dll`
 

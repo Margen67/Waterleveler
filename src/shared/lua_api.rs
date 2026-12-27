@@ -589,6 +589,15 @@ pub(crate) unsafe fn l_point_in_volume(l: State) -> i32 {
     }
 }
 
+/// `waterleveler.BrushCount()` - how many volume brushes are in the engine's collision data
+#[gmod::lua_function]
+pub(crate) unsafe fn l_brush_count(l: State) -> i32 {
+    unsafe {
+        l.push_number(engine_brushes::count() as f64);
+        1
+    }
+}
+
 /// `waterleveler.IsContentsHooked()`
 #[gmod::lua_function]
 pub(crate) unsafe fn l_is_contents_hooked(l: State) -> i32 {

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 Margen67
 
+use crate::shared::engine_brushes;
 use crate::*;
 use gmod::lua::{State, LUA_MULTRET, LUA_TNIL, LUA_TNUMBER, LUA_TTABLE, LUA_TUSERDATA};
 use std::ffi::{c_void, CStr};
@@ -442,8 +443,7 @@ pub(crate) unsafe fn open_server(l: State) -> i32 {
         set_fn(l, t, c"IsHooked", l_is_hooked);
         set_fn(l, t, c"HookStatus", l_hook_status);
         set_fn(l, t, c"HookHits", l_hook_hits);
-        set_fn(l, t, c"AddBrush", l_add_brush);
-        set_fn(l, t, c"RemoveBrush", l_remove_brush);
+        set_fn(l, t, c"BrushCount", l_brush_count);
         l.set_global(c"waterlevelercore".as_ptr()); // pops the table
 
         // Entity metatable: methods + Entity:WaterLevel wrapper.
@@ -473,6 +473,9 @@ pub(crate) unsafe fn open_server(l: State) -> i32 {
 
         // Engine hook (best effort; the Lua layers work without it).
         let water_level = hook_state::install();
+        // The server's volumes are brushes whenever the engine's data is found.
+        let brushes = engine_brushes::open();
+        engine_brushes::enable(brushes.is_ok());
         let contents = hook_state::install_contents();
         // Errors and warnings always print; the all-good status only with `developer` above 0.
         // It is always available from `waterleveler_status`.
@@ -486,7 +489,12 @@ pub(crate) unsafe fn open_server(l: State) -> i32 {
             Ok(report) => Report::success("; water volumes active via ").join(&report),
             Err(why) => Report::error(format!("; water volumes inactive: {why}")),
         };
-        let report = water_level.join(&contents);
+        let mut report = water_level.join(&contents);
+        if let Err(why) = brushes {
+            report = report.join(&Report::warning(format!(
+                " (volumes are not engine brushes: {why})"
+            )));
+        }
         let status = report.text;
         log(l, report.level, &format!("[waterleveler] {status}"));
         *HOOK_STATUS.lock_unpoisoned() = status;
@@ -507,7 +515,7 @@ pub(crate) unsafe fn close_server(l: State) -> i32 {
         hook_state::uninstall_contents();
         override_clear();
         volumes().clear();
-        remove_test_brush();
+        engine_brushes::close();
 
         hook_remove(l, c"Tick");
         hook_remove(l, c"EntityRemoved");

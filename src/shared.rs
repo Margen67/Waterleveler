@@ -4,13 +4,11 @@
 
 #[macro_use]
 mod abi;
-// Only the server adds brushes.
-#[cfg(feature = "server")]
 pub(crate) mod brush;
-#[cfg(feature = "server")]
 pub(crate) mod collision;
 #[cfg(any(feature = "server", feature = "client"))]
 mod decode;
+pub(crate) mod engine_brushes;
 pub(crate) mod hook_state;
 mod hull;
 mod image;

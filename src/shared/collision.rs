@@ -4,6 +4,7 @@
 
 use super::brush::brush_sides;
 use super::{Contents, Hull};
+use std::collections::BTreeMap;
 
 /// `int CM_PointContents(const Vector&, int headnode)` in the Windows x64 `engine.dll`. It
 /// names the collision data twice: `numnodes` in the `cmp` (displacement at +8, the next
@@ -65,12 +66,11 @@ impl<T> Array<T> {
         }
     }
 
-    /// An array that lives as long as the process: another thread may still be reading an
-    /// old one after it has been swapped out.
-    fn leak(values: Vec<T>) -> Self {
+    /// The engine's view of `values`, which must outlive it.
+    const fn of(values: &mut [T]) -> Self {
         Self {
             count: values.len() as i32,
-            data: Box::leak(values.into_boxed_slice()).as_mut_ptr(),
+            data: values.as_mut_ptr(),
         }
     }
 }
@@ -151,21 +151,28 @@ const _: () = {
     assert!(size_of::<Brush>() == 12);
 };
 
-/// What `add_brush` changed, to put it back.
+/// What `add_brushes` changed, to put it back, and the arrays the engine now reads. Another
+/// thread may still be reading them after `remove`, so drop it some time later.
 #[derive(Debug)]
-pub(crate) struct AddedBrush {
+pub(crate) struct AddedBrushes {
     data: *mut CollisionData,
-    sides: Array<Side>,
-    brushes: Array<Brush>,
-    leaf_brushes: Array<u16>,
-    /// The brush list that is in place while ours is: it changes when a map loads.
-    ours: *mut Brush,
+    old_sides: Array<Side>,
+    old_brushes: Array<Brush>,
+    old_leaf_brushes: Array<u16>,
     /// (leaf, its first leaf brush, its count) as they were.
     leafs: Vec<(usize, u16, u16)>,
+    /// How many brushes went in: those that touch no leaf are left out.
+    count: usize,
+    brushes: Vec<Brush>,
+    // The engine reads these through raw pointers.
+    _planes: Vec<Plane>,
+    sides: Vec<Side>,
+    leaf_brushes: Vec<u16>,
 }
 
-// The pointers are to the engine's data and to leaked arrays: any thread may hold them.
-unsafe impl Send for AddedBrush {}
+// The pointers are to the engine's data and to the arrays owned here.
+#[allow(clippy::non_send_fields_in_send_ty)]
+unsafe impl Send for AddedBrushes {}
 
 /// The leaves of the world that the box touches, without the solid leaf 0.
 #[allow(clippy::suboptimal_flops)]
@@ -212,35 +219,45 @@ unsafe fn leafs_in(
     Ok(found)
 }
 
-/// Adds `hull` to the world as a brush of `contents`. Leaf contents are left alone: point
+/// Adds each hull to the world as a brush of its contents. Leaf contents are left alone: point
 /// queries start from them, so setting water there would fill the whole leaf.
 ///
 /// # Safety
 /// `data` must be the engine's loaded collision data, and nothing else may be changing it.
-pub(crate) unsafe fn add_brush(
+pub(crate) unsafe fn add_brushes(
     data: *mut CollisionData,
-    hull: &Hull,
-    contents: Contents,
-) -> Result<AddedBrush, &'static str> {
+    wanted: &[(&Hull, Contents)],
+) -> Result<AddedBrushes, &'static str> {
     let d = unsafe { &*data };
-    let (mut lo, mut hi) = ([f32::INFINITY; 3], [f32::NEG_INFINITY; 3]);
-    for corner in hull.faces.iter().flatten() {
-        for k in 0..3 {
-            lo[k] = lo[k].min(corner[k]);
-            hi[k] = hi[k].max(corner[k]);
+    // The new brushes of each leaf that gets any.
+    let mut in_leaf = BTreeMap::<usize, Vec<u16>>::new();
+    let mut shapes = Vec::with_capacity(wanted.len());
+    for &(hull, contents) in wanted {
+        let (mut lo, mut hi) = ([f32::INFINITY; 3], [f32::NEG_INFINITY; 3]);
+        for corner in hull.faces.iter().flatten() {
+            for k in 0..3 {
+                lo[k] = lo[k].min(corner[k]);
+                hi[k] = hi[k].max(corner[k]);
+            }
         }
+        let touched = unsafe { leafs_in(d, lo, hi) }?;
+        if touched.is_empty() {
+            continue;
+        }
+        let brush = u16::try_from(d.brushes.count as usize + shapes.len())
+            .map_err(|_| "the map has too many brushes")?;
+        for leaf in touched {
+            in_leaf.entry(leaf).or_default().push(brush);
+        }
+        shapes.push((brush_sides(hull), contents));
     }
-    let touched = unsafe { leafs_in(d, lo, hi) }?;
-    if touched.is_empty() {
-        return Err("the brush is in no leaf of the map");
-    }
-    let brush = u16::try_from(d.brushes.count).map_err(|_| "the map has too many brushes")?;
 
     let old_leafs = unsafe { d.leafs.as_slice() };
     let old_list = unsafe { d.leaf_brushes.as_slice() };
     let mut list = old_list.to_vec();
-    let mut moved = Vec::with_capacity(touched.len());
-    for &index in &touched {
+    let mut moved = Vec::with_capacity(in_leaf.len());
+    let mut before = Vec::with_capacity(in_leaf.len());
+    for (&index, added) in &in_leaf {
         let leaf = old_leafs[index];
         let first = u16::try_from(list.len()).map_err(|_| "no room for more leaf brushes")?;
         let start = usize::from(leaf.first_brush);
@@ -248,64 +265,67 @@ pub(crate) unsafe fn add_brush(
             .get(start..start + usize::from(leaf.num_brushes))
             .ok_or("a leaf's brushes are out of range")?;
         list.extend_from_slice(kept);
-        list.push(brush);
-        let count = leaf
-            .num_brushes
-            .checked_add(1)
-            .ok_or("a leaf has too many brushes")?;
+        list.extend_from_slice(added);
+        let count =
+            u16::try_from(kept.len() + added.len()).map_err(|_| "a leaf has too many brushes")?;
         moved.push((index, first, count));
+        before.push((index, leaf.first_brush, leaf.num_brushes));
     }
     if list.len() > 0x1_0000 {
         return Err("no room for more leaf brushes");
     }
 
-    let planes = brush_sides(hull);
-    let added_planes = Array::leak(
-        planes
-            .iter()
-            .map(|side| {
-                let [x, y, z, dist] = side.plane;
-                let normal = [x, y, z];
-                Plane {
-                    normal,
-                    dist,
-                    kind: 3,
-                    signbits: (0..3).fold(0, |bits, k| bits | u8::from(normal[k] < 0.0) << k),
-                }
-            })
-            .collect(),
-    );
+    let mut planes: Vec<Plane> = shapes
+        .iter()
+        .flat_map(|(shape, _)| shape)
+        .map(|side| {
+            let [x, y, z, dist] = side.plane;
+            let normal = [x, y, z];
+            Plane {
+                normal,
+                dist,
+                kind: 3,
+                signbits: (0..3).fold(0, |bits, k| bits | u8::from(normal[k] < 0.0) << k),
+            }
+        })
+        .collect();
+    let first_plane = planes.as_mut_ptr();
     let mut sides = unsafe { d.sides.as_slice() }.to_vec();
-    let first_side = sides.len() as i32;
-    sides.extend(planes.iter().enumerate().map(|(i, side)| Side {
-        // SAFETY: one plane was leaked for each side.
-        plane: unsafe { added_planes.data.add(i) },
-        surface: 0xffff,
-        bevel: u16::from(side.bevel),
-    }));
     let mut brushes = unsafe { d.brushes.as_slice() }.to_vec();
-    brushes.push(Brush {
-        contents: contents.bits(),
-        sides: planes.len() as i32,
-        first_side,
-    });
+    let mut plane = 0;
+    for (shape, contents) in &shapes {
+        brushes.push(Brush {
+            contents: contents.bits(),
+            sides: shape.len() as i32,
+            first_side: sides.len() as i32,
+        });
+        for side in shape {
+            sides.push(Side {
+                // SAFETY: `planes` has one plane for each side of each shape, in order.
+                plane: unsafe { first_plane.add(plane) },
+                surface: 0xffff,
+                bevel: u16::from(side.bevel),
+            });
+            plane += 1;
+        }
+    }
 
-    let brushes = Array::leak(brushes);
-    let added = AddedBrush {
+    let mut added = AddedBrushes {
         data,
-        sides: d.sides,
-        brushes: d.brushes,
-        leaf_brushes: d.leaf_brushes,
-        ours: brushes.data,
-        leafs: touched
-            .iter()
-            .map(|&i| (i, old_leafs[i].first_brush, old_leafs[i].num_brushes))
-            .collect(),
+        old_sides: d.sides,
+        old_brushes: d.brushes,
+        old_leaf_brushes: d.leaf_brushes,
+        leafs: before,
+        count: shapes.len(),
+        brushes,
+        _planes: planes,
+        sides,
+        leaf_brushes: list,
     };
     unsafe {
-        (*data).sides = Array::leak(sides);
-        (*data).brushes = brushes;
-        (*data).leaf_brushes = Array::leak(list);
+        (*data).sides = Array::of(&mut added.sides);
+        (*data).brushes = Array::of(&mut added.brushes);
+        (*data).leaf_brushes = Array::of(&mut added.leaf_brushes);
         // The leaves last: each one only ever points into a list that holds its entries.
         for (index, first, count) in moved {
             let leaf = (*data).leafs.data.add(index);
@@ -316,30 +336,30 @@ pub(crate) unsafe fn add_brush(
     Ok(added)
 }
 
-impl AddedBrush {
+impl AddedBrushes {
     /// Puts the engine's arrays back. Does nothing, and returns false, if another map has
     /// loaded since.
     ///
     /// # Safety
-    /// As for `add_brush`.
-    pub(crate) unsafe fn remove(self) -> bool {
+    /// As for `add_brushes`.
+    pub(crate) unsafe fn remove(&self) -> bool {
         unsafe {
-            if (*self.data).brushes.data != self.ours {
+            if (*self.data).brushes.data.cast_const() != self.brushes.as_ptr() {
                 return false;
             }
-            for (index, first, count) in self.leafs {
+            for &(index, first, count) in &self.leafs {
                 let leaf = (*self.data).leafs.data.add(index);
                 (*leaf).first_brush = first;
                 (*leaf).num_brushes = count;
             }
-            (*self.data).leaf_brushes = self.leaf_brushes;
-            (*self.data).brushes = self.brushes;
-            (*self.data).sides = self.sides;
+            (*self.data).leaf_brushes = self.old_leaf_brushes;
+            (*self.data).brushes = self.old_brushes;
+            (*self.data).sides = self.old_sides;
             true
         }
     }
 
-    pub(crate) const fn leaf_count(&self) -> usize {
-        self.leafs.len()
+    pub(crate) const fn count(&self) -> usize {
+        self.count
     }
 }

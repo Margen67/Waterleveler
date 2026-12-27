@@ -175,9 +175,20 @@ local function sendAdded(ids, ply)
 end
 
 --- Every volume, to one player (or everyone when `ply` is nil).
+---@param ply Player?
 local function sync(ply)
+    -- One player at a time: the reset tells each client whether it has to add the volumes'
+    -- brushes to its own engine (a listen server's host shares the server's).
+    if not ply then
+        for _, p in ipairs(player.GetHumans()) do
+            sync(p);
+        end
+        return;
+    end
+
     net.Start("wl_volumes");
     net.WriteUInt(modeReset, 2);
+    net.WriteBool(not (game.SinglePlayer() or ply:IsListenServerHost()));
     send(ply);
     local ids = {};
     for id in pairs(boxes) do
@@ -448,7 +459,7 @@ local allowed = WLWater.Allowed;
 --- Prints the server's status, and asks the caller's client to print its own.
 local function printStatus(caller)
     print("[waterleveler] " .. waterleveler.HookStatus());
-    print(("[waterleveler] contents hook: %s | volumes: %d | point queries answered with water: %d | traces stopped at the surface: %d | bubble trails clipped: %d | explosives forced into water: %d"):format(waterleveler.IsContentsHooked(), waterleveler.VolumeCount(), waterleveler.ContentsHits(), waterleveler.TraceHits(), waterleveler.BubbleClips(), waterleveler.ExplosionFixes()));
+    print(("[waterleveler] contents hook: %s | volumes: %d | point queries answered with water: %d | traces stopped at the surface: %d | bubble trails clipped: %d | explosives forced into water: %d | engine brushes: %d"):format(waterleveler.IsContentsHooked(), waterleveler.VolumeCount(), waterleveler.ContentsHits(), waterleveler.TraceHits(), waterleveler.BubbleClips(), waterleveler.ExplosionFixes(), waterleveler.BrushCount()));
     print(("[waterleveler] explosion events sent as the water explosion: %d"):format(waterleveler.ExplosionsRedirected()));
     print(("[waterleveler] fluid controllers: %d"):format(waterleveler.FluidCount()));
     local ply = resolve(caller);

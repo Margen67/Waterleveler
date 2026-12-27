@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 Margen67
 // Which of the crate's names this code needs depends on the build.
+use crate::shared::engine_brushes;
 use crate::*;
 
 #[cfg(feature = "server")]
@@ -36,16 +37,11 @@ pub(crate) fn active() -> bool {
 /// (vtable slot address, original function pointer)
 pub(crate) static CONTENTS: Mutex<Vec<(usize, usize, usize)>> = Mutex::new(Vec::new());
 
-#[cfg(feature = "server")]
-/// Hooks `IEngineTrace::GetPointContents` via the engine object that
+/// Hooks `IEngineTrace::GetPointContents` and `TraceRay` via the engine object that
 /// `server.dll` itself uses (found through `UpdateWaterState`).
-#[allow(clippy::too_many_lines)]
-pub(crate) unsafe fn install_contents() -> Result<Report, &'static str> {
+#[cfg(feature = "server")]
+unsafe fn install_trace_hooks(base: *const u8) -> Result<Report, &'static str> {
     unsafe {
-        let base = os::server_base();
-        if base.is_null() {
-            return Err("the server module is not loaded");
-        }
         let func = scan_sig(base, UPDATE_WATER_STATE_SIG)?;
         let trace = trace_global_from(func)?.read();
         let (slot, original) = install_contents_hook(trace, &PLATFORM)?;
@@ -85,6 +81,26 @@ pub(crate) unsafe fn install_contents() -> Result<Report, &'static str> {
             )),
         };
         *CONTENTS.lock_unpoisoned() = hooks;
+        Ok(summary)
+    }
+}
+
+#[cfg(feature = "server")]
+/// Makes the server see the volumes (as engine brushes, or else through the trace hooks) and
+/// hooks what else treats them as water.
+#[allow(clippy::too_many_lines)]
+pub(crate) unsafe fn install_contents() -> Result<Report, &'static str> {
+    unsafe {
+        let base = os::server_base();
+        if base.is_null() {
+            return Err("the server module is not loaded");
+        }
+        // The trace hooks stand in for brushes where the engine's data was not found.
+        let summary = if engine_brushes::available() {
+            Report::success("engine brushes")
+        } else {
+            install_trace_hooks(base)?
+        };
 
         // Third hook: bubble trails are clipped to the volume they are in.
         let bubble = match scan_sig(base, BUBBLE_TRAIL_SIG)
@@ -302,7 +318,7 @@ pub(crate) unsafe fn uninstall_contents() {
 }
 
 pub(crate) fn contents_active() -> bool {
-    !CONTENTS.lock_unpoisoned().is_empty()
+    engine_brushes::available() || !CONTENTS.lock_unpoisoned().is_empty()
 }
 
 #[cfg(all(feature = "client", any(windows, target_os = "linux")))]
@@ -311,6 +327,9 @@ pub(crate) fn contents_active() -> bool {
 /// prediction) sees the volumes the Lua side gave it.
 pub(crate) unsafe fn install_client_contents() -> Result<Report, &'static str> {
     unsafe {
+        if engine_brushes::available() {
+            return Ok(Report::success("engine brushes"));
+        }
         let base = os::client_base();
         if base.is_null() {
             return Err("client.dll is not loaded");
