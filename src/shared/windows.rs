@@ -4,6 +4,7 @@
 #[cfg(windows)]
 pub(crate) mod win {
     /// Windows modules address their globals directly (`lea`/`mov` of the variable itself).
+    #[cfg(feature = "server")]
     pub(crate) const fn resolve_global(address: usize) -> usize {
         address
     }
