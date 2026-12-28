@@ -205,14 +205,16 @@ end);
 -- not resolve falls back to a translucent blue so the volume never disappears.
 local fallback = Material("color"); -- plain white, tinted by the color below
 local cache = {};
-
 -- Whether the view is under water, looked up once a frame: the water materials then ignore
 -- depth, so the world does not hide a volume's inside faces, and the screen warps. It is a flag
 -- of the material and not cam.IgnoreZ, which draws the mesh in front of the viewmodel.
 local underwater = false;
 local ignoreZFlag = 32768; -- MATERIAL_VAR_IGNOREZ
 local function setIgnoreZ(entry, on)
-    if entry.shared then return; end -- not ours: the rest of the map draws with it too
+    if entry.shared then -- not ours: the rest of the map draws with it too
+        return;
+    end
+
     local m = entry.mat;
     local flags = m:GetInt("$flags");
     local wanted = on and bit.bor(flags, ignoreZFlag) or bit.band(flags, bit.bnot(ignoreZFlag));
@@ -220,6 +222,7 @@ local function setIgnoreZ(entry, on)
     m:SetInt("$flags", wanted);
     m:Recompute();
 end
+
 local unlitCount = 0;
 -- World textures (LightmappedGeneric etc.) need lightmap data a dynamic
 -- mesh does not have, which renders as black faces and blocky garbage.
