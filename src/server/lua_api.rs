@@ -220,7 +220,8 @@ unsafe fn attach_fluid(l: State) -> i32 {
     }
 }
 
-/// waterleveler.DetachFluid(id) -> bool. Call before removing the entity.
+/// waterleveler.DetachFluid(id) -> bool. Destroy the entity's physics object in the same tick:
+/// vphysics leaves the buoyancy solver on a live object, where it reads freed memory.
 #[gmod::lua_function]
 pub(crate) unsafe fn l_detach_fluid(l: State) -> i32 {
     unsafe {

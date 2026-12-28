@@ -87,9 +87,11 @@ Limits (read these):
 was made with; every tick the server, and the client for itself, works out the matrix from
 where the entity was to where it is, and hands it to `MoveVolume`. The drawn mesh stays as
 built and is drawn through the same matrix. The volume goes when the entity does. The fluid
-object follows by being made again (controller destroyed, then the object) once it is a unit or
-2 degrees out, at most four times a second: moving a live one or attaching another controller to
-it is what crashed vphysics. The parent's buoyancy
+object follows as `func_water_analog` (`CFuncMoveLinear`) does: it is made a physics shadow
+and `UpdateShadow` glides it there with its one controller, whose surface plane vphysics keeps
+relative to the object. Never destroy a controller and keep its object: `DestroyFluidController`
+frees the surface descriptor but leaves the buoyancy solver on the object, which then reads freed
+memory in the next step (the crash this used to cause). The parent's buoyancy
 ratio is set to 0 meanwhile, so its own water does not lift it (other props constrained to it
 are still floated). With Infinite Map, a parent that leaves the volume's chunk is not handled.
 

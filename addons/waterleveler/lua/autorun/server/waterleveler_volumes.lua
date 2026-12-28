@@ -51,8 +51,8 @@ do
     end
 
     -- Makes the physics object where the entity is, and a fluid of it with the surface plane
-    -- `surface`. `quiet` leaves out the developer prints, for a volume that is being moved.
-    function fluidEnt:Float(surface, quiet)
+    -- `surface`.
+    function fluidEnt:Float(surface)
         local h = self.WLHalf;
         self:RemoveSolidFlags(FSOLID_NOT_SOLID);
         if self.WLPoints then
@@ -88,7 +88,7 @@ do
         -- is not a solid thing. The fluid controller lives on the physics
         -- object and keeps working.
         self:AddSolidFlags(FSOLID_NOT_SOLID);
-        if not quiet and GetConVar("developer"):GetInt() > 0 then
+        if GetConVar("developer"):GetInt() > 0 then
             print(("[waterleveler] fluid controller #%d attached (surface plane %.3f %.3f %.3f, %.1f)"):format(id, surface[1], surface[2], surface[3], top));
             -- State of the fluid object right after the engine made it a fluid.
             print(("[waterleveler] fluid object: material=%s collisions=%s motion=%s solid=%d group=%d"):format(phys:GetMaterial(), phys:IsCollisionEnabled(), phys:IsMotionEnabled(), self:GetSolid(), self:GetCollisionGroup()));
@@ -96,11 +96,16 @@ do
         end
     end
 
-    -- The controller must go before its physics object does.
+    -- vphysics leaves a destroyed controller's buoyancy solver on a live object, where its next
+    -- step reads freed memory: the object goes in the same tick as the controller.
     fluidEnt.PhysgunDisabled = true;
     fluidEnt.DoNotDuplicate = true;
     function fluidEnt:OnRemove()
-        if self.WLFluid then waterleveler.DetachFluid(self.WLFluid); end
+        if self.WLFluid then
+            waterleveler.DetachFluid(self.WLFluid);
+            self:PhysicsDestroy();
+        end
+
         -- The other pieces of a hull with several surfaces go with the first.
         for _, extra in ipairs(self.WLExtras or {}) do
             if IsValid(extra) then extra:Remove(); end
@@ -296,31 +301,22 @@ function WLWater.RemoveBox(id)
     pending[#pending + 1] = id;
 end
 
--- A parented volume's entity (and with it the fluid) goes where the volume does. A live fluid
--- object is neither moved nor given another controller (that crashed vphysics with props in
--- it): the controller goes, then the object, and both are made anew where the volume now is, at
--- most four times a second. Returns whether that was done.
-local function moveFluid(e, b, now)
+-- A parented volume's entity (and with it the fluid) goes where the volume does. A fluid is
+-- moved as func_water_analog is: its object is a physics shadow that glides there, and keeps
+-- its one controller (the surface plane is relative to the object). Returns whether a fluid
+-- was moved.
+local function moveFluid(e, b)
     local m = b.matrix;
     local pos, ang = m * e.WLRest + b.shift, m:GetAngles();
-    if now - (e.WLBuiltAt or 0) < 0.25 or e.WLPos:IsEqualTol(pos, 1) and e.WLAng:IsEqualTol(ang, 2) then return false; end
-    e.WLPos, e.WLAng, e.WLBuiltAt = pos, ang, now;
-    if e.WLFluid then
-        waterleveler.DetachFluid(e.WLFluid);
-        e.WLFluid = nil;
-    end
-
-    local s = e.WLSurface;
-    if s then e:PhysicsDestroy(); end
-    e:SetPos(pos);
-    e:SetAngles(ang);
-    if not s then -- only the volume's handle
+    if e.WLPos:IsEqualTol(pos, 0.1) and e.WLAng:IsEqualTol(ang, 0.1) then return false; end
+    e.WLPos, e.WLAng = pos, ang;
+    if not e.WLFluid then -- only the volume's handle
+        e:SetPos(pos);
+        e:SetAngles(ang);
         return false;
     end
 
-    local origin = m:GetTranslation();
-    local n = m * Vector(s[1], s[2], s[3]) - origin;
-    e:Float({n.x, n.y, n.z, s[4] + n:Dot(origin)}, true);
+    e:GetPhysicsObject():UpdateShadow(pos, ang, engine.TickInterval());
     return true;
 end
 
@@ -349,14 +345,19 @@ hook.Add("Tick", "wl_volumes_follow", function()
                 waterleveler.MoveVolume(id, WLWater.MatrixRows(m));
             end
 
-            -- Also while the parent rests: a move may still be waiting its turn.
-            if b.matrix then
-                local rebuilt = moveFluid(e, b, now);
+            if m then
+                local moved = moveFluid(e, b);
                 for _, extra in ipairs(e.WLExtras or {}) do
-                    if IsValid(extra) then rebuilt = moveFluid(extra, b, now) or rebuilt; end
+                    if IsValid(extra) then moved = moveFluid(extra, b) or moved; end
                 end
 
-                if rebuilt then wake(b); end
+                if moved then b.wakeAt = b.wakeAt or now + 0.25; end
+            end
+
+            -- At most four times a second while it moves, and once after it stops.
+            if b.wakeAt and now >= b.wakeAt then
+                b.wakeAt = nil;
+                wake(b);
             end
         end
     end
@@ -372,6 +373,10 @@ local function parentVolume(id, b, e, parent)
     local function rest(f)
         f.WLRest = (f.InfMap_GetPos or f.GetPos)(f);
         f.WLPos, f.WLAng = f:GetPos(), f:GetAngles();
+        if not f.WLFluid then return; end
+        -- A shadow only moves with motion enabled.
+        f:MakePhysicsObjectAShadow(false, false);
+        f:GetPhysicsObject():EnableMotion(true);
     end
 
     rest(e);
