@@ -4,6 +4,15 @@
 -- cleanup, networking, the debug commands). Shared parts: autorun/waterleveler_volumes.lua.
 require("waterleveler");
 util.AddNetworkString("wl_volumes");
+local bubbleClipping = CreateConVar("waterleveler_bubble_clipping", "1", FCVAR_ARCHIVE, "0 removes the engine patch that clips bullet bubble trails to water volumes", 0, 1);
+local function applyBubbleClipping()
+    if not waterleveler.SetBubbleClipping then return; end -- no module
+    local ok, err = waterleveler.SetBubbleClipping(bubbleClipping:GetBool());
+    if not ok then print("[waterleveler] bubble trail clipping: " .. tostring(err)); end
+end
+
+cvars.AddChangeCallback("waterleveler_bubble_clipping", applyBubbleClipping, "wl_volumes_bubbles");
+applyBubbleClipping();
 -- What the volume's handle entity carries (set in WLWater.Spawn).
 ---@class Entity
 ---@field WLHalf Vector
@@ -14,8 +23,9 @@ util.AddNetworkString("wl_volumes");
 ---@field WLFluidOptions table
 ---@field WLFluid integer
 ---@field WLRest Vector -- where a parented volume's entity was made
----@field WLPlane number[] -- the surface plane the fluid was last attached with
----@field WLAttachedAt number?
+---@field WLPos Vector -- where the entity and fluid of a parented volume were last put
+---@field WLAng Angle
+---@field WLBuiltAt number?
 ---@field CHUNK_OFFSET Vector? -- set by the Infinite Map addon
 -- Buoyancy. Creates the same kind of engine object a map's
 -- water brush uses: a static physics box with the liquid's material that
@@ -31,6 +41,17 @@ do
         -- Without buoyancy this entity is only the volume's handle (undo, cleanup).
         if not self.WLFluidOptions then return; end
         local h = self.WLHalf;
+        -- The surface plane: a box's flat top, or a hull's most upward-facing face.
+        -- (With the Infinite Map addon GetPos is global; the engine's plane is chunk-relative.)
+        self.WLSurface = self.WLSurface or {0, 0, 1, (self.InfMap_GetPos or self.GetPos)(self).z + h.z};
+        self:Float(self.WLSurface);
+    end
+
+    -- Makes the physics object where the entity is, and a fluid of it with the surface plane
+    -- `surface`. `quiet` leaves out the developer prints, for a volume that is being moved.
+    function fluidEnt:Float(surface, quiet)
+        local h = self.WLHalf;
+        self:RemoveSolidFlags(FSOLID_NOT_SOLID);
         if self.WLPoints then
             -- A hull: the physics object has the hull's shape, so props float where they
             -- would in a brush of that shape. Points are relative to the entity's position.
@@ -51,23 +72,20 @@ do
         -- A box's mass is its volume / 100 (what PhysicsInitBox gives it); a convex starts at 1.
         if self.WLPoints then phys:SetMass(math.Clamp(phys:GetVolume() / 100, 1, 50000)); end
         phys:EnableMotion(false);
+        phys:SetPos(self:GetPos());
+        phys:SetAngles(self:GetAngles());
         -- Not solid to players (the engine's fluid object is a trigger for props; the
         -- entity itself isn't).
         self:SetCollisionGroup(COLLISION_GROUP_DEBRIS_TRIGGER);
-        -- The surface plane: a box's flat top, or a hull's most upward-facing face.
-        -- (With the Infinite Map addon GetPos is global; the engine's plane is chunk-relative.)
-        local surface = self.WLSurface or {0, 0, 1, (self.InfMap_GetPos or self.GetPos)(self).z + h.z};
         local top = surface[4];
         local id, err = waterleveler.AttachFluid(phys, surface[1], surface[2], surface[3], top, self.WLFluidOptions);
         if not id then return print("[waterleveler] AttachFluid failed: " .. tostring(err)); end
         self.WLFluid = id;
-        -- Kept as made: a parented volume's surface is worked out from it.
-        self.WLSurface, self.WLPlane = surface, surface;
         -- Rays (crowbar, bullets, the use key) must pass through: the water
         -- is not a solid thing. The fluid controller lives on the physics
         -- object and keeps working.
         self:AddSolidFlags(FSOLID_NOT_SOLID);
-        if GetConVar("developer"):GetInt() > 0 then
+        if not quiet and GetConVar("developer"):GetInt() > 0 then
             print(("[waterleveler] fluid controller #%d attached (surface plane %.3f %.3f %.3f, %.1f)"):format(id, surface[1], surface[2], surface[3], top));
             -- State of the fluid object right after the engine made it a fluid.
             print(("[waterleveler] fluid object: material=%s collisions=%s motion=%s solid=%d group=%d"):format(phys:GetMaterial(), phys:IsCollisionEnabled(), phys:IsMotionEnabled(), self:GetSolid(), self:GetCollisionGroup()));
@@ -275,35 +293,38 @@ function WLWater.RemoveBox(id)
     pending[#pending + 1] = id;
 end
 
--- A parented volume's entity (and with it the fluid) goes where the volume does. The fluid's
--- surface plane is fixed when it is attached, so it is attached again when the plane has changed
--- enough, at most four times a second.
-local function moveFluid(e, b)
+-- A parented volume's entity (and with it the fluid) goes where the volume does. A live fluid
+-- object is neither moved nor given another controller (that crashed vphysics with props in
+-- it): the controller goes, then the object, and both are made anew where the volume now is, at
+-- most four times a second. Returns whether that was done.
+local function moveFluid(e, b, now)
     local m = b.matrix;
-    local at = m * e.WLRest + b.shift;
-    local ang = m:GetAngles();
-    e:SetPos(at);
-    e:SetAngles(ang);
-    local phys = e:GetPhysicsObject();
-    if IsValid(phys) then
-        phys:SetPos(at);
-        phys:SetAngles(ang);
+    local pos, ang = m * e.WLRest + b.shift, m:GetAngles();
+    if now - (e.WLBuiltAt or 0) < 0.25 or e.WLPos:IsEqualTol(pos, 1) and e.WLAng:IsEqualTol(ang, 2) then return false; end
+    e.WLPos, e.WLAng, e.WLBuiltAt = pos, ang, now;
+    if e.WLFluid then
+        waterleveler.DetachFluid(e.WLFluid);
+        e.WLFluid = nil;
     end
-end
 
-local function refloat(e, b, now)
     local s = e.WLSurface;
-    if not e.WLFluid or not s or now - (e.WLAttachedAt or 0) < 0.25 then return; end
-    local m, old = b.matrix, e.WLPlane;
+    if s then e:PhysicsDestroy(); end
+    e:SetPos(pos);
+    e:SetAngles(ang);
+    if not s then return false; end -- only the volume's handle
     local origin = m:GetTranslation();
     local n = m * Vector(s[1], s[2], s[3]) - origin;
-    local d = s[4] + n:Dot(origin);
-    if n.x * old[1] + n.y * old[2] + n.z * old[3] > 0.9994 and math.abs(d - old[4]) < 1 then return; end
-    local phys = e:GetPhysicsObject();
-    if not IsValid(phys) then return; end
-    waterleveler.DetachFluid(e.WLFluid);
-    e.WLFluid = waterleveler.AttachFluid(phys, n.x, n.y, n.z, d, e.WLFluidOptions);
-    e.WLPlane, e.WLAttachedAt = {n.x, n.y, n.z, d}, now;
+    e:Float({n.x, n.y, n.z, s[4] + n:Dot(origin)}, true);
+    return true;
+end
+
+-- Props asleep in the water would not notice the new fluid.
+local function wake(b)
+    local lo, hi = WLWater.Bounds(b);
+    for _, ent in ipairs(ents.FindInBox(lo + b.shift, hi + b.shift)) do
+        local phys = ent:GetPhysicsObject();
+        if ent ~= b.parent and ent:GetClass() ~= "wl_fluid" and IsValid(phys) then phys:Wake(); end
+    end
 end
 
 hook.Add("Tick", "wl_volumes_follow", function()
@@ -320,17 +341,16 @@ hook.Add("Tick", "wl_volumes_follow", function()
                 end
 
                 waterleveler.MoveVolume(id, WLWater.MatrixRows(m));
-                moveFluid(e, b);
-                for _, extra in ipairs(e.WLExtras or {}) do
-                    if IsValid(extra) then moveFluid(extra, b); end
-                end
             end
 
+            -- Also while the parent rests: a move may still be waiting its turn.
             if b.matrix then
-                refloat(e, b, now);
+                local rebuilt = moveFluid(e, b, now);
                 for _, extra in ipairs(e.WLExtras or {}) do
-                    if IsValid(extra) then refloat(extra, b, now); end
+                    if IsValid(extra) then rebuilt = moveFluid(extra, b, now) or rebuilt; end
                 end
+
+                if rebuilt then wake(b); end
             end
         end
     end
@@ -345,6 +365,7 @@ local function parentVolume(id, b, e, parent)
     WLWater.Attach(b, b.pos0, b.ang0);
     local function rest(f)
         f.WLRest = (f.InfMap_GetPos or f.GetPos)(f);
+        f.WLPos, f.WLAng = f:GetPos(), f:GetAngles();
     end
 
     rest(e);

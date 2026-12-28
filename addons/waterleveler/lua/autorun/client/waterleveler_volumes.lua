@@ -1120,12 +1120,14 @@ local function settleFaceState()
     end
 end
 
-local function playerInWater()
+-- Whether the view is under water, looked up once a frame: the meshes are then drawn over the
+-- world, and the screen warps.
+local underwater = false;
+hook.Add("PreRender", "wl_volumes_underwater", function()
     local ply = LocalPlayer();
-    return IsValid(ply) and ply:WaterLevel() >= 3;
-end
+    underwater = IsValid(ply) and ply:WaterLevel() >= 3;
+end);
 
-local passInWater;
 local function drawVolume(bx)
     if bx.hull and not bx.faces then -- a hull without the client module
         return;
@@ -1273,15 +1275,7 @@ drawFill = function(bx, fill)
 
     if built.mesh then
         -- From under water the material is drawn over the world.
-        local ignoreZ = false;
-        if not fill then
-            if batching then
-                ignoreZ = passInWater;
-            else
-                ignoreZ = playerInWater();
-            end
-        end
-
+        local ignoreZ = underwater and not fill;
         setFaceState(built.entry);
         if ignoreZ then cam.IgnoreZ(true); end
         if bx.matrix then cam.PushModelMatrix(bx.matrix); end
@@ -1399,7 +1393,6 @@ hook.Add("PreDrawTranslucentRenderables", "wl_volumes_draw", function(depth, sky
     end
 
     batching, lightMode, passTime = true, 0, CurTime();
-    passInWater = playerInWater();
     for i = 1, drawCount do
         drawVolume(drawOrder[i].box);
     end
@@ -1475,6 +1468,7 @@ local function warpFor(name)
         if value and value ~= "" then return value; end
         value = own and own:GetString(key);
         if value and value ~= "" then return value; end
+        return nil; -- tonumber needs a value
     end
 
     warp = {
@@ -1509,8 +1503,9 @@ end
 
 hook.Add("RenderScreenspaceEffects", "wl_volumes_overlay", function()
     local ply = LocalPlayer();
-    if not (warpEnabled and IsValid(ply) and ply:Alive() and ply:WaterLevel() >= 3) then return; end
+    if not (warpEnabled and underwater and ply:Alive()) then return; end
     local i = volumeAt(ply:EyePos());
-    local warp = warpFor(i and boxes[i].material or "");
+    if not i then return; end
+    local warp = warpFor(boxes[i].material or "");
     DrawMaterialOverlay(warp.material, warp.amount);
 end);

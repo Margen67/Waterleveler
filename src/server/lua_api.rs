@@ -239,6 +239,24 @@ pub(crate) unsafe fn l_fluid_count(l: State) -> i32 {
     }
 }
 
+/// `waterleveler.SetBubbleClipping(on)` -> true | false, err: the bubble trail patch.
+#[gmod::lua_function]
+pub(crate) unsafe fn l_set_bubble_clipping(l: State) -> i32 {
+    unsafe {
+        match hook_state::set_bubble_clipping(l.get_boolean(1)) {
+            Ok(()) => {
+                l.push_boolean(true);
+                1
+            }
+            Err(why) => {
+                l.push_boolean(false);
+                l.push_string(why);
+                2
+            }
+        }
+    }
+}
+
 /// `waterleveler.BubbleClips()` - bullet bubble trails clipped to a volume
 #[gmod::lua_function]
 pub(crate) unsafe fn l_bubble_clips(l: State) -> i32 {
@@ -331,6 +349,7 @@ pub(crate) unsafe fn open_server(l: State) -> i32 {
         set_fn(l, t, c"HasBrushes", l_has_brushes);
         set_fn(l, t, c"MoveVolume", l_move_volume);
         set_fn(l, t, c"BubbleClips", l_bubble_clips);
+        set_fn(l, t, c"SetBubbleClipping", l_set_bubble_clipping);
         set_fn(l, t, c"AttachFluid", l_attach_fluid);
         set_fn(l, t, c"DetachFluid", l_detach_fluid);
         set_fn(l, t, c"FluidCount", l_fluid_count);

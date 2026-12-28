@@ -28,6 +28,35 @@ pub(crate) fn active() -> bool {
     WATER_LEVEL_DETOUR.lock_unpoisoned().is_some()
 }
 
+/// Installs or removes the detour that clips bullet bubble trails to the volume they are in.
+pub(crate) unsafe fn set_bubble_clipping(on: bool) -> Result<(), &'static str> {
+    unsafe {
+        let new = if !on {
+            None
+        } else if active_bubble() {
+            return Ok(());
+        } else {
+            let base = os::server_base();
+            if base.is_null() {
+                return Err("the server module is not loaded");
+            }
+            let target = scan_sig(base, BUBBLE_TRAIL_SIG)?;
+            Some(install_detour(
+                target,
+                hook_bubble_trail as *const (),
+                &BUBBLE_TRAMPOLINE,
+            )?)
+        };
+        // Dropping the old detour restores the function's original bytes.
+        *BUBBLE.lock_unpoisoned() = new;
+        Ok(())
+    }
+}
+
+fn active_bubble() -> bool {
+    BUBBLE.lock_unpoisoned().is_some()
+}
+
 /// The two other server hooks: bubble trails, and fluids destroyed while props are in them.
 pub(crate) unsafe fn install_extras() -> Result<Report, &'static str> {
     unsafe {
@@ -35,14 +64,8 @@ pub(crate) unsafe fn install_extras() -> Result<Report, &'static str> {
         if base.is_null() {
             return Err("the server module is not loaded");
         }
-        // Bubble trails are clipped to the volume they are in.
-        let bubble = match scan_sig(base, BUBBLE_TRAIL_SIG)
-            .and_then(|t| install_detour(t, hook_bubble_trail as *const (), &BUBBLE_TRAMPOLINE))
-        {
-            Ok(detour) => {
-                *BUBBLE.lock_unpoisoned() = Some(detour);
-                Report::success(", UTIL_BubbleTrail")
-            }
+        let bubble = match set_bubble_clipping(true) {
+            Ok(()) => Report::success(", UTIL_BubbleTrail"),
             Err(why) => Report::warning(format!(" (bubble-trail clipping inactive: {why})")),
         };
         // Fluids destroyed while props are in them must not crash FluidEndTouch.

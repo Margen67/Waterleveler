@@ -32,17 +32,6 @@ pub(crate) struct Hull {
     pub(crate) faces: Vec<Vec<[f32; 3]>>,
 }
 
-#[cfg(feature = "server")]
-/// Where a segment crosses a hull: the fractions at which it enters and leaves (not
-/// clamped to 0..1) and the face it enters through (`normal` is zero when it starts inside).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct HullClip {
-    pub(crate) enter: f32,
-    pub(crate) exit: f32,
-    pub(crate) normal: [f32; 3],
-    pub(crate) dist: f32,
-}
-
 fn sub(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
     [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
 }
@@ -557,14 +546,10 @@ impl Hull {
     }
 
     #[cfg(feature = "server")]
-    /// Where the segment `s + t*d` crosses the hull, `None` if it never does.
-    pub(crate) fn clip(&self, s: [f32; 3], d: [f32; 3]) -> Option<HullClip> {
-        let mut clip = HullClip {
-            enter: f32::NEG_INFINITY,
-            exit: f32::INFINITY,
-            normal: [0.0; 3],
-            dist: 0.0,
-        };
+    /// The fractions of the segment `s + t*d` at which it enters and leaves the hull (not
+    /// clamped to 0..1), `None` if its line never crosses it.
+    pub(crate) fn clip(&self, s: [f32; 3], d: [f32; 3]) -> Option<(f32, f32)> {
+        let (mut enter, mut exit) = (f32::NEG_INFINITY, f32::INFINITY);
         for pl in &self.planes {
             let dist = dot32(pl, s) - pl[3];
             let slope = dot32(pl, d);
@@ -576,18 +561,14 @@ impl Hull {
             }
             let t = -dist / slope;
             if slope < 0.0 {
-                if t > clip.enter {
-                    clip.enter = t;
-                    clip.normal = [pl[0], pl[1], pl[2]];
-                    clip.dist = pl[3];
-                }
+                enter = enter.max(t);
             } else {
-                clip.exit = clip.exit.min(t);
+                exit = exit.min(t);
             }
-            if clip.enter > clip.exit {
+            if enter > exit {
                 return None;
             }
         }
-        Some(clip)
+        Some((enter, exit))
     }
 }

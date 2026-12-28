@@ -14,7 +14,6 @@ bitflags::bitflags! {
     /// with `from_bits_retain`, so bits this module does not name survive a round trip.
     #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
     pub(crate) struct Contents: c_int {
-        const SOLID = 0x1;
         const SLIME = 0x10;
         const WATER = 0x20;
     }

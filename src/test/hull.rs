@@ -114,16 +114,11 @@ fn segment_clip_agrees_with_point_samples() {
                 let t = k as f32 / 200.0;
                 let p = [s[0] + d[0] * t, s[1] + d[1] * t, s[2] + d[2] * t];
                 let inside = hull.contains_point(p);
-                let predicted = clip.is_some_and(|c| t >= c.enter && t <= c.exit);
+                let predicted = clip.is_some_and(|(enter, exit)| t >= enter && t <= exit);
                 // Samples within a hair of a boundary may land either side.
                 if inside != predicted {
-                    let c = clip.unwrap_or(HullClip {
-                        enter: f32::NAN,
-                        exit: f32::NAN,
-                        normal: [0.0; 3],
-                        dist: 0.0,
-                    });
-                    let edge = (t - c.enter).abs().min((t - c.exit).abs());
+                    let (enter, exit) = clip.unwrap_or((f32::NAN, f32::NAN));
+                    let edge = (t - enter).abs().min((t - exit).abs());
                     assert!(edge < 1e-3, "t {t}: inside {inside}, clip {clip:?}");
                 }
             }
@@ -132,7 +127,7 @@ fn segment_clip_agrees_with_point_samples() {
 }
 
 #[test]
-fn clip_reports_the_face_it_enters_through() {
+fn a_slanted_face_clips_and_bounds_the_volume() {
     let tri = hull_volume(
         1,
         &[
@@ -146,14 +141,11 @@ fn clip_reports_the_face_it_enters_through() {
     );
     let h = tri.hull.as_deref().unwrap();
     // Straight down onto the top.
-    let c = h.clip([10.0, 10.0, 200.0], [0.0, 0.0, -200.0]).unwrap();
-    assert_eq!(c.normal, [0.0, 0.0, 1.0]);
-    assert!((c.enter - 136.0 / 200.0).abs() < 1e-5);
-    // Sideways through the slanted face (x + y = 64): normal (1, 1, 0) / sqrt 2.
-    let c = h.clip([100.0, 100.0, 30.0], [-100.0, -100.0, 0.0]).unwrap();
-    let r = std::f32::consts::FRAC_1_SQRT_2;
-    assert!(near(c.normal, [r, r, 0.0], 1e-6));
-    assert!((c.dist - 64.0 * r).abs() < 1e-4);
+    let (enter, _) = h.clip([10.0, 10.0, 200.0], [0.0, 0.0, -200.0]).unwrap();
+    assert!((enter - 136.0 / 200.0).abs() < 1e-5);
+    // Sideways through the slanted face (x + y = 64).
+    let (enter, _) = h.clip([100.0, 100.0, 30.0], [-100.0, -100.0, 0.0]).unwrap();
+    assert!((enter - 0.68).abs() < 1e-5);
     // A point just outside the slanted face is not inside, one just inside is.
     assert!(!tri.contains_point([33.0, 33.0, 10.0]));
     assert!(tri.contains_point([31.0, 31.0, 10.0]));

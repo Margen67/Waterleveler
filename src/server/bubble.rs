@@ -61,11 +61,11 @@ pub(crate) fn clip_bubble_trail_by(vols: &[Volume], from: [f32; 3], d: [f32; 3])
             continue;
         };
         if let Some(h) = v.hull.as_deref() {
-            let Some(c) = h.clip(from, d) else {
+            let Some((enter, exit)) = h.clip(from, d) else {
                 continue;
             };
-            t0 = t0.max(c.enter);
-            t1 = t1.min(c.exit);
+            t0 = t0.max(enter);
+            t1 = t1.min(exit);
             if t0 > t1 {
                 continue;
             }

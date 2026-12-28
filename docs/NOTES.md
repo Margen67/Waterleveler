@@ -35,6 +35,7 @@ waterleveler.MoveVolume(id, rows)     -- the volume's first shape through a matr
 waterleveler.BeginBatch()             -- hold back the brush rebuild ...
 waterleveler.EndBatch()               -- ... and do it once
 waterleveler.BubbleClips()            -- server: bullet bubble trails clipped to a volume
+waterleveler.SetBubbleClipping(on) -- server: true, or false and why not
 waterleveler.AttachFluid(physobj, nx, ny, nz, dist [, damping] [, options])  -- experimental buoyancy; options.contents = "water"|"slime"
 waterleveler.DetachFluid(id)
 waterleveler.FluidCount()
@@ -78,6 +79,7 @@ Limits (read these):
   few of those overflow the client's 500 temp-ent limit. The function is detoured: the trail
   is clipped to the volume it is in (or enters) and `count` is scaled by the kept fraction.
   Trails outside every volume are untouched.
+  `waterleveler_bubble_clipping 0` removes the detour.
 
 ## Parented volumes
 
@@ -85,8 +87,9 @@ Limits (read these):
 was made with; every tick the server, and the client for itself, works out the matrix from
 where the entity was to where it is, and hands it to `MoveVolume`. The drawn mesh stays as
 built and is drawn through the same matrix. The volume goes when the entity does. The fluid
-object moves along, and its surface plane, fixed when attached, is attached again when it has
-turned about 2 degrees or moved a unit, at most four times a second. The parent's buoyancy
+object follows by being made again (controller destroyed, then the object) once it is a unit or
+2 degrees out, at most four times a second: moving a live one or attaching another controller to
+it is what crashed vphysics. The parent's buoyancy
 ratio is set to 0 meanwhile, so its own water does not lift it (other props constrained to it
 are still floated). With Infinite Map, a parent that leaves the volume's chunk is not handled.
 
@@ -141,7 +144,9 @@ be sent by the server, so every player who should see volumes correctly needs
 `garrysmod/lua/bin`.
 
 Known game bugs (not caused by this module): crowbar hit splashes and bubble trails are
-missing in multiplayer.
+missing in multiplayer. In the SDK 2013 source underwater bullet bubbles need
+`maxClients == 1` (`CBaseEntity::ShouldDrawUnderwaterBulletBubbles`); not yet checked in GMod's
+binaries.
 
 Not verified:
 - A dedicated server with several clients at once.
