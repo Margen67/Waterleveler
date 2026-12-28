@@ -210,12 +210,12 @@ local cache = {};
 -- depth, so the world does not hide a volume's inside faces, and the screen warps. It is a flag
 -- of the material and not cam.IgnoreZ, which draws the mesh in front of the viewmodel.
 local underwater = false;
-local MATERIAL_VAR_IGNOREZ = 32768;
+local ignoreZFlag = 32768; -- MATERIAL_VAR_IGNOREZ
 local function setIgnoreZ(entry, on)
     if entry.shared then return; end -- not ours: the rest of the map draws with it too
     local m = entry.mat;
     local flags = m:GetInt("$flags");
-    local wanted = on and bit.bor(flags, MATERIAL_VAR_IGNOREZ) or bit.band(flags, bit.bnot(MATERIAL_VAR_IGNOREZ));
+    local wanted = on and bit.bor(flags, ignoreZFlag) or bit.band(flags, bit.bnot(ignoreZFlag));
     if wanted == flags then return; end
     m:SetInt("$flags", wanted);
     m:Recompute();
