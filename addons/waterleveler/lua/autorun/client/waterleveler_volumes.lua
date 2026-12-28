@@ -205,6 +205,21 @@ end);
 -- not resolve falls back to a translucent blue so the volume never disappears.
 local fallback = Material("color"); -- plain white, tinted by the color below
 local cache = {};
+
+-- Whether the view is under water, looked up once a frame: the water materials then ignore
+-- depth, so the world does not hide a volume's inside faces, and the screen warps. It is a flag
+-- of the material and not cam.IgnoreZ, which draws the mesh in front of the viewmodel.
+local underwater = false;
+local MATERIAL_VAR_IGNOREZ = 32768;
+local function setIgnoreZ(entry, on)
+    if entry.shared then return; end -- not ours: the rest of the map draws with it too
+    local m = entry.mat;
+    local flags = m:GetInt("$flags");
+    local wanted = on and bit.bor(flags, MATERIAL_VAR_IGNOREZ) or bit.band(flags, bit.bnot(MATERIAL_VAR_IGNOREZ));
+    if wanted == flags then return; end
+    m:SetInt("$flags", wanted);
+    m:Recompute();
+end
 local unlitCount = 0;
 -- World textures (LightmappedGeneric etc.) need lightmap data a dynamic
 -- mesh does not have, which renders as black faces and blocky garbage.
@@ -387,6 +402,7 @@ local function wrapGeneric(m)
     end
     return {
         mat = fallback,
+        shared = true,
         color = Color(40, 120, 220, 90),
         vcol = false
     };
@@ -512,6 +528,7 @@ local function mat(name)
                 -- UnlitGeneric (png/jpg) takes its alpha from the vertex colour.
                 entry = {
                     mat = m,
+                    shared = true,
                     color = color_white,
                     vcol = shader == "unlitgeneric",
                     refract = shader == "refract"
@@ -522,6 +539,7 @@ local function mat(name)
         end
 
         cache[name] = entry;
+        setIgnoreZ(entry, underwater);
     end
     return entry;
 end
@@ -1120,12 +1138,14 @@ local function settleFaceState()
     end
 end
 
--- Whether the view is under water, looked up once a frame: the meshes are then drawn over the
--- world, and the screen warps.
-local underwater = false;
 hook.Add("PreRender", "wl_volumes_underwater", function()
     local ply = LocalPlayer();
-    underwater = IsValid(ply) and ply:WaterLevel() >= 3;
+    local now = IsValid(ply) and ply:WaterLevel() >= 3;
+    if now == underwater then return; end
+    underwater = now;
+    for _, entry in pairs(cache) do
+        setIgnoreZ(entry, now);
+    end
 end);
 
 local function drawVolume(bx)
@@ -1274,14 +1294,10 @@ drawFill = function(bx, fill)
     end
 
     if built.mesh then
-        -- From under water the material is drawn over the world.
-        local ignoreZ = underwater and not fill;
         setFaceState(built.entry);
-        if ignoreZ then cam.IgnoreZ(true); end
         if bx.matrix then cam.PushModelMatrix(bx.matrix); end
         built.mesh:Draw();
         if bx.matrix then cam.PopModelMatrix(); end
-        if ignoreZ then cam.IgnoreZ(false); end
     end
 
     if moved then cam.PopModelMatrix(); end
