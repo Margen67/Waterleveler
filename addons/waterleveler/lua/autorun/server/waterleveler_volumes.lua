@@ -4,18 +4,6 @@
 -- cleanup, networking, the debug commands). Shared parts: autorun/waterleveler_volumes.lua.
 require("waterleveler");
 util.AddNetworkString("wl_volumes");
-local bubbleClipping = CreateConVar("waterleveler_bubble_clipping", "1", FCVAR_ARCHIVE, "0 removes the engine patch that clips bullet bubble trails to water volumes", 0, 1);
-local function applyBubbleClipping()
-    if not waterleveler.SetBubbleClipping then -- no module
-        return;
-    end
-
-    local ok, err = waterleveler.SetBubbleClipping(bubbleClipping:GetBool());
-    if not ok then print("[waterleveler] bubble trail clipping: " .. tostring(err)); end
-end
-
-cvars.AddChangeCallback("waterleveler_bubble_clipping", applyBubbleClipping, "wl_volumes_bubbles");
-applyBubbleClipping();
 -- What the volume's handle entity carries (set in WLWater.Spawn).
 ---@class Entity
 ---@field WLHalf Vector

@@ -35,7 +35,6 @@ waterleveler.MoveVolume(id, rows)     -- the volume's first shape through a matr
 waterleveler.BeginBatch()             -- hold back the brush rebuild ...
 waterleveler.EndBatch()               -- ... and do it once
 waterleveler.BubbleClips()            -- server: bullet bubble trails clipped to a volume
-waterleveler.SetBubbleClipping(on) -- server: true, or false and why not
 waterleveler.AttachFluid(physobj, nx, ny, nz, dist [, damping] [, options])  -- experimental buoyancy; options.contents = "water"|"slime"
 waterleveler.DetachFluid(id)
 waterleveler.FluidCount()
@@ -79,7 +78,6 @@ Limits (read these):
   few of those overflow the client's 500 temp-ent limit. The function is detoured: the trail
   is clipped to the volume it is in (or enters) and `count` is scaled by the kept fraction.
   Trails outside every volume are untouched.
-  `waterleveler_bubble_clipping 0` removes the detour.
 
 ## Parented volumes
 

@@ -142,8 +142,6 @@ Overrides are dropped when the entity is removed and when the module unloads.
 | `waterleveler.IsHooked()`      | Whether the engine hook is active               |
 | `waterleveler.HookStatus()`    | Which hooks are active and where                |
 
-The server convar `waterleveler_bubble_clipping` (default 1) turns the bullet bubble trail patch on and off.
-
 Console commands: `waterleveler_status` (server) and `waterleveler_client_status` (client). More are in [NOTES.md](../docs/NOTES.md).
 
 ## Original game bugs
