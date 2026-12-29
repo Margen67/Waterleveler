@@ -144,11 +144,11 @@ be sent by the server, so every player who should see volumes correctly needs
 `garrysmod/lua/bin`.
 
 Known game bugs (not caused by this module): crowbar hit splashes and bubble trails are
-missing in multiplayer. In the SDK 2013 source underwater bullet bubbles need
-`maxClients == 1` (`CBaseEntity::ShouldDrawUnderwaterBulletBubbles`); not yet checked in GMod's
-binaries.
+missing in multiplayer (see Open work).
 
 Not verified:
+- Moving a parented fluid as a physics shadow, destroying the object of a removed one, and the
+  `$ignorez` underwater flag. (The earlier crash fix, which rebuilt the fluid, was confirmed.)
 - A dedicated server with several clients at once.
 - Since the explosion, trace and contents hooks were removed: the water explosion from
   barrels, RPGs, grenades and SLAMs, left to the engine now.
@@ -196,6 +196,24 @@ explosions are gone; the underwater fleck patch (`waterleveler_underwater_flecks
 
 ## Open work
 
+- **Multiplayer effects** (asked for, not written): fix bubble trails, crowbar and "wake"
+  splashes with a server patch behind a convar. Ask what "wake splashes" means. Needs the x64
+  `server.dll`, `client.dll`, `server_srv.so` and `client.so` again (dev branch was used). Found:
+  - GMod's `CGlobalVars::maxClients` is at +0x1C. Underwater bubbles need `maxClients == 1`
+    and the local player at water level 3. Windows: inlined in `FireBullets` (a flag tested
+    before `CreateBubbleTrailTracer`), where the shooter's level should be checked instead.
+    Linux: the copy in `HandleShotImpactingWater` (the `waterbullet` entity) was found, and an
+    unused out-of-line copy; the one in `FireBullets` was not.
+  - Temp entities skip the player who caused them: `CTempEntsSystem::SuppressTE` reads the
+    `m_pSuppressHost` handle at `te` +0x14 (Windows). So the shooter needs it cleared around
+    `te->BubbleTrail` and `DispatchEffect("watersplash")`. `client.dll` never dispatches
+    `watersplash`, so that cannot double it. Untested in game: `cl_predictweapons 0` should
+    bring the crowbar splash back.
+- **Bubble trail clipping on real water** (asked about only): test point contents along the
+  trail and bisect to the exit; it could replace the hull clipping.
+- **FluidEndTouch patch**: probably unneeded if the object is destroyed before `DetachFluid`
+  (the controller is then still alive in the callback), in the same tick. Untested.
+- `master` fails cargo-outdated (`region` 4.1.1); the user declined updating it there.
 - **Infinite Map support** (gmod-infinite-map by meetric1). Volumes should draw only in their
   own chunk (currently every chunk) and replace the addon's fake water (a global plane at
   z < -5000) if possible. Done: Rust `SetVolumeActive`; the server stores volumes
