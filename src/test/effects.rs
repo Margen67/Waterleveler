@@ -15,6 +15,11 @@ pub(crate) fn gate_code_replaces_exactly_the_check() {
         [0x48, 0xA1, 0x88, 0x77, 0x66, 0x55, 0x44, 0x33, 0x22, 0x11]
     );
     assert!(code[10..].iter().all(|&b| b == 0x90));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+pub(crate) fn linux_gate_code_jumps_past_the_call() {
     // Linux: the 20 matched bytes, ending in a jump 9 bytes past the old `je` target.
     let code = linux_gate_code(-0x212B, 0);
     assert_eq!(code.len(), 20);
@@ -69,6 +74,7 @@ pub(crate) fn effect_patches_fit_server_dll() {
     }
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 pub(crate) fn effect_patches_fit_the_dev_server_so() {
     use linux_sigs as l;

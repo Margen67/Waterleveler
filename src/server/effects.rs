@@ -94,7 +94,7 @@ pub(crate) fn windows_gate_code(jcc: u8, shooter: usize) -> Vec<u8> {
 /// Linux: the `maxClients == 1` block is out of line, behind the `je` that ends the matched
 /// 20 bytes. Load the shooter instead and jump past the block's `UTIL_GetLocalPlayer(0, 0)`
 /// call (9 bytes) to its `test rax, rax`.
-#[cfg(any(not(windows), test))]
+#[cfg(target_os = "linux")]
 pub(crate) fn linux_gate_code(je_rel: i32, shooter: usize) -> Vec<u8> {
     let mut code = load_rax(shooter, 15);
     code.push(0xE9);
@@ -116,7 +116,7 @@ pub(crate) unsafe fn windows_gates(
     }
 }
 
-#[cfg(any(not(windows), test))]
+#[cfg(target_os = "linux")]
 pub(crate) unsafe fn linux_gates(
     base: *const u8,
     shooter: usize,
