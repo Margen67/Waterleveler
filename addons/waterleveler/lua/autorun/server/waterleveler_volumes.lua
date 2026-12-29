@@ -378,6 +378,18 @@ local function parentVolume(id, b, e, parent)
     if b.floats then setBuoyancy(parent, false); end
 end
 
+-- Underwater bullet bubbles, melee water splashes and your own water entry and exit splashes,
+-- which the game lacks in multiplayer.
+local mpEffects = CreateConVar("waterleveler_mp_effects", "0", FCVAR_ARCHIVE, "Patch the server so underwater bullet bubbles and your own melee, water entry and exit splashes appear in multiplayer", 0, 1);
+local function applyMPEffects()
+    if game.SinglePlayer() then return; end
+    local ok, err = waterlevelercore.SetMPEffects(mpEffects:GetBool());
+    if not ok then ErrorNoHalt("[waterleveler] multiplayer effects inactive: " .. tostring(err) .. "\n"); end
+end
+
+cvars.AddChangeCallback("waterleveler_mp_effects", applyMPEffects, "waterleveler");
+applyMPEffects();
+
 -- Debug: let the tool remove volumes that other Lua created too (replicated: the tool's
 -- client side asks it as well).
 local removeAny = CreateConVar("waterleveler_debug_remove_any", "0", FCVAR_REPLICATED, "Debug: the Water Volume tool may remove volumes created by Lua code, not only its own", 0, 1);

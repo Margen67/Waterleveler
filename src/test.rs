@@ -9,6 +9,7 @@ mod brush;
 mod bubble;
 mod collision;
 mod decode;
+mod effects;
 mod fluid;
 mod hull;
 mod linux;

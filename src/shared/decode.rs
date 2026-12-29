@@ -74,6 +74,14 @@ pub(crate) fn only_global(code: &[Instruction]) -> Result<usize, &'static str> {
     }
 }
 
+/// The global that the match's last RIP-relative load refers to.
+#[cfg(feature = "server")]
+pub(crate) fn last_global(code: &[Instruction]) -> Result<usize, &'static str> {
+    global_loads(code)
+        .last()
+        .ok_or("the matched code does not load a global")
+}
+
 /// The displacement of a memory operand addressed off a general register (not RIP or RSP),
 /// if it is an offset into a game object rather than a stack slot or a small field.
 #[cfg(all(feature = "server", any(windows, test, target_os = "linux")))]

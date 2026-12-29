@@ -314,7 +314,7 @@ pub(crate) unsafe fn open_server(l: State) -> i32 {
         let base = l.get_top();
 
         // Global `waterleveler` table.
-        l.create_table(0, 18);
+        l.create_table(0, 29);
         let t = base + 1;
         set_fn(l, t, c"AddVolume", l_add_volume);
         set_fn(l, t, c"RemoveVolume", l_remove_volume);
@@ -332,6 +332,7 @@ pub(crate) unsafe fn open_server(l: State) -> i32 {
         set_fn(l, t, c"HasBrushes", l_has_brushes);
         set_fn(l, t, c"MoveVolume", l_move_volume);
         set_fn(l, t, c"BubbleClips", l_bubble_clips);
+        set_fn(l, t, c"SetMPEffects", l_set_mp_effects);
         set_fn(l, t, c"AttachFluid", l_attach_fluid);
         set_fn(l, t, c"DetachFluid", l_detach_fluid);
         set_fn(l, t, c"FluidCount", l_fluid_count);
@@ -397,6 +398,7 @@ pub(crate) unsafe fn close_server(l: State) -> i32 {
         hook_state::fluid_detach_all();
         // Remove the detour first so the engine never calls into unloaded code.
         hook_state::uninstall();
+        remove_effects();
         hook_state::uninstall_extras();
         override_clear();
         volumes().clear();

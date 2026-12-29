@@ -136,6 +136,14 @@ pub(crate) unsafe fn hook_bubble_trail(
                 action = clip_bubble_trail_by(&vols, f, d);
             }
         }
+        // A shot's bubbles are not predicted, so its shooter has to be sent them.
+        let original = |from, to, count| {
+            if SHOOTER.load(Ordering::Relaxed) == 0 {
+                original(from, to, count);
+            } else {
+                unsuppressed(|| original(from, to, count));
+            }
+        };
         match action {
             BubbleClip::Keep => original(from, to, count),
             BubbleClip::Skip => {

@@ -17,7 +17,6 @@ mod image;
 #[cfg(target_os = "linux")]
 mod linux;
 mod lua_api;
-#[cfg(feature = "client")]
 mod memory;
 #[cfg(all(feature = "server", feature = "client"))]
 mod realm;
@@ -35,7 +34,6 @@ pub(crate) use image::*;
 #[cfg(target_os = "linux")]
 pub(crate) use linux::*;
 pub(crate) use lua_api::*;
-#[cfg(feature = "client")]
 pub(crate) use memory::*;
 #[cfg(all(feature = "server", feature = "client"))]
 pub(crate) use realm::*;

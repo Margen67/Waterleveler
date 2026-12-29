@@ -150,6 +150,9 @@ These happen without this module too:
 
 1. Crowbar hit splashes are missing in multiplayer.
 2. Bullet bubble trails are missing in multiplayer.
+3. You don't see your own splash or ripple when entering or leaving water in multiplayer.
+
+`waterleveler_mp_effects 1` (server convar, off by default) fixes all three.
 
 ## Build
 

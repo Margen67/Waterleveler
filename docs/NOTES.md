@@ -166,6 +166,25 @@ Not verified:
 
 vphysics keeps a list of the fluids each physics object touches and calls the game's `FluidEndTouch` for them when the object is destroyed, even for a fluid controller that was destroyed in the meantime. The splash code in there read the dead controller and crashed the game. The function (`CCollisionEvent::FluidEndTouch`, found by signature) is detoured: for a controller this module destroyed, it skips the splash and does the rest (clears `EFL_TOUCHING_FLUID`, sends `ENTITY_EVENT_WATER_UNTOUCH`). `HookStatus()` shows `FluidEndTouch` when it is active.
 
+## Multiplayer effects
+
+`waterleveler_mp_effects 1` (server convar, `waterlevelercore.SetMPEffects`, off by default;
+nothing is touched until it is first turned on) restores three things (`server/effects.rs`):
+
+- **Underwater bubbles.** The game makes them only when `maxClients == 1` and player 1 is at
+  water level 3. The check is inlined twice (`FireBullets`, `HandleShotImpactingWater`); both
+  are patched to test the shooter, which a detour on `FireBullets` remembers.
+- **Your own water entry and exit.** `CBasePlayer::Splash` (a ripple under 300 units/s, else a
+  splash) is called from the player's movement, server side only. It has nothing to do with the
+  vphysics splash of props: the player shadow's callback flags (0x11) lack the fluid one.
+- **Melee splashes.**
+
+The last two, and the bubbles, are temp entities sent while the player's command runs, which the
+engine hides from that player because their client should predict them. It does not predict
+these, so `DispatchEffect` (`watersplash`, `waterripple`) and `UTIL_BubbleTrail` (during
+`FireBullets`) raise `te`'s `m_nStatusPushed` (+0x18) while sending. `gunshotsplash` is
+predicted and left alone.
+
 ## Water or slime
 
 `AddVolume`, `AddBox` and `CreateVolume` take an optional liquid, `"water"` (default) or `"slime"`, and
@@ -196,19 +215,12 @@ explosions are gone; the underwater fleck patch (`waterleveler_underwater_flecks
 
 ## Open work
 
-- **Multiplayer effects** (asked for, not written): fix bubble trails, crowbar and "wake"
-  splashes with a server patch behind a convar. Ask what "wake splashes" means. Needs the x64
-  `server.dll`, `client.dll`, `server_srv.so` and `client.so` again (dev branch was used). Found:
-  - GMod's `CGlobalVars::maxClients` is at +0x1C. Underwater bubbles need `maxClients == 1`
-    and the local player at water level 3. Windows: inlined in `FireBullets` (a flag tested
-    before `CreateBubbleTrailTracer`), where the shooter's level should be checked instead.
-    Linux: the copy in `HandleShotImpactingWater` (the `waterbullet` entity) was found, and an
-    unused out-of-line copy; the one in `FireBullets` was not.
-  - Temp entities skip the player who caused them: `CTempEntsSystem::SuppressTE` reads the
-    `m_pSuppressHost` handle at `te` +0x14 (Windows). So the shooter needs it cleared around
-    `te->BubbleTrail` and `DispatchEffect("watersplash")`. `client.dll` never dispatches
-    `watersplash`, so that cannot double it. Untested in game: `cl_predictweapons 0` should
-    bring the crowbar splash back.
+- **Multiplayer effects** (written, not tried in game): see Multiplayer effects. Try crowbar,
+  slow and fast water entry and exit, and underwater shots on a server with two clients.
+  Signatures exist for Windows and the Linux dev branch, not the Linux x86-64 branch (needs its
+  `server.so`; there it reports not found and does nothing).
+- **Old Linux test address:** `linux_patches_install_on_the_mapped_server_so` expects the
+  `SetWaterLevel` address of an older dev `server_srv.so`, and fails on a newer one.
 - **Bubble trail clipping on real water** (asked about only): test point contents along the
   trail and bisect to the exit; it could replace the hull clipping.
 - **FluidEndTouch patch**: probably unneeded if the object is destroyed before `DetachFluid`

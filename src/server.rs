@@ -3,6 +3,7 @@
 // Server realm (gmsv_waterlevelercore).
 
 mod bubble;
+mod effects;
 mod entity;
 mod fluid;
 // The engine's constants and layouts, per platform: Windows (also under `cfg(test)`) or Linux.
@@ -15,6 +16,7 @@ mod state;
 mod windows;
 
 pub(crate) use bubble::*;
+pub(crate) use effects::*;
 pub(crate) use entity::*;
 pub(crate) use fluid::*;
 #[cfg(not(any(windows, test)))]

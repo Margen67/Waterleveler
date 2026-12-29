@@ -108,6 +108,28 @@ pub(crate) const BUBBLE_TRAIL_SIG: &str =
                                     F3 0F 58 15 ?? ?? ?? ?? 0F 29 78 D8 48 8B FA \
                                     44 0F 29 48 B8 48 8B D9 E8";
 
+// ---- Multiplayer effects (see `effects.rs`) ----------------------------
+
+/// The two inlined underwater-bubble checks, `gpGlobals->maxClients == 1 &&
+/// (player = UTIL_GetLocalPlayer()) && player->GetWaterLevel() == 3`: in `FireBullets`
+/// (short jumps) and in `HandleShotImpactingWater` (near jumps).
+pub(crate) const WATER_GATE_SIGS: [&str; 2] = [
+    "48 8B 05 ?? ?? ?? ?? 83 78 1C 01 75 ?? 33 D2 33 C9 E8 ?? ?? ?? ?? 48 85 C0 74 ?? \
+     80 B8 ?? ?? 00 00 03",
+    "48 8B 05 ?? ?? ?? ?? 83 78 1C 01 0F 85 ?? ?? ?? ?? 33 D2 33 C9 E8 ?? ?? ?? ?? \
+     48 85 C0 0F 84 ?? ?? ?? ?? 80 B8 ?? ?? 00 00 03",
+];
+
+/// `CBaseEntity::FireBullets`' prologue.
+pub(crate) const FIRE_BULLETS_SIG: &str = "48 89 4C 24 08 55 53 56 57 41 54 41 56 41 57 \
+    48 8D AC 24 ?? ?? ?? ?? 48 81 EC ?? ?? ?? ?? 0F 10 02 45 33 E4 48 8B F1";
+
+/// `DispatchEffect`, through its `te->DispatchEffect` call; the last global it loads is `te`.
+pub(crate) const DISPATCH_EFFECT_SIG: &str = "48 89 5C 24 08 57 48 83 EC 70 48 8B D9 48 8B FA \
+    48 8D 4C 24 30 E8 ?? ?? ?? ?? 48 8D 05 ?? ?? ?? ?? 48 8B D7 48 8D 4C 24 30 \
+    48 89 44 24 30 E8 ?? ?? ?? ?? 48 8B 0D ?? ?? ?? ?? 48 8D 54 24 30 48 89 7C 24 28 \
+    4C 8B CF 0F 57 D2 48 89 5C 24 20 48 8B 01 FF 90 30 01 00 00";
+
 /// Reads `m_iEFlags`' offset and the `OnEntityEvent` vtable slot out of a match of
 /// `FLUID_END_TOUCH_SIG`.
 pub(crate) unsafe fn learn_fluid_layout(at: *const u8) -> Result<(), &'static str> {

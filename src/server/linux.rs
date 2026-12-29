@@ -41,6 +41,10 @@ pub(crate) const ENTITY_EVENT_SLOT: usize = 0x2f0 / 8;
 
 pub(crate) const BUBBLE_TRAIL_SIG: &str = linux_sigs::BUBBLE_TRAIL_SIG;
 
+pub(crate) const FIRE_BULLETS_SIG: &str = linux_sigs::FIRE_BULLETS_SIG;
+
+pub(crate) const DISPATCH_EFFECT_SIG: &str = linux_sigs::DISPATCH_EFFECT_SIG;
+
 pub(crate) unsafe fn learn_fluid_layout(at: *const u8) -> Result<(), &'static str> {
     unsafe {
         let (flags, event_slot) = fluid_layout_via_load(&decode_match(at, FLUID_END_TOUCH_SIG))?;
