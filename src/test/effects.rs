@@ -30,30 +30,20 @@ pub(crate) fn linux_gate_code_jumps_past_the_call() {
     );
 }
 
-#[test]
-pub(crate) fn only_effects_no_client_predicts_are_unfiltered() {
-    assert!(unpredicted(c"watersplash"));
-    assert!(unpredicted(c"waterripple"));
-    // The client runs the bullet code itself and draws this one.
-    assert!(!unpredicted(c"gunshotsplash"));
-}
-
 /// The patch goes in and comes out, and the hooked functions can be detoured and restored.
-unsafe fn patches_round_trip(gates: &[CodePatch; 2], hooks: [*mut u8; 2]) {
+unsafe fn patches_round_trip(gates: &[CodePatch; 2], hook: *mut u8) {
     unsafe {
         for gate in gates {
             gate.write(true).unwrap();
             gate.write(false).unwrap();
         }
         let slot = AtomicUsize::new(0);
-        for at in hooks {
-            let before = std::slice::from_raw_parts(at, 32).to_vec();
-            let detour = install_detour(at, hook_fire_bullets as *const (), &slot).unwrap();
-            assert_ne!(slot.load(Ordering::SeqCst), 0);
-            assert_ne!(std::slice::from_raw_parts(at, 5), &before[..5]);
-            drop(detour);
-            assert_eq!(std::slice::from_raw_parts(at, 32), &before[..]);
-        }
+        let before = std::slice::from_raw_parts(hook, 32).to_vec();
+        let detour = install_detour(hook, hook_fire_bullets as *const (), &slot).unwrap();
+        assert_ne!(slot.load(Ordering::SeqCst), 0);
+        assert_ne!(std::slice::from_raw_parts(hook, 5), &before[..5]);
+        drop(detour);
+        assert_eq!(std::slice::from_raw_parts(hook, 32), &before[..]);
     }
 }
 
@@ -70,7 +60,7 @@ pub(crate) fn effect_patches_fit_server_dll() {
         let fire = scan_sig(base, FIRE_BULLETS_SIG).expect("FireBullets");
         let dispatch = scan_sig(base, DISPATCH_EFFECT_SIG).expect("DispatchEffect");
         assert!(te_from(dispatch, DISPATCH_EFFECT_SIG).unwrap() > base as usize);
-        patches_round_trip(&gates, [fire, dispatch]);
+        patches_round_trip(&gates, fire);
     }
 }
 
@@ -88,7 +78,7 @@ pub(crate) fn effect_patches_fit_the_dev_server_so() {
         let fire = scan_sig(base, l::FIRE_BULLETS_SIG).expect("FireBullets");
         let dispatch = scan_sig(base, l::DISPATCH_EFFECT_SIG).expect("DispatchEffect");
         assert!(te_from(dispatch, l::DISPATCH_EFFECT_SIG).unwrap() > base as usize);
-        patches_round_trip(&gates, [fire, dispatch]);
+        patches_round_trip(&gates, fire);
     }
 }
 

@@ -378,9 +378,8 @@ local function parentVolume(id, b, e, parent)
     if b.floats then setBuoyancy(parent, false); end
 end
 
--- Underwater bullet bubbles, melee water splashes and your own water entry and exit splashes,
--- which the game lacks in multiplayer.
-local mpEffects = CreateConVar("waterleveler_mp_effects", "0", FCVAR_ARCHIVE, "Patch the server so underwater bullet bubbles and your own melee, water entry and exit splashes appear in multiplayer", 0, 1);
+-- Underwater bullet bubbles, which the game lacks in multiplayer.
+local mpEffects = WLWater.MPEffects;
 local function applyMPEffects()
     if game.SinglePlayer() then return; end
     local ok, err = waterlevelercore.SetMPEffects(mpEffects:GetBool());

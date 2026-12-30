@@ -8,35 +8,6 @@ pub(crate) static BUBBLE_TRAMPOLINE: AtomicUsize = AtomicUsize::new(0);
 
 pub(crate) static BUBBLE_CLIPS: AtomicU64 = AtomicU64::new(0);
 
-/// Parameter interval `[t0, t1]` (clamped to 0..1) in which the segment
-/// `s + t*d` lies inside the box. `None` if it never does.
-pub(crate) fn clip_segment_to_box(
-    s: [f32; 3],
-    d: [f32; 3],
-    lo: [f32; 3],
-    hi: [f32; 3],
-) -> Option<(f32, f32)> {
-    let mut t0 = 0.0f32;
-    let mut t1 = 1.0f32;
-    for i in 0..3 {
-        if d[i].abs() < 1e-9 {
-            if s[i] < lo[i] || s[i] > hi[i] {
-                return None;
-            }
-            continue;
-        }
-        let a = (lo[i] - s[i]) / d[i];
-        let b = (hi[i] - s[i]) / d[i];
-        let (near, far) = if a < b { (a, b) } else { (b, a) };
-        t0 = t0.max(near);
-        t1 = t1.min(far);
-        if t0 > t1 {
-            return None;
-        }
-    }
-    Some((t0, t1))
-}
-
 #[derive(Debug, PartialEq)]
 pub(crate) enum BubbleClip {
     /// Call the engine function unchanged.
@@ -47,55 +18,16 @@ pub(crate) enum BubbleClip {
     Clipped([f32; 3], [f32; 3], f32),
 }
 
-/// What to do with a bubble trail from `from` by `d` (`to - from`).
-pub(crate) fn clip_bubble_trail_by(vols: &[Volume], from: [f32; 3], d: [f32; 3]) -> BubbleClip {
+/// What to do with a bubble trail from `from` by `d` (`to - from`): keep its first stretch
+/// through water.
+pub(crate) fn clip_bubble_trail_by(
+    water: impl Fn([f32; 3]) -> bool,
+    from: [f32; 3],
+    d: [f32; 3],
+) -> BubbleClip {
     let len = d[2].mul_add(d[2], d[1].mul_add(d[1], d[0] * d[0])).sqrt();
-    if len.is_nan() || len <= 1e-3 {
+    if !len.is_finite() || len <= 1e-3 {
         return BubbleClip::Keep;
-    }
-    // A volume the trail starts in wins; otherwise the first one it enters.
-    let mut best: Option<(f32, f32)> = None;
-    let mut starts_inside = false;
-    for v in vols {
-        let Some((mut t0, mut t1)) = clip_segment_to_box(from, d, v.min, v.max) else {
-            continue;
-        };
-        if let Some(h) = v.hull.as_deref() {
-            let Some((enter, exit)) = h.clip(from, d) else {
-                continue;
-            };
-            t0 = t0.max(enter);
-            t1 = t1.min(exit);
-            if t0 > t1 {
-                continue;
-            }
-        }
-        if t0 <= 0.0 {
-            if t1 >= 1.0 {
-                return BubbleClip::Keep; // one box holds the whole trail
-            }
-            if !starts_inside || t1 > best.map_or(0.0, |b| b.1) {
-                best = Some((t0, t1));
-                starts_inside = true;
-            }
-        } else if !starts_inside && best.is_none_or(|b| t0 < b.0) {
-            best = Some((t0, t1));
-        }
-    }
-    let Some((mut a, mut b)) = best else {
-        return BubbleClip::Keep; // not in a volume: the engine's own rules apply
-    };
-    // Keep the new end points a hair inside so the engine's own depth
-    // probe there still sees water.
-    let eps = 0.5 / len;
-    if a > 0.0 {
-        a += eps;
-    }
-    if b < 1.0 {
-        b -= eps;
-    }
-    if b <= a {
-        return BubbleClip::Skip;
     }
     let at = |t: f32| {
         [
@@ -104,7 +36,39 @@ pub(crate) fn clip_bubble_trail_by(vols: &[Volume], from: [f32; 3], d: [f32; 3])
             d[2].mul_add(t, from[2]),
         ]
     };
-    BubbleClip::Clipped(at(a), at(b), b - a)
+    // Steps of 16 units, longer on very long trails to bound the engine calls.
+    let steps = (len / 16.0).ceil().min(1024.0) as u32;
+    let t_of = |i: u32| i as f32 / steps as f32;
+    // The surface between a point in water and one that is not, from the water's side.
+    let surface = |mut wet: f32, mut dry: f32| {
+        for _ in 0..10 {
+            let mid = f32::midpoint(wet, dry);
+            if water(at(mid)) {
+                wet = mid;
+            } else {
+                dry = mid;
+            }
+        }
+        wet
+    };
+    let Some(first) = (0..=steps).find(|&i| water(at(t_of(i)))) else {
+        return BubbleClip::Keep; // no water found: the engine's own rules apply
+    };
+    let a = if first == 0 {
+        0.0
+    } else {
+        surface(t_of(first), t_of(first - 1))
+    };
+    let b = (first + 1..=steps)
+        .find(|&i| !water(at(t_of(i))))
+        .map_or(1.0, |i| surface(t_of(i - 1), t_of(i)));
+    if a <= 0.0 && b >= 1.0 {
+        BubbleClip::Keep
+    } else if (b - a) * len < 1.0 {
+        BubbleClip::Skip
+    } else {
+        BubbleClip::Clipped(at(a), at(b), b - a)
+    }
 }
 
 /// A `Vector` the engine passes by pointer.
@@ -129,11 +93,9 @@ pub(crate) unsafe fn hook_bubble_trail(
         if !from.is_null() && !to.is_null() {
             let f = read_vec3(from);
             let t = read_vec3(to);
-            // Never waits inside an engine callback; no lock is held when the original
-            // is called.
             let d = [t[0] - f[0], t[1] - f[1], t[2] - f[2]];
-            if let Ok(vols) = VOLUMES.try_lock() {
-                action = clip_bubble_trail_by(&vols, f, d);
+            if let Some(water) = water_test() {
+                action = clip_bubble_trail_by(water, f, d);
             }
         }
         // A shot's bubbles are not predicted, so its shooter has to be sent them.

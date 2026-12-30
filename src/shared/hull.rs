@@ -544,31 +544,4 @@ impl Hull {
     pub(crate) fn contains_point(&self, p: [f32; 3]) -> bool {
         self.planes.iter().all(|pl| dot32(pl, p) - pl[3] <= 0.0)
     }
-
-    #[cfg(feature = "server")]
-    /// The fractions of the segment `s + t*d` at which it enters and leaves the hull (not
-    /// clamped to 0..1), `None` if its line never crosses it.
-    pub(crate) fn clip(&self, s: [f32; 3], d: [f32; 3]) -> Option<(f32, f32)> {
-        let (mut enter, mut exit) = (f32::NEG_INFINITY, f32::INFINITY);
-        for pl in &self.planes {
-            let dist = dot32(pl, s) - pl[3];
-            let slope = dot32(pl, d);
-            if slope.abs() < 1e-9 {
-                if dist > 0.0 {
-                    return None;
-                }
-                continue;
-            }
-            let t = -dist / slope;
-            if slope < 0.0 {
-                enter = enter.max(t);
-            } else {
-                exit = exit.min(t);
-            }
-            if enter > exit {
-                return None;
-            }
-        }
-        Some((enter, exit))
-    }
 }

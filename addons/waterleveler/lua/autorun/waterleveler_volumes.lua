@@ -334,3 +334,9 @@ function WLWater.ShapeHull(shape, size, pitch, yaw, roll)
     };
     return points, faces, mins, maxs, surface, group;
 end
+
+-- Underwater bullet bubbles (the server module) and your own melee, water entry and exit
+-- splashes (predicted: autorun/client/waterleveler_splashes.lua) in multiplayer.
+local mpFlags = FCVAR_REPLICATED;
+if SERVER then mpFlags = bit.bor(mpFlags, FCVAR_ARCHIVE); end
+WLWater.MPEffects = CreateConVar("waterleveler_mp_effects", "0", mpFlags, "Show underwater bullet bubbles and your own melee, water entry and exit splashes in multiplayer", 0, 1);

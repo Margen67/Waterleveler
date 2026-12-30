@@ -174,6 +174,25 @@ pub(crate) mod lin {
         }
     }
 
+    /// The engine's export `name`, or null.
+    pub(crate) unsafe fn engine_export(name: &CStr) -> *const c_void {
+        unsafe {
+            let Some((_, path)) =
+                loaded_module(&[b"/engine_srv.so", b"/engine.so", b"/engine_client.so"])
+            else {
+                return std::ptr::null();
+            };
+            // Only asks for the library that is already loaded; it stays loaded after this.
+            let engine = libc::dlopen(path.as_ptr(), libc::RTLD_LAZY | libc::RTLD_NOLOAD);
+            if engine.is_null() {
+                return std::ptr::null();
+            }
+            let export = libc::dlsym(engine, name.as_ptr());
+            libc::dlclose(engine);
+            export
+        }
+    }
+
     /// Load address of the 64-bit Linux client module (`client.so`, or `client_client.so` on the x86-64 branch).
     #[cfg(feature = "client")]
     pub(crate) unsafe fn client_base() -> *const u8 {

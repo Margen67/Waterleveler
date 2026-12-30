@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 Margen67
 
+use super::bubble::fake_engine_trace;
 use super::*;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -25,6 +26,71 @@ pub(crate) fn fleck_signature_matches_once_and_ends_in_the_jae() {
     let skip = usize::from(text[jae + 1]);
     assert_eq!(&text[jae + 2..jae + 4], [0xC6, 0x81]);
     assert_eq!(text[jae + 2 + skip - 1], 0xC3, "ends in ret");
+}
+
+/// Both functions can be hooked, and are whole again afterwards.
+pub(crate) unsafe fn detours_round_trip(targets: [*const u8; 2]) {
+    unsafe {
+        let slot = AtomicUsize::new(0);
+        for at in targets {
+            let before = std::slice::from_raw_parts(at, 32).to_vec();
+            let detour =
+                install_detour(at.cast_mut(), hook_add_particle as *const (), &slot).unwrap();
+            drop(detour);
+            assert_eq!(std::slice::from_raw_parts(at, 32), &before[..]);
+        }
+    }
+}
+
+/// The enhanced flecks: `AddParticle` is found through `CreateWaterEffects`' call to it.
+#[test]
+pub(crate) fn fleck_spawn_call_is_found_in_client_dll() {
+    let Some(d) = client_dll() else {
+        eprintln!("CLIENT_DLL_X64 not set; skipping");
+        return;
+    };
+    let pe = parse_pe(&d);
+    unsafe {
+        let base = map_image_exec(&d, &pe);
+        let check = scan_sig(base, FLECK_SIGS[0].0).expect("the check");
+        let start = function_start(check).expect("the function");
+        assert_eq!(start, check.cast_const());
+        let add = add_particle_of(start).expect("the call");
+        // `push rbx; sub rsp, 0x20; add rcx, 0x10`
+        assert_eq!(
+            std::slice::from_raw_parts(add, 10),
+            [0x40, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x83, 0xC1, 0x10]
+        );
+        detours_round_trip([start, add]);
+    }
+}
+
+/// The hook drops a speck only while one is being spawned out of water.
+#[test]
+pub(crate) fn fleck_filter_keeps_specks_in_water() {
+    unsafe extern "C" fn add(
+        _: *mut c_void,
+        _: u32,
+        _: *const c_void,
+        _: *const f32,
+    ) -> *mut c_void {
+        std::ptr::without_provenance_mut(1)
+    }
+    let _g = TEST_LOCK.lock_unpoisoned();
+    PARTICLE_TRAMPOLINE.store(add as *const () as usize, Ordering::SeqCst);
+    ENGINE_TRACE.store(fake_engine_trace(), Ordering::SeqCst);
+    ENHANCED.store(true, Ordering::SeqCst);
+    let spawn = |x: f32| unsafe {
+        let point = [x, 64.0, 64.0];
+        !hook_add_particle(std::ptr::null_mut(), 0x50, std::ptr::null(), point.as_ptr()).is_null()
+    };
+    SPAWNING.set(true);
+    assert!(spawn(64.0));
+    assert!(!spawn(300.0));
+    SPAWNING.set(false);
+    assert!(spawn(300.0), "other particles are left alone");
+    ENHANCED.store(false, Ordering::SeqCst);
+    ENGINE_TRACE.store(0, Ordering::SeqCst);
 }
 
 #[test]

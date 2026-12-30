@@ -101,33 +101,7 @@ fn random_hulls_hold_their_points_and_every_plane_is_a_face() {
 }
 
 #[test]
-fn segment_clip_agrees_with_point_samples() {
-    let mut rng = Rng(777);
-    for _ in 0..40 {
-        let (_, hull) = random_hull(&mut rng, 10);
-        for _ in 0..50 {
-            let s = rng.point(-200.0, 200.0);
-            let e = rng.point(-200.0, 200.0);
-            let d = [e[0] - s[0], e[1] - s[1], e[2] - s[2]];
-            let clip = hull.clip(s, d);
-            for k in 0..=200 {
-                let t = k as f32 / 200.0;
-                let p = [s[0] + d[0] * t, s[1] + d[1] * t, s[2] + d[2] * t];
-                let inside = hull.contains_point(p);
-                let predicted = clip.is_some_and(|(enter, exit)| t >= enter && t <= exit);
-                // Samples within a hair of a boundary may land either side.
-                if inside != predicted {
-                    let (enter, exit) = clip.unwrap_or((f32::NAN, f32::NAN));
-                    let edge = (t - enter).abs().min((t - exit).abs());
-                    assert!(edge < 1e-3, "t {t}: inside {inside}, clip {clip:?}");
-                }
-            }
-        }
-    }
-}
-
-#[test]
-fn a_slanted_face_clips_and_bounds_the_volume() {
+fn a_slanted_face_bounds_the_volume() {
     let tri = hull_volume(
         1,
         &[
@@ -139,13 +113,6 @@ fn a_slanted_face_clips_and_bounds_the_volume() {
             [0.0, 64.0, 64.0],
         ],
     );
-    let h = tri.hull.as_deref().unwrap();
-    // Straight down onto the top.
-    let (enter, _) = h.clip([10.0, 10.0, 200.0], [0.0, 0.0, -200.0]).unwrap();
-    assert!((enter - 136.0 / 200.0).abs() < 1e-5);
-    // Sideways through the slanted face (x + y = 64).
-    let (enter, _) = h.clip([100.0, 100.0, 30.0], [-100.0, -100.0, 0.0]).unwrap();
-    assert!((enter - 0.68).abs() < 1e-5);
     // A point just outside the slanted face is not inside, one just inside is.
     assert!(!tri.contains_point([33.0, 33.0, 10.0]));
     assert!(tri.contains_point([31.0, 31.0, 10.0]));

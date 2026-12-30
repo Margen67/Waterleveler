@@ -74,10 +74,12 @@ Limits (read these):
   before the entity is removed**. The Water Volume tool builds one per volume.
 - **Bullet bubble trails.** `UTIL_BubbleTrail` clips a trail by water depth only, never
   sideways, and sends one temp entity with `count` bubbles for the whole remaining segment. A
-  shot leaving a volume through a side therefore produced a trail as long as its flight, and a
-  few of those overflow the client's 500 temp-ent limit. The function is detoured: the trail
-  is clipped to the volume it is in (or enters) and `count` is scaled by the kept fraction.
-  Trails outside every volume are untouched.
+  shot leaving water through a side therefore produced a trail as long as its flight, and a
+  few of those overflow the client's 500 temp-ent limit. The function is detoured: the engine
+  is asked for the point contents along the trail (`IEngineTrace::GetPointContents`, every
+  16 units, the surfaces found by bisection) and only its first stretch through water is
+  kept, with `count` scaled to match. This covers any water: the map's, brush entities' and
+  volumes. A trail with no water found is left alone.
 
 ## Parented volumes
 
@@ -108,7 +110,12 @@ A volume whose material is empty is not drawn at all (no mesh); it still works f
 
 The "Underwater screen warp" option (`waterleveler_underwater_warp`, a client setting) turns off the screen overlay that the script draws while you are fully submerged in a volume. Its normal map (`$normalmap`, else `$bumpmap`) and `$refractamount` come from the volume material's `$bottommaterial`, else from the material itself; for what neither sets, `effects/water_warp01` and 0.1. While you are submerged the materials the script creates get `$ignorez`, so the world does not hide a volume's inside faces (not `cam.IgnoreZ`, which draws over the viewmodel; a material used as it is keeps depth testing). World-water style materials reflect `engine/defaultcubemap`, as a mesh has no cubemap of its own.
 
-The "Draw underwater fleck particles" option (`waterleveler_underwater_flecks`, a client setting, on by default) stops the floating specks while you are underwater. They are `fleck_cement` particles that `C_BasePlayer::CreateWaterEffects` spawns while the water level is 3; the client module finds that function's `GetWaterLevel() < 3` check in client.dll / client.so by signature (`FLECK_SIGS`, `linux_sigs::FLECK_SIGS`) and makes its branch to the early return always taken (`waterlevelercore.SetFlecks`): Windows and the Linux x86-64 branch have a `jae`/`jg` over the early return that becomes two NOPs, the Linux dev branch has a `jbe rel32` to it that becomes `nop; jmp rel32`. The original bytes are put back when the option is on or the module unloads. With no match the option does nothing and a warning is printed.
+The "Fleck particles" option (`waterleveler_underwater_flecks`, a client setting) is about the floating specks while you are underwater. They are `fleck_cement` particles that `C_BasePlayer::CreateWaterEffects` spawns while the water level is 3, in a cube around you and only kept below the water surface, so beside a wall of water they appear outside it.
+- **Enabled** (1, default): the game's own.
+- **Enhanced** (2): none outside the water. The function is detoured to know when it is spawning, and `CParticleEffect::AddParticle` (the target of its own call, found after the particle size is loaded) returns null for a point whose contents are not water (`EngineTraceClient003`).
+- **Disabled** (0): the function's `GetWaterLevel() < 3` check, found by signature (`FLECK_SIGS`, `linux_sigs::FLECK_SIGS`), is patched so that it always returns early: Windows and the Linux x86-64 branch have a `jae`/`jg` over the early return that becomes two NOPs, the Linux dev branch has a `jbe rel32` to it that becomes `nop; jmp rel32`.
+
+The bytes are put back and the detours removed when the module unloads. If something is not found the option does nothing and a warning is printed.
 
 Material icons in the spawnmenu (the stock one and Extended Spawnmenu's) have a right-click option "Use in water volume" (below "Copy to clipboard") that sets `waterleveler_material` and switches to the tool.
 
@@ -144,7 +151,7 @@ be sent by the server, so every player who should see volumes correctly needs
 `garrysmod/lua/bin`.
 
 Known game bugs (not caused by this module): crowbar hit splashes and bubble trails are
-missing in multiplayer (see Open work).
+missing in multiplayer (see Multiplayer effects).
 
 Not verified:
 - Moving a parented fluid as a physics shadow, destroying the object of a removed one, and the
@@ -168,22 +175,24 @@ vphysics keeps a list of the fluids each physics object touches and calls the ga
 
 ## Multiplayer effects
 
-`waterleveler_mp_effects 1` (server convar, `waterlevelercore.SetMPEffects`, off by default;
-nothing is touched until it is first turned on) restores three things (`server/effects.rs`):
+`waterleveler_mp_effects 1` (a replicated server convar, off by default) restores three things
+the game only shows in singleplayer, or never shows to the player who caused them:
 
-- **Underwater bubbles.** The game makes them only when `maxClients == 1` and player 1 is at
-  water level 3. The check is inlined twice (`FireBullets`, `HandleShotImpactingWater`); both
-  are patched to test the shooter, which a detour on `FireBullets` remembers.
-- **Your own water entry and exit.** `CBasePlayer::Splash` (a ripple under 300 units/s, else a
-  splash) is called from the player's movement, server side only. It has nothing to do with the
-  vphysics splash of props: the player shadow's callback flags (0x11) lack the fluid one.
-- **Melee splashes.**
-
-The last two, and the bubbles, are temp entities sent while the player's command runs, which the
-engine hides from that player because their client should predict them. It does not predict
-these, so `DispatchEffect` (`watersplash`, `waterripple`) and `UTIL_BubbleTrail` (during
-`FireBullets`) raise `te`'s `m_nStatusPushed` (+0x18) while sending. `gunshotsplash` is
-predicted and left alone.
+- **Underwater bubbles** (`server/effects.rs`, `waterlevelercore.SetMPEffects`; nothing is
+  touched until it is first turned on). The game makes them only when `maxClients == 1` and
+  player 1 is at water level 3. The check is inlined twice (`FireBullets`,
+  `HandleShotImpactingWater`); both are patched to test the shooter, which a detour on
+  `FireBullets` remembers. They are temp entities sent while the player's command runs, which
+  the engine hides from that player, so `UTIL_BubbleTrail` raises `te`'s `m_nStatusPushed`
+  (+0x18, `te` read from `DispatchEffect`) while sending during `FireBullets`.
+- **Your own water entry and exit, and melee splashes**
+  (`autorun/client/waterleveler_splashes.lua`). The server sends these to everyone but you;
+  your client has no code that predicts them, so the script does, in `FinishMove`:
+  - `CBasePlayer::Splash` (server only): on the water level going from or to 0, a
+    `waterripple` (scale 10-12) under 300 units/s, else a `watersplash` (6-8), at the origin.
+  - `CWeaponCrowbar` / `CWeaponStunStick`: every 0.4 / 0.8 s of attack, a swing from above the
+    water whose end (75 units, or what it hits) is in it makes a `watersplash` of scale 8 on
+    the surface.
 
 ## Water or slime
 
@@ -216,13 +225,13 @@ explosions are gone; the underwater fleck patch (`waterleveler_underwater_flecks
 ## Open work
 
 - **Multiplayer effects** (written, not tried in game): see Multiplayer effects. Try crowbar,
-  slow and fast water entry and exit, and underwater shots on a server with two clients.
-  Signatures exist for Windows and the Linux dev branch, not the Linux x86-64 branch (needs its
-  `server.so`; there it reports not found and does nothing).
+  stunstick, slow and fast water entry and exit, and underwater shots on a server with two
+  clients. The bubble patch has signatures for Windows and the Linux dev branch, not the Linux
+  x86-64 branch (needs its `server.so`; there it reports not found and does nothing).
+- **Fleck and bubble water tests** (not tried in game): the enhanced flecks, and bubble
+  trails on map water. Try the x86-64 branches, whose `AddParticle` call was not checked.
 - **Old Linux test address:** `linux_patches_install_on_the_mapped_server_so` expects the
   `SetWaterLevel` address of an older dev `server_srv.so`, and fails on a newer one.
-- **Bubble trail clipping on real water** (asked about only): test point contents along the
-  trail and bisect to the exit; it could replace the hull clipping.
 - **FluidEndTouch patch**: probably unneeded if the object is destroyed before `DetachFluid`
   (the controller is then still alive in the callback), in the same tick. Untested.
 - `master` fails cargo-outdated (`region` 4.1.1); the user declined updating it there.

@@ -35,8 +35,9 @@ pub(crate) unsafe fn install_extras() -> Result<Report, &'static str> {
         if base.is_null() {
             return Err("the server module is not loaded");
         }
-        // Bubble trails are clipped to the volume they are in.
-        let bubble = match scan_sig(base, BUBBLE_TRAIL_SIG)
+        // Bubble trails are clipped to the water they go through.
+        let bubble = match open_engine_trace(c"EngineTraceServer003")
+            .and_then(|()| scan_sig(base, BUBBLE_TRAIL_SIG))
             .and_then(|t| install_detour(t, hook_bubble_trail as *const (), &BUBBLE_TRAMPOLINE))
         {
             Ok(detour) => {

@@ -9,7 +9,19 @@ pub(crate) mod win {
         address
     }
 
-    use windows_sys::Win32::System::LibraryLoader::GetModuleHandleA;
+    use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleA, GetProcAddress};
+
+    /// The engine's export `name`, or null.
+    pub(crate) unsafe fn engine_export(name: &std::ffi::CStr) -> *const std::ffi::c_void {
+        unsafe {
+            let engine = GetModuleHandleA(c"engine.dll".as_ptr().cast());
+            if engine.is_null() {
+                return std::ptr::null();
+            }
+            GetProcAddress(engine, name.as_ptr().cast())
+                .map_or(std::ptr::null(), |f| f as *const std::ffi::c_void)
+        }
+    }
 
     #[cfg(feature = "server")]
     pub(crate) unsafe fn server_base() -> *const u8 {

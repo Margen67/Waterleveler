@@ -498,7 +498,15 @@ if CLIENT then
         local outline = panel:CheckBox("Outline", "waterleveler_outline");
         showWhen(colorMixer("outline"), function() return flag("outline"); end);
         local warp = panel:CheckBox("Underwater screen warp", "waterleveler_underwater_warp");
-        panel:CheckBox("Draw underwater fleck particles", "waterleveler_underwater_flecks");
+        local flecksRow, flecks = comboRow("Fleck particles");
+        flecks:SetTooltip("The specks that float around you underwater. Enhanced: none outside the water.");
+        local flecksNow = GetConVar("waterleveler_underwater_flecks"):GetInt();
+        for _, choice in ipairs({{"Enabled", 1}, {"Enhanced", 2}, {"Disabled", 0}}) do
+            flecks:AddChoice(choice[1], choice[2], choice[2] == flecksNow);
+        end
+
+        bindDropdown(flecks, "waterleveler_underwater_flecks", function(value) return math.floor(tonumber(value) or 1); end);
+        panel:AddItem(flecksRow);
         -- Debug (minimized): these only change what this client draws, for every volume, in fixed
         -- colors (blue water, green slime) that ignore the colors above.
         local debugForm = vgui.Create("DForm", panel);

@@ -9,9 +9,10 @@
 //!   `HandleShotImpactingWater`); both are patched to test the shooter instead, which the
 //!   detour on `FireBullets` remembers.
 //! - Temp entities skip the player whose command is running, because the client is expected
-//!   to predict them. It never predicts these bubbles, the splash or ripple of entering and
-//!   leaving water, or the melee splash, so prediction filtering is off while they are sent (what `CDisablePredictionFiltering`
-//!   does). The other bullet effects are predicted, so they stay filtered.
+//!   to predict them. It never predicts these bubbles, so prediction filtering is off while
+//!   they are sent (what `CDisablePredictionFiltering` does). The player's own water entry,
+//!   exit and melee splashes are predicted by the addon instead
+//!   (`autorun/client/waterleveler_splashes.lua`).
 
 use crate::*;
 use detour::RawDetour;
@@ -25,7 +26,6 @@ pub(crate) static SHOOTER: AtomicUsize = AtomicUsize::new(0);
 pub(crate) static TE: AtomicUsize = AtomicUsize::new(0);
 
 pub(crate) static FIRE_BULLETS_TRAMPOLINE: AtomicUsize = AtomicUsize::new(0);
-pub(crate) static DISPATCH_EFFECT_TRAMPOLINE: AtomicUsize = AtomicUsize::new(0);
 
 /// `IPredictionSystem::m_nStatusPushed` in `CTempEntsSystem`: above 0, nothing is filtered.
 const TE_STATUS_PUSHED: usize = 0x18;
@@ -34,7 +34,6 @@ struct Effects {
     gates: [CodePatch; 2],
     on: bool,
     _fire_bullets: RawDetour,
-    _dispatch_effect: RawDetour,
 }
 
 static EFFECTS: Mutex<Option<Effects>> = Mutex::new(None);
@@ -164,31 +163,6 @@ pub(crate) unsafe fn hook_fire_bullets(this: *mut c_void, info: *const c_void) {
 }
 }
 
-engine_abi_item! {
-/// Replacement for `DispatchEffect(const char *name, const CEffectData &data)`.
-pub(crate) unsafe fn hook_dispatch_effect(name: *const c_char, data: *const c_void) {
-    unsafe {
-        let original: engine_fn!((*const c_char, *const c_void)) =
-            std::mem::transmute(DISPATCH_EFFECT_TRAMPOLINE.load(Ordering::Relaxed));
-        let on = EFFECTS
-            .try_lock()
-            .is_ok_and(|e| e.as_ref().is_some_and(|e| e.on));
-        if on && !name.is_null() && unpredicted(CStr::from_ptr(name)) {
-            unsuppressed(|| original(name, data));
-        } else {
-            original(name, data);
-        }
-    }
-}
-}
-
-/// Effects the server sends during a player's command that no client predicts: `Splash()`
-/// (a player entering or leaving water: a ripple when slow, a splash when fast) and the
-/// melee splash.
-pub(crate) fn unpredicted(effect: &CStr) -> bool {
-    effect == c"watersplash" || effect == c"waterripple"
-}
-
 /// Runs `send` with temp-entity prediction filtering off, so the player whose command is
 /// running gets the effect too.
 pub(crate) unsafe fn unsuppressed(send: impl FnOnce()) {
@@ -231,16 +205,10 @@ unsafe fn install() -> Result<Effects, &'static str> {
             hook_fire_bullets as *const (),
             &FIRE_BULLETS_TRAMPOLINE,
         )?;
-        let dispatch_effect = install_detour(
-            dispatch,
-            hook_dispatch_effect as *const (),
-            &DISPATCH_EFFECT_TRAMPOLINE,
-        )?;
         Ok(Effects {
             gates,
             on: false,
             _fire_bullets: fire_bullets,
-            _dispatch_effect: dispatch_effect,
         })
     }
 }

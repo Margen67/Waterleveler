@@ -12,8 +12,8 @@ categories = ["game-development"]
 # `gmod` wraps the Lua C API (it loads lua_shared at runtime, so there is no import library);
 # its default `hax` feature (signature scanning and detours) is not used, and it needs Rust
 # nightly. `object` reads the PE and ELF headers and `region` changes code protection.
-# `detour` (the server's inline hooks) with `iced-x86` (reading offsets from the code) are only
-# built for the server; `region` (code patches) for both.
+# `detour` (inline hooks) and `region` (code patches) are built for both; `iced-x86` (reading
+# offsets from the code) only for the server.
 [dependencies]
 bitflags = "2.13.3"
 detour = { version = "0.11.1", optional = true }
@@ -37,7 +37,7 @@ libc = "0.2.192"
 [features]
 default = ["server", "client"]
 server = ["dep:detour", "dep:iced-x86", "dep:region"]
-client = ["dep:region"]
+client = ["dep:detour", "dep:region"]
 
 [lib]
 name = "gmsv_waterlevelercore"

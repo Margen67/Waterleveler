@@ -1459,10 +1459,12 @@ end);
 local warpEnabled = CreateClientConVar("waterleveler_underwater_warp", "1", true, false, "0 removes the underwater screen warp", 0, 1):GetBool();
 cvars.AddChangeCallback("waterleveler_underwater_warp", function(_, _, new) warpEnabled = tobool(new); end, "wl_volumes_warp");
 -- The specks that float in the water are fleck particles the engine spawns while the player
--- is fully submerged. The client module patches that out of client.dll when this is off.
-local drawFlecks = CreateClientConVar("waterleveler_underwater_flecks", "1", true, false, "0 stops the floating fleck particles while underwater", 0, 1);
+-- is fully submerged, also outside the water next to it. The client module changes that.
+local flecks = CreateClientConVar("waterleveler_underwater_flecks", "1", true, false, "Floating fleck particles while underwater: 0 none, 1 the game's own, 2 only in water", 0, 2);
 local function applyFlecks()
-    if waterlevelercore and waterlevelercore.SetFlecks then waterlevelercore.SetFlecks(drawFlecks:GetBool()); end
+    if not waterlevelercore or not waterlevelercore.SetFlecks then return; end
+    local ok, err = waterlevelercore.SetFlecks(flecks:GetInt());
+    if not ok then ErrorNoHalt("[waterleveler] fleck option inactive: " .. tostring(err) .. "\n"); end
 end
 
 cvars.AddChangeCallback("waterleveler_underwater_flecks", applyFlecks, "wl_volumes_flecks");

@@ -16,10 +16,10 @@ supported.
 | Splashes         | Bullets, grenades, props and players splash and make ripples               |
 | Buoyancy         | Props float; damping, currents, torque and viscosity are adjustable        |
 | Explosions       | Underwater explosions use the water effect, with the muffled sound         |
-| Bubble trails    | Bullets leave bubbles, clipped to the volume                               |
+| Bubble trails    | Bullets leave bubbles, kept inside the water (map water too)               |
 | Moving water     | A volume can be parented to an entity and moves and turns with it          |
 | Water or slime   | Slime has its own splashes, slower wading and physics material             |
-| Underwater view  | The screen warp and underwater sound muffling work                         |
+| Underwater view  | Screen warp and muffled sound; fleck particles can be kept in the water    |
 | Multiplayer      | Clients that join later see every volume; undo and cleanup work            |
 
 Details of how each one works are in [NOTES.md](../docs/NOTES.md).

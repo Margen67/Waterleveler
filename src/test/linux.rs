@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 Margen67
 
+use super::signatures::detours_round_trip;
 use super::*;
 
 /// A real 64-bit Linux build the tests can run against, and what is known about it. The files
@@ -223,6 +224,18 @@ pub(crate) fn linux_fleck_signature_matches_once_per_build() {
                 assert_eq!(&bytes[..2], [0x0F, 0x86], "{name}: jbe");
             } else {
                 assert_eq!(bytes[0], 0x7F, "{name}: jg");
+            }
+            unsafe {
+                let base = map_elf(&d);
+                let start = function_start(base.add(at)).expect("CreateWaterEffects");
+                let add = add_particle_of(start).expect("its AddParticle call");
+                // `push rbp; add rdi, 0x10`
+                assert_eq!(
+                    std::slice::from_raw_parts(add, 5),
+                    [0x55, 0x48, 0x83, 0xC7, 0x10],
+                    "{name}"
+                );
+                detours_round_trip([start, add]);
             }
         }
     }

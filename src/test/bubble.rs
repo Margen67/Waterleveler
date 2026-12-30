@@ -19,62 +19,54 @@ pub(crate) fn bubble_trail_signature_is_unique_in_server_dll() {
     println!("UTIL_BubbleTrail at server.dll+{:#x}", text_rva + hits[0]);
 }
 
+/// Water in the box from the origin to (128, 128, 128), and past x = 500 up to x = 600.
+fn two_pools(p: [f32; 3]) -> bool {
+    let side = |v: f32| (0.0..=128.0).contains(&v);
+    (side(p[0]) || (500.0..=600.0).contains(&p[0])) && side(p[1]) && side(p[2])
+}
+
 #[test]
 pub(crate) fn bubble_trail_clip_math() {
-    let v = [water(1, [0.0; 3], [128.0; 3])];
-    // Fully inside, or nowhere near: unchanged.
-    assert_eq!(
-        clip_bubble_trail_by(&v, [10.0; 3], [90.0, 90.0, 90.0]),
-        BubbleClip::Keep
-    );
-    assert_eq!(
-        clip_bubble_trail_by(&v, [500.0; 3], [100.0, 100.0, 100.0]),
-        BubbleClip::Keep
-    );
-    assert_eq!(
-        clip_bubble_trail_by(&v, [5.0, 5.0, 5.0], [0.0, 0.0, 0.0]),
-        BubbleClip::Keep
-    );
+    let clip = |from, d| clip_bubble_trail_by(two_pools, from, d);
+    // Fully in water, never in it, or no length: unchanged.
+    assert_eq!(clip([10.0; 3], [90.0, 90.0, 90.0]), BubbleClip::Keep);
+    assert_eq!(clip([900.0; 3], [100.0, 100.0, 100.0]), BubbleClip::Keep);
+    assert_eq!(clip([5.0; 3], [0.0; 3]), BubbleClip::Keep);
 
-    // Out through a side wall: 64 inside, 1000 units of flight.
-    let BubbleClip::Clipped(a, b, frac) =
-        clip_bubble_trail_by(&v, [64.0, 64.0, 64.0], [1000.0, 0.0, 0.0])
-    else {
+    // Out through a side: cut where the first stretch of water ends.
+    let BubbleClip::Clipped(a, b, frac) = clip([64.0, 64.0, 64.0], [1000.0, 0.0, 0.0]) else {
         panic!("expected a clip");
     };
     assert_eq!(a, [64.0, 64.0, 64.0]);
-    assert!(
-        (b[0] - 127.5).abs() < 1e-3,
-        "{b:?}: exit point nudged 0.5 inside"
-    );
-    assert!((frac - 63.5 / 1000.0).abs() < 1e-5, "{frac}");
+    assert!((127.9..=128.0).contains(&b[0]), "{b:?}");
+    assert!((frac - 0.064).abs() < 1e-3, "{frac}");
 
-    // From outside through the box: clipped at both walls.
-    let BubbleClip::Clipped(a, b, frac) =
-        clip_bubble_trail_by(&v, [-100.0, 64.0, 64.0], [400.0, 0.0, 0.0])
-    else {
+    // From outside through the water: cut at both surfaces.
+    let BubbleClip::Clipped(a, b, _) = clip([-100.0, 64.0, 64.0], [400.0, 0.0, 0.0]) else {
         panic!("expected a clip");
     };
-    assert!((a[0] - 0.5).abs() < 1e-3 && (b[0] - 127.5).abs() < 1e-3);
-    assert!((frac - 127.0 / 400.0).abs() < 1e-5);
+    assert!((0.0..=0.1).contains(&a[0]) && (127.9..=128.0).contains(&b[0]));
 
-    // Grazing the wall leaves less than the nudge: nothing to draw.
+    // Less than a unit in water: nothing to draw.
     assert_eq!(
-        clip_bubble_trail_by(&v, [127.9, 64.0, 64.0], [872.1, 0.0, 0.0]),
+        clip([127.9, 64.0, 64.0], [872.1, 0.0, 0.0]),
         BubbleClip::Skip
     );
+}
 
-    // Two volumes: the one the trail starts in wins.
-    let two = [
-        water(1, [200.0, 0.0, 0.0], [328.0, 128.0, 128.0]),
-        water(2, [0.0; 3], [128.0; 3]),
-    ];
-    let BubbleClip::Clipped(_, b, _) =
-        clip_bubble_trail_by(&two, [64.0, 64.0, 64.0], [936.0, 0.0, 0.0])
-    else {
-        panic!("expected a clip");
-    };
-    assert!((b[0] - 127.5).abs() < 1e-3);
+/// A fake `IEngineTrace` whose water is `two_pools`.
+pub(crate) fn fake_engine_trace() -> usize {
+    unsafe extern "C" fn contents(_: *mut c_void, point: *const f32, _: *mut *mut c_void) -> c_int {
+        let point = unsafe { point.cast::<[f32; 3]>().read() };
+        if two_pools(point) {
+            0x20
+        } else {
+            0
+        }
+    }
+    // Leaked: a C++ object is a pointer to its table of functions.
+    let vtable: &[*const (); 1] = Box::leak(Box::new([contents as *const ()]));
+    std::ptr::from_ref(Box::leak(Box::new(vtable.as_ptr()))) as usize
 }
 
 pub(crate) type BubbleCall = ([f32; 3], [f32; 3], i32);
@@ -102,8 +94,7 @@ pub(crate) fn bubble_hook_clips_count_and_releases_the_lock() {
         BUBBLE_TRAMPOLINE.store(fake_bubble_trail as *const () as usize, Ordering::SeqCst);
         BUBBLE_CALLS.lock().unwrap().clear();
         let clips = BUBBLE_CLIPS.load(Ordering::Relaxed);
-        volumes().clear();
-        volumes().push(water(1, [0.0; 3], [128.0; 3]));
+        ENGINE_TRACE.store(fake_engine_trace(), Ordering::SeqCst);
 
         let from = [64.0f32, 64.0, 64.0];
         let to = [1064.0f32, 64.0, 64.0];
@@ -111,27 +102,16 @@ pub(crate) fn bubble_hook_clips_count_and_releases_the_lock() {
         {
             let calls = BUBBLE_CALLS.lock().unwrap();
             assert_eq!(calls.len(), 1);
-            assert!((calls[0].1[0] - 127.5).abs() < 1e-3);
-            assert_eq!(calls[0].2, 8, "ceil(125 * 0.0635)");
+            assert!((127.9..=128.0).contains(&calls[0].1[0]));
+            assert_eq!(calls[0].2, 8, "ceil(125 * 0.064)");
             drop(calls);
         }
         assert_eq!(BUBBLE_CLIPS.load(Ordering::Relaxed), clips + 1);
 
-        // Inside the volume the original must be able to take the writers' lock, which
-        // edits hold. (The fake just proves the lock is free at call time.)
-        unsafe extern "win64" fn lock_probe(_: *const f32, _: *const f32, _: c_int) {
-            assert!(
-                VOLUMES.try_lock().is_ok(),
-                "the volumes are locked across the original call"
-            );
-        }
-        BUBBLE_TRAMPOLINE.store(lock_probe as *const () as usize, Ordering::SeqCst);
-        hook_bubble_trail(from.as_ptr(), to.as_ptr(), 125);
-
         // Unrelated trail: passed through untouched.
         BUBBLE_TRAMPOLINE.store(fake_bubble_trail as *const () as usize, Ordering::SeqCst);
         BUBBLE_CALLS.lock().unwrap().clear();
-        let a = [500.0f32, 0.0, 0.0];
+        let a = [700.0f32, 0.0, 0.0];
         let b = [900.0f32, 0.0, 0.0];
         hook_bubble_trail(a.as_ptr(), b.as_ptr(), 50);
         assert_eq!(BUBBLE_CALLS.lock().unwrap()[0], (a, b, 50));
@@ -142,7 +122,7 @@ pub(crate) fn bubble_hook_clips_count_and_releases_the_lock() {
         hook_bubble_trail(g.as_ptr(), to.as_ptr(), 50);
         assert!(BUBBLE_CALLS.lock().unwrap().is_empty());
 
-        volumes().clear();
+        ENGINE_TRACE.store(0, Ordering::SeqCst);
     }
 }
 

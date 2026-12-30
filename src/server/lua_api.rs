@@ -240,7 +240,7 @@ pub(crate) unsafe fn l_fluid_count(l: State) -> i32 {
     }
 }
 
-/// `waterleveler.BubbleClips()` - bullet bubble trails clipped to a volume
+/// `waterleveler.BubbleClips()` - bullet bubble trails clipped to the water
 #[gmod::lua_function]
 pub(crate) unsafe fn l_bubble_clips(l: State) -> i32 {
     unsafe {
