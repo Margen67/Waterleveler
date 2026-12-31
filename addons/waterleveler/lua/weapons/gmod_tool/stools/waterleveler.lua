@@ -21,10 +21,11 @@ TOOL.ClientConVar = {
     offset_x = "0",
     offset_y = "0",
     offset_z = "0",
-    liquid = "water", -- "water" or "slime": the contents and the fluid's physics material
+    liquid = "water", -- "water" or "slime": the contents, and what the density and colours are reset to
     fluid = "1",
+    fluid_density = "1000", -- kg/m³: the liquid's (reset when the liquid changes)
     fluid_damping = "0.01",
-    fluid_torque = "0",
+    fluid_torque = "0.01",
     fluid_viscosity = "0",
     fluid_aero = "0",
     fluid_current_x = "0",
@@ -51,7 +52,7 @@ local function isSolid(material)
     return string.lower(string.Trim(material)) == string.lower(solidMaterial);
 end
 
-local maxFluid, maxCurrent = 10, 1000;
+local fluidLimits = WLWater.FluidLimits;
 -- The numeric convars have limits: the console can't set a value outside them.
 -- (Created here, before the tool registers TOOL.ClientConVar, which would
 -- otherwise create them without limits.)
@@ -67,13 +68,14 @@ if CLIENT then
         offset_y = {-maxSize, maxSize},
         offset_z = {-maxSize, maxSize},
         fluid = {0, 1},
-        fluid_damping = {-maxFluid, maxFluid},
-        fluid_torque = {-maxFluid, maxFluid},
-        fluid_viscosity = {-maxFluid, maxFluid},
+        fluid_density = fluidLimits.density,
+        fluid_damping = fluidLimits.damping,
+        fluid_torque = fluidLimits.torque,
+        fluid_viscosity = fluidLimits.viscosity,
         fluid_aero = {0, 1},
-        fluid_current_x = {-maxCurrent, maxCurrent},
-        fluid_current_y = {-maxCurrent, maxCurrent},
-        fluid_current_z = {-maxCurrent, maxCurrent},
+        fluid_current_x = fluidLimits.currentx,
+        fluid_current_y = fluidLimits.currenty,
+        fluid_current_z = fluidLimits.currentz,
         color_r = {0, 255},
         color_g = {0, 255},
         color_b = {0, 255},
@@ -213,15 +215,16 @@ local function create(tool, trace, parent)
         parent = parent,
         liquid = tool:GetClientInfo("liquid"), -- the spawn functions normalize it
         fluid = tool:GetClientNumber("fluid", 1) ~= 0,
-        fluidOptions = {
-            damping = math.Clamp(tool:GetClientNumber("fluid_damping", 0.01), -maxFluid, maxFluid),
-            torque = math.Clamp(tool:GetClientNumber("fluid_torque"), -maxFluid, maxFluid),
-            viscosity = math.Clamp(tool:GetClientNumber("fluid_viscosity"), -maxFluid, maxFluid),
+        fluidOptions = WLWater.CleanFluid({
+            density = tool:GetClientInfo("fluid_density"), -- "" (the liquid's) from an older client
+            damping = tool:GetClientNumber("fluid_damping", 0.01),
+            torque = tool:GetClientNumber("fluid_torque", 0.01),
+            viscosity = tool:GetClientNumber("fluid_viscosity"),
             aerodynamics = tool:GetClientNumber("fluid_aero") ~= 0,
-            currentx = math.Clamp(tool:GetClientNumber("fluid_current_x"), -maxCurrent, maxCurrent),
-            currenty = math.Clamp(tool:GetClientNumber("fluid_current_y"), -maxCurrent, maxCurrent),
-            currentz = math.Clamp(tool:GetClientNumber("fluid_current_z"), -maxCurrent, maxCurrent),
-        },
+            currentx = tool:GetClientNumber("fluid_current_x"),
+            currenty = tool:GetClientNumber("fluid_current_y"),
+            currentz = tool:GetClientNumber("fluid_current_z"),
+        }),
         material = solid and "" or material,
         solid = solid,
         color = readColor(get, "color"),
@@ -325,9 +328,10 @@ if CLIENT then
         end, convar .. "_dropdown");
     end
 
-    -- The colours and the material follow the liquid: blue for water, green for slime.
+    -- The density, the colours and the material follow the liquid; nothing else of the fluid does.
     cvars.AddChangeCallback("waterleveler_liquid", function(_, _, value)
         local liquid = WLWater.IsSlime(value) and "slime" or "water";
+        GetConVar("waterleveler_fluid_density"):SetInt(WLWater.LiquidDensity(liquid));
         local r, g, b = WLWater.LiquidColor(liquid);
         -- A real material (not the solid colour) goes back to the liquid's own.
         if not isSolid(GetConVar("waterleveler_material"):GetString()) then RunConsoleCommand("waterleveler_material", WLWater.DefaultMaterial(liquid)); end
@@ -436,18 +440,23 @@ if CLIENT then
         numSlider("Pitch (degrees)", "waterleveler_pitch", -180, 180, 0);
         numSlider("Yaw (degrees)", "waterleveler_yaw", -180, 180, 0);
         numSlider("Roll (degrees)", "waterleveler_roll", -180, 180, 0);
-        panel:CheckBox("Buoyancy (props float)", "waterleveler_fluid");
+        panel:CheckBox("Buoyancy and currents", "waterleveler_fluid");
         local function buoyant()
             return flag("fluid");
         end
 
-        showWhen(numSlider("Damping (drag)", "waterleveler_fluid_damping", -maxFluid, maxFluid, 3), buoyant);
-        showWhen(numSlider("Torque factor", "waterleveler_fluid_torque", -maxFluid, maxFluid, 3), buoyant);
-        showWhen(numSlider("Viscosity factor", "waterleveler_fluid_viscosity", -maxFluid, maxFluid, 3), buoyant);
+        local function fluidSlider(label, convar, limit, decimals)
+            showWhen(numSlider(label, "waterleveler_fluid_" .. convar, limit[1], limit[2], decimals), buoyant);
+        end
+
+        fluidSlider("Density (kg/m³)", "density", fluidLimits.density, 1);
+        fluidSlider("Damping (drag)", "damping", fluidLimits.damping, 3);
+        fluidSlider("Torque factor", "torque", fluidLimits.torque, 3);
+        fluidSlider("Viscosity factor", "viscosity", fluidLimits.viscosity, 3);
         showWhen(panel:CheckBox("Aerodynamic drag", "waterleveler_fluid_aero"), buoyant);
-        showWhen(numSlider("Current (X)", "waterleveler_fluid_current_x", -maxCurrent, maxCurrent, 0), buoyant);
-        showWhen(numSlider("Current (Y)", "waterleveler_fluid_current_y", -maxCurrent, maxCurrent, 0), buoyant);
-        showWhen(numSlider("Current (Z)", "waterleveler_fluid_current_z", -maxCurrent, maxCurrent, 0), buoyant);
+        fluidSlider("Current (X)", "current_x", fluidLimits.currentx, 0);
+        fluidSlider("Current (Y)", "current_y", fluidLimits.currenty, 0);
+        fluidSlider("Current (Z)", "current_z", fluidLimits.currentz, 0);
         local liquidRow, liquid = comboRow("Liquid");
         local isSlime = WLWater.IsSlime(GetConVar("waterleveler_liquid"):GetString());
         liquid:AddChoice("Water", "water", not isSlime);

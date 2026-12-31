@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 Margen67
 
-use super::linux::{elf_matches, map_elf};
 use super::*;
 use crate::shared::collision::*;
 
@@ -148,7 +147,11 @@ fn leaves_with_the_same_brushes_share_them() {
     let across = water_box([-32.0, -32.0, 0.0], [32.0, 32.0, 64.0]);
     let added = unsafe { add_brushes(&raw mut data, &[(&across, Contents::WATER)]) }.unwrap();
     assert_eq!(lists(&data), [vec![], vec![0, 1], vec![0, 1]]);
-    assert_eq!(data.leaf_brushes.count, 2);
+    assert_eq!(
+        data.leaf_brushes.count,
+        2 + 2,
+        "one run, after the map's own"
+    );
     assert!(unsafe { added.remove() });
     assert_eq!(lists(&data), [vec![], vec![0], vec![0]]);
 }
@@ -206,22 +209,15 @@ fn the_engine_finds_an_added_brush() {
     let pe = parse_pe(&d);
     let image = unsafe { map_image_exec(&d, &pe) };
     let code = unsafe { std::slice::from_raw_parts(image, pe.size_of_image) };
-    let found = find_sig(code, COLLISION_DATA_SIG);
-    assert_eq!(found.len(), 1);
-    let at = found[0];
-    let rip = |disp: usize, next: usize| {
-        let rel = i32::from_le_bytes(code[at + disp..at + disp + 4].try_into().unwrap());
-        (at + next).wrapping_add_signed(rel as isize)
-    };
-    let data_rva = rip(34, 38);
-    assert_eq!(rip(8, 13), data_rva + 0x98, "numnodes");
+    let (at, (data, via_got)) = the_point_contents(code);
+    assert!(!via_got);
 
     // SAFETY: the image is writable and large enough, and the function only reads this data.
     unsafe {
-        let data = image.add(data_rva).cast::<CollisionData>();
+        let data = data as *mut CollisionData;
         fill(&mut *data);
         let point_contents: extern "win64" fn(*const [f32; 3], i32) -> i32 =
-            std::mem::transmute(image.add(at));
+            std::mem::transmute(at);
         let ask = |p: [f32; 3]| point_contents(&raw const p, 0);
         let inside = [[-16.0, 0.0, 32.0], [16.0, 0.0, 32.0], [31.0, 31.0, 63.0]];
         let outside = [[48.0, 0.0, 32.0], [-48.0, 0.0, 32.0], [16.0, 0.0, 65.0]];
@@ -241,8 +237,25 @@ fn the_engine_finds_an_added_brush() {
     }
 }
 
-/// The Linux engines: the signature names the collision data, and the engine's own walk over a
-/// headnode's brushes (`CM_HeadnodeContents`) finds an added one.
+/// `CM_PointContents` and the collision data it names. Every place that calls it and tests the
+/// result for currents must give the same (the interface's vtable is empty in a file).
+fn the_point_contents(image: &[u8]) -> (usize, (usize, bool)) {
+    let mut found: Vec<_> = find_sig(image, "A9 00 00 FC 00")
+        .into_iter()
+        .filter_map(|test| {
+            let walk = point_contents_of(&image[test.checked_sub(64)?..test + 5])?;
+            let rva = walk.checked_sub(image.as_ptr() as usize)?;
+            let data = collision_data_of(image.get(rva..rva + POINT_CONTENTS_LEN)?).ok()?;
+            Some((walk, data))
+        })
+        .collect();
+    found.sort_unstable();
+    found.dedup();
+    assert_eq!(found.len(), 1, "{found:x?}");
+    found[0]
+}
+
+/// The Linux engines: `CM_PointContents` names the collision data and finds an added brush in it.
 #[test]
 fn the_linux_engines_find_an_added_brush() {
     for env in ["ENGINE_SO_X64", "ENGINE_SO_X86_64"] {
@@ -253,39 +266,30 @@ fn the_linux_engines_find_an_added_brush() {
             eprintln!("{env} not set; skipping");
             continue;
         };
-        let found = elf_matches(&d, linux_sigs::COLLISION_DATA_SIG);
-        assert_eq!(found.len(), 1, "{env}");
-        let walk = elf_matches(&d, "55 85 F6 48 89 E5 41 56 41 55 41 54 49 89 FC 53 0F 88");
-        assert_eq!(walk.len(), 1, "{env}");
-
-        // SAFETY: the mapped image is executable, and the walk only reads the data given to it.
+        // SAFETY: the mapped image is executable and writable, and the function only reads the
+        // data given to it.
         unsafe {
-            let base = map_elf(&d);
-            let at = base.add(found[0]);
-            // The data itself (dev) or its GOT slot.
-            let slot = linux_collision_slot(at).expect(env);
+            let (base, size) = map_elf_sized(&d);
+            let (at, (slot, via_got)) = the_point_contents(std::slice::from_raw_parts(base, size));
             assert!(elf_is_data(&d, slot - base as usize), "{env}");
-            let contents: extern "sysv64" fn(*const CollisionData, i32) -> i32 =
-                std::mem::transmute(base.add(walk[0]));
-
-            let mut data = empty();
-            fill(&mut data);
+            let mut own = empty();
+            let data = if via_got {
+                (slot as *mut *mut CollisionData).write(&raw mut own);
+                &raw mut own
+            } else {
+                slot as *mut CollisionData
+            };
+            fill(&mut *data);
+            let point_contents: extern "sysv64" fn(*const [f32; 3], i32) -> i32 =
+                std::mem::transmute(at);
+            let ask = |p: [f32; 3]| point_contents(&raw const p, 0);
+            let (inside, outside) = ([16.0, 0.0, 32.0], [48.0, 0.0, 32.0]);
             let hull = water_box([8.0, -32.0, 0.0], [32.0, 32.0, 64.0]);
-            let added = add_brushes(&raw mut data, &[(&hull, Contents::WATER)]).unwrap();
-            // Headnode -2 is leaf 1, which the box is in; -3 is leaf 2.
-            assert_eq!(
-                contents(&raw const data, -2),
-                Contents::WATER.bits(),
-                "{env}"
-            );
-            assert_eq!(contents(&raw const data, -3), 0, "{env}");
-            assert_eq!(
-                contents(&raw const data, 0),
-                Contents::WATER.bits(),
-                "{env}"
-            );
+            let added = add_brushes(data, &[(&hull, Contents::WATER)]).unwrap();
+            assert_eq!(ask(inside), Contents::WATER.bits(), "{env}");
+            assert_eq!(ask(outside), 0, "{env}");
             assert!(added.remove());
-            assert_eq!(contents(&raw const data, 0), 0, "{env}");
+            assert_eq!(ask(inside), 0, "{env}");
         }
     }
 }

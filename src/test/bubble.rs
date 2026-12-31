@@ -4,21 +4,6 @@
 use super::*;
 use std::sync::atomic::Ordering;
 
-#[test]
-pub(crate) fn bubble_trail_signature_is_unique_in_server_dll() {
-    let Some(d) = server_dll() else {
-        eprintln!("SERVER_DLL_X64 not set; skipping");
-        return;
-    };
-    let pat = parse_sig(BUBBLE_TRAIL_SIG);
-    let pe = parse_pe(&d);
-    let (_, text_rva, _, text_raw, text_size, _) =
-        pe.sections.iter().find(|s| s.0 == ".text").unwrap().clone();
-    let hits = find_all(&d[text_raw..text_raw + text_size], &pat);
-    assert_eq!(hits.len(), 1, "must match exactly once");
-    println!("UTIL_BubbleTrail at server.dll+{:#x}", text_rva + hits[0]);
-}
-
 /// Water in the box from the origin to (128, 128, 128), and past x = 500 up to x = 600.
 fn two_pools(p: [f32; 3]) -> bool {
     let side = |v: f32| (0.0..=128.0).contains(&v);

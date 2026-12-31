@@ -2,6 +2,9 @@
 // Copyright (C) 2026 Margen67
 // Convex hull volumes: what a Hammer brush made with the Vertex tool can be.
 
+use super::brush::{brush_sides, BrushSide};
+use std::sync::OnceLock;
+
 /// A Hammer brush has at most this many faces.
 pub(crate) const MAX_HULL_FACES: usize = 128;
 
@@ -16,7 +19,7 @@ const ON_PLANE: f64 = 1e-3;
 const UP_MIN: f32 = 1e-3;
 
 #[cfg(any(feature = "server", test))]
-/// Slack (in units) when working out the corners of a piece of a hull: the planes are `f32`.
+/// Corners of a piece of a hull this close (in units) are one.
 const PIECE_SLACK: f64 = 0.05;
 
 /// A convex volume as the planes of its faces. Planes face outward: `p` is inside when
@@ -30,6 +33,8 @@ pub(crate) struct Hull {
     pub(crate) surface: [f32; 4],
     /// The corners of each face (same order as `planes`), counter-clockwise seen from outside.
     pub(crate) faces: Vec<Vec<[f32; 3]>>,
+    /// The sides of its brush, once they were needed.
+    sides: OnceLock<Vec<BrushSide>>,
 }
 
 fn sub(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
@@ -46,37 +51,6 @@ fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
         a[2].mul_add(b[0], -(a[0] * b[2])),
         a[0].mul_add(b[1], -(a[1] * b[0])),
     ]
-}
-
-#[cfg(any(feature = "server", test))]
-/// The corners of the convex shape `normal . p <= dist` for every plane: every point where
-/// three planes meet that no plane cuts off.
-fn corners_of(planes: &[([f64; 3], f64)]) -> Vec<[f64; 3]> {
-    let mut out: Vec<[f64; 3]> = Vec::new();
-    for (i, (n1, d1)) in planes.iter().enumerate() {
-        for (j, (n2, d2)) in planes.iter().enumerate().skip(i + 1) {
-            let n12 = cross(*n1, *n2);
-            for (n3, d3) in planes.iter().skip(j + 1) {
-                let det = dot(*n3, n12);
-                if det.abs() < 1e-9 {
-                    continue;
-                }
-                let (c23, c31) = (cross(*n2, *n3), cross(*n3, *n1));
-                let p = [0, 1, 2].map(|a| (d1 * c23[a] + d2 * c31[a] + d3 * n12[a]) / det);
-                if planes.iter().any(|(n, d)| dot(*n, p) > d + PIECE_SLACK) {
-                    continue;
-                }
-                let repeat = out.iter().any(|c| {
-                    let gap = sub(*c, p);
-                    dot(gap, gap) < PIECE_SLACK * PIECE_SLACK
-                });
-                if !repeat {
-                    out.push(p);
-                }
-            }
-        }
-    }
-    out
 }
 
 fn dot32(n: &[f32; 4], p: [f32; 3]) -> f32 {
@@ -211,10 +185,11 @@ fn area(poly: &[[f64; 3]]) -> f64 {
 }
 
 /// The parts of the convex polygon `poly` that are outside the convex shape of `planes`:
-/// one piece for each plane the polygon crosses, cut from what the earlier planes left.
+/// one piece for each plane the polygon crosses, cut from what the earlier planes left. A polygon
+/// that does not reach into the shape stays whole.
 fn outside_of(poly: Vec<[f64; 3]>, planes: &[[f32; 4]]) -> Vec<Vec<[f64; 3]>> {
     let mut pieces = Vec::new();
-    let mut rest = poly;
+    let mut rest = poly.clone();
     for plane in planes {
         let normal = [
             f64::from(plane[0]),
@@ -234,8 +209,8 @@ fn outside_of(poly: Vec<[f64; 3]>, planes: &[[f32; 4]]) -> Vec<Vec<[f64; 3]>> {
         }
         rest = cut(&rest, normal, dist, false);
         if rest.len() < 3 {
-            // Nothing is left inside: the pieces are all of the polygon that is outside.
-            return pieces;
+            // Nothing is left inside.
+            return vec![poly];
         }
     }
     // What is left is inside every plane: it is inside the shape and is dropped.
@@ -243,6 +218,11 @@ fn outside_of(poly: Vec<[f64; 3]>, planes: &[[f32; 4]]) -> Vec<Vec<[f64; 3]>> {
 }
 
 impl Hull {
+    /// The sides of the collision brush for this hull.
+    pub(crate) fn sides(&self) -> &[BrushSide] {
+        self.sides.get_or_init(|| brush_sides(self))
+    }
+
     /// This hull cut off below the height `cut`: what is left of it above, with a new bottom
     /// face there. `None` when nothing is left or it is not worth cutting (nothing is below).
     pub(crate) fn trimmed(&self, cut: f32) -> Option<Self> {
@@ -353,6 +333,7 @@ impl Hull {
                 planes,
                 surface,
                 faces,
+                sides: OnceLock::new(),
             },
             lo,
             hi,
@@ -361,10 +342,40 @@ impl Hull {
 
     /// The box from `lo` to `hi` as a hull; `None` if it has no volume.
     pub(crate) fn from_box(lo: [f32; 3], hi: [f32; 3]) -> Option<Self> {
-        let points: Vec<[f32; 3]> = (0..8u8)
-            .map(|i| [0, 1, 2].map(|k| if (i >> k) & 1 == 0 { lo[k] } else { hi[k] }))
-            .collect();
-        Self::from_points(&points).ok().map(|(hull, _, _)| hull)
+        if !(0..3).all(|k| f64::from(hi[k]) - f64::from(lo[k]) > ON_PLANE) {
+            return None;
+        }
+        let (mut planes, mut faces) = (Vec::with_capacity(6), Vec::with_capacity(6));
+        for axis in 0..3 {
+            for (sign, at) in [(-1.0, lo[axis]), (1.0, hi[axis])] {
+                let mut plane = [0.0, 0.0, 0.0, sign * at];
+                plane[axis] = sign;
+                planes.push(plane);
+                let (u, v) = ((axis + 1) % 3, (axis + 2) % 3);
+                let mut face: Vec<_> = [
+                    (lo[u], lo[v]),
+                    (hi[u], lo[v]),
+                    (hi[u], hi[v]),
+                    (lo[u], hi[v]),
+                ]
+                .map(|(across, up)| {
+                    let mut corner = [at; 3];
+                    (corner[u], corner[v]) = (across, up);
+                    corner
+                })
+                .into();
+                if sign < 0.0 {
+                    face.reverse();
+                }
+                faces.push(face);
+            }
+        }
+        Some(Self {
+            planes,
+            surface: [0.0, 0.0, 1.0, hi[2]],
+            faces,
+            sides: OnceLock::new(),
+        })
     }
 
     /// This hull rotated and then moved by `m`, a 3x4 matrix in rows (`p' = R p + t`), and the
@@ -406,6 +417,7 @@ impl Hull {
             planes,
             surface,
             faces,
+            sides: OnceLock::new(),
         };
         (hull, lo, hi)
     }
@@ -501,39 +513,58 @@ impl Hull {
             }
             return vec![(corners, self.surface)];
         }
-        let mut planes: Vec<([f64; 3], f64)> = self
-            .planes
+        let faces: Vec<Vec<[f64; 3]>> = self
+            .faces
             .iter()
-            .map(|p| {
-                (
-                    [f64::from(p[0]), f64::from(p[1]), f64::from(p[2])],
-                    f64::from(p[3]),
-                )
-            })
+            .map(|face| face.iter().map(|c| c.map(f64::from)).collect())
             .collect();
-        // One buffer: each face's walls go on after the hull's own planes and come off again.
-        let base = planes.len();
         let mut pieces = Vec::new();
         for i in up {
-            let face = &self.faces[i];
-            // The column over the face: a vertical wall along each edge, as seen from above.
-            for (k, a) in face.iter().enumerate() {
-                let b = face[(k + 1) % face.len()];
-                let (dx, dy) = (f64::from(b[0] - a[0]), f64::from(b[1] - a[1]));
-                let len = dx.hypot(dy);
-                if len < 1e-4 {
-                    continue;
-                }
-                let n = [dy / len, -dx / len, 0.0];
-                planes.push((n, n[0].mul_add(f64::from(a[0]), n[1] * f64::from(a[1]))));
-            }
-            let corners: Vec<[f32; 3]> = corners_of(&planes)
+            // The column over the face has a vertical wall along each edge, as seen from above.
+            let top = &faces[i];
+            let flat: Vec<_> = top.iter().map(|c| [c[0], c[1], 0.0]).collect();
+            let around: f64 = flat
                 .iter()
-                .map(|c| c.map(|v| v as f32))
-                .collect();
-            planes.truncate(base);
+                .zip(flat.iter().cycle().skip(1))
+                .map(|(a, b)| dot(sub(*b, *a), sub(*b, *a)).sqrt())
+                .sum();
             // A sliver (a nearly vertical face) is not a body: it is skipped.
-            if Self::from_points(&corners).is_ok() {
+            if area(&flat) < PIECE_SLACK * around {
+                continue;
+            }
+            let walls: Vec<([f64; 3], f64)> = top
+                .iter()
+                .zip(top.iter().cycle().skip(1))
+                .filter_map(|(a, b)| {
+                    let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+                    let len = dx.hypot(dy);
+                    let n = [dy / len, -dx / len, 0.0];
+                    (len >= 1e-4).then(|| (n, dot(n, *a)))
+                })
+                .collect();
+            // No three walls meet in a point, so every corner of the piece is on a face of the hull.
+            let mut corners: Vec<[f64; 3]> = Vec::new();
+            for face in &faces {
+                let mut part = face.clone();
+                for &(n, dist) in &walls {
+                    part = cut(&part, n, dist, false);
+                }
+                for p in part {
+                    let repeat = corners.iter().any(|c| {
+                        let gap = sub(*c, p);
+                        dot(gap, gap) < PIECE_SLACK * PIECE_SLACK
+                    });
+                    if !repeat {
+                        corners.push(p);
+                    }
+                }
+            }
+            // Nor is a face with nothing below it.
+            let plane = self.planes[i].map(f64::from);
+            let below =
+                |c: &[f64; 3]| dot([plane[0], plane[1], plane[2]], *c) < plane[3] - PIECE_SLACK;
+            if corners.iter().any(below) {
+                let corners = corners.iter().map(|c| c.map(|v| v as f32)).collect();
                 pieces.push((corners, self.planes[i]));
             }
         }

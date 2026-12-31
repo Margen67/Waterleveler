@@ -10,11 +10,12 @@ use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
 
 /// The settings of a fluid controller (`fluidparams_t`) besides its surface plane.
 ///
-/// A map's water brush has torque, viscosity and aerodynamics at 0 (its fluid
-/// data only carries the plane, current, damping and contents), so those are the
-/// defaults; damping is 0.01.
+/// The defaults are what a map's water brush gets: damping 0.01 and the liquid's density from
+/// the map, and vphysics' own torque factor (0.01), viscosity (0) and no aerodynamics.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct FluidSettings {
+    /// kg/m³.
+    pub density: f32,
     pub damping: f32,
     pub current: [f32; 3],
     pub torque: f32,
@@ -27,15 +28,25 @@ pub(crate) struct FluidSettings {
 impl Default for FluidSettings {
     fn default() -> Self {
         Self {
+            density: WATER_DENSITY,
             damping: 0.01,
             current: [0.0; 3],
-            torque: 0.0,
+            torque: 0.01,
             viscosity: 0.0,
             aerodynamics: false,
             contents: Contents::WATER,
         }
     }
 }
+
+/// The densities of the game's `water` and `slime` surface materials, in kg/m³.
+pub(crate) const WATER_DENSITY: f32 = 1000.0;
+pub(crate) const SLIME_DENSITY: f32 = 2000.0;
+
+/// The densities a fluid may have. vphysics' buoyancy becomes unstable (objects are thrown out)
+/// when the fluid is about 25 times as dense as the object or more; the game's lightest
+/// materials are 150 kg/m³, so 3000 is safe for all of them.
+pub(crate) const DENSITIES: std::ops::RangeInclusive<f32> = 1.0..=3000.0;
 
 /// How many entity indices the override table covers: the 14 bits of an entity handle's index
 /// (Windows edict indices are far below that).

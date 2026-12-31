@@ -4,7 +4,10 @@
 // queries and traces for them itself. Each realm does this for its own volume list, except the
 // client of a listen server's host, which shares the server's collision data.
 
-use super::collision::{add_brushes, AddedBrushes, CollisionData};
+use super::collision::{
+    add_brushes, collision_data_of, point_contents_of, AddedBrushes, CollisionData,
+    POINT_CONTENTS_LEN,
+};
 use crate::*;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -23,44 +26,27 @@ static ENGINE: Mutex<Option<Engine>> = Mutex::new(None);
 /// Whether this module's volumes go into the engine.
 static ENABLED: AtomicBool = AtomicBool::new(false);
 
-#[cfg(windows)]
-unsafe fn find_collision_data() -> Result<*mut CollisionData, &'static str> {
-    use super::collision::COLLISION_DATA_SIG;
-    use windows_sys::Win32::System::LibraryLoader::GetModuleHandleA;
+/// Finds the collision data through `IEngineTrace::GetPointContents`, the first function of the
+/// interface `name`.
+unsafe fn find_collision_data(name: &CStr) -> Result<*mut CollisionData, &'static str> {
     unsafe {
-        let base = GetModuleHandleA(c"engine.dll".as_ptr().cast()) as *const u8;
-        if base.is_null() {
-            return Err("engine.dll is not loaded");
-        }
-        let at = scan_sig(base, COLLISION_DATA_SIG)?;
-        let rip = |disp: usize, next: usize| {
-            at.wrapping_add(next)
-                .wrapping_offset(at.add(disp).cast::<i32>().read_unaligned() as isize)
-        };
-        let data = rip(34, 38).cast::<CollisionData>();
-        if rip(8, 13) != std::ptr::addr_of_mut!((*data).nodes.count).cast() {
-            return Err("the collision data is laid out differently in this build");
-        }
-        Ok(data)
+        let trace = open_engine_trace(name)?;
+        let code = |at: usize| std::slice::from_raw_parts(at as *const u8, POINT_CONTENTS_LEN);
+        let get = trace.cast::<*const usize>().read().read();
+        let walk = point_contents_of(code(get)).ok_or("CM_PointContents was not found")?;
+        let (data, via_got) = collision_data_of(code(walk))?;
+        Ok(if via_got {
+            (data as *const *mut CollisionData).read()
+        } else {
+            data as *mut CollisionData
+        })
     }
 }
 
-#[cfg(target_os = "linux")]
-unsafe fn find_collision_data() -> Result<*mut CollisionData, &'static str> {
-    use super::collision::linux_collision_slot;
-    unsafe {
-        let base = os::engine_base();
-        if base.is_null() {
-            return Err("the engine library is not loaded");
-        }
-        let at = scan_sig(base, linux_sigs::COLLISION_DATA_SIG)?;
-        Ok(os::resolve_global(linux_collision_slot(at)?) as *mut CollisionData)
-    }
-}
-
-/// Finds the engine's collision data. Nothing is added until `enable`.
-pub(crate) unsafe fn open() -> Result<(), &'static str> {
-    let data = unsafe { find_collision_data() }?;
+/// Finds the engine's collision data by its trace interface (`EngineTraceServer003` or
+/// `EngineTraceClient003`). Nothing is added until `enable`.
+pub(crate) unsafe fn open(trace: &CStr) -> Result<(), &'static str> {
+    let data = unsafe { find_collision_data(trace) }?;
     *ENGINE.lock_unpoisoned() = Some(Engine {
         data,
         current: None,

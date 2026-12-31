@@ -5,67 +5,58 @@ use super::bubble::fake_engine_trace;
 use super::*;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-/// The fleck patch: the signature is `CreateWaterEffects`' water level check, and its last two
-/// bytes are the `jae` that skips the early return (`mov byte ptr [rcx+disp32], 1; ... ret`).
-#[test]
-pub(crate) fn fleck_signature_matches_once_and_ends_in_the_jae() {
-    let Some(d) = client_dll() else {
-        eprintln!("CLIENT_DLL_X64 not set; skipping");
-        return;
-    };
-    let pe = parse_pe(&d);
-    let (_, _, _, text_raw, text_size, _) =
-        pe.sections.iter().find(|s| s.0 == ".text").unwrap().clone();
-    let text = &d[text_raw..text_raw + text_size];
-    let (sig, len) = FLECK_SIGS[0];
-    let at = find_all(text, &parse_sig(sig));
-    assert_eq!(at.len(), 1);
-    let jae = at[0] + sig.split_whitespace().count() - len;
-    assert_eq!(text[jae], 0x73);
-    // It jumps over `mov byte ptr [rcx+disp32], 1` (7 bytes) and `add rsp, imm32; pop rdi; ret`.
-    let skip = usize::from(text[jae + 1]);
-    assert_eq!(&text[jae + 2..jae + 4], [0xC6, 0x81]);
-    assert_eq!(text[jae + 2 + skip - 1], 0xC3, "ends in ret");
-}
-
-/// Both functions can be hooked, and are whole again afterwards.
-pub(crate) unsafe fn detours_round_trip(targets: [*const u8; 2]) {
+/// Both fleck patches fit the client module at `base` and leave no trace; `add_particle` is how the
+/// function that spawns a speck starts.
+pub(crate) unsafe fn fleck_patches_round_trip(base: *const u8, sig: &str, add_particle: &[u8]) {
     unsafe {
-        let slot = AtomicUsize::new(0);
-        for at in targets {
-            let before = std::slice::from_raw_parts(at, 32).to_vec();
-            let detour =
-                install_detour(at.cast_mut(), hook_add_particle as *const (), &slot).unwrap();
-            drop(detour);
-            assert_eq!(std::slice::from_raw_parts(at, 32), &before[..]);
-        }
-    }
-}
-
-/// The enhanced flecks: `AddParticle` is found through `CreateWaterEffects`' call to it.
-#[test]
-pub(crate) fn fleck_spawn_call_is_found_in_client_dll() {
-    let Some(d) = client_dll() else {
-        eprintln!("CLIENT_DLL_X64 not set; skipping");
-        return;
-    };
-    let pe = parse_pe(&d);
-    unsafe {
-        let base = map_image_exec(&d, &pe);
-        let check = scan_sig(base, FLECK_SIGS[0].0).expect("the check");
-        let start = function_start(check).expect("the function");
-        assert_eq!(start, check.cast_const());
-        let add = add_particle_of(start).expect("the call");
-        // `push rbx; sub rsp, 0x20; add rcx, 0x10`
+        let (check, off) = find_fleck_patch(base, sig).expect("the check");
+        let (call, add) = add_particle_of(check).expect("the call");
         assert_eq!(
-            std::slice::from_raw_parts(add, 10),
-            [0x40, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x83, 0xC1, 0x10]
+            std::slice::from_raw_parts(add, add_particle.len()),
+            add_particle
         );
-        detours_round_trip([start, add]);
+        let code = std::slice::from_raw_parts(check, 0x500);
+        let before = code.to_vec();
+        let (enhanced, _jump) = redirect_specks(check).expect("the redirected call");
+        assert_eq!(ADD_PARTICLE.load(Ordering::SeqCst), add as usize);
+        off.write(true).unwrap();
+        // A conditional jump became a fall through or an unconditional jump, two bytes in both.
+        let changed: Vec<usize> = (0..code.len()).filter(|&i| code[i] != before[i]).collect();
+        assert_eq!(changed.len(), 2);
+        off.write(false).unwrap();
+        enhanced.write(true).unwrap();
+        // The call goes to `jmp [rip+0]` with our function's address, and nothing else changes.
+        let to = call
+            .add(5)
+            .offset(call.add(1).cast::<i32>().read_unaligned() as isize);
+        assert_eq!(std::slice::from_raw_parts(to, 6), [0xFF, 0x25, 0, 0, 0, 0]);
+        assert_eq!(
+            to.add(6).cast::<usize>().read_unaligned(),
+            spawn_speck as *const () as usize
+        );
+        let at = call as usize - check as usize;
+        assert_eq!(
+            (&code[..=at], &code[at + 5..]),
+            (&before[..=at], &before[at + 5..])
+        );
+        enhanced.write(false).unwrap();
+        assert_eq!(code, before);
     }
 }
 
-/// The hook drops a speck only while one is being spawned out of water.
+#[test]
+pub(crate) fn fleck_patches_go_in_and_out_of_client_dll() {
+    let _g = TEST_LOCK.lock_unpoisoned();
+    let Some(d) = client_dll() else {
+        eprintln!("CLIENT_DLL_X64 not set; skipping");
+        return;
+    };
+    // `push rbx; sub rsp, 0x20; add rcx, 0x10`
+    let add = [0x40, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x83, 0xC1, 0x10];
+    unsafe { fleck_patches_round_trip(map_image_exec(&d, &parse_pe(&d)), FLECK_SIG, &add) };
+}
+
+/// A speck is only made in water.
 #[test]
 pub(crate) fn fleck_filter_keeps_specks_in_water() {
     unsafe extern "C" fn add(
@@ -77,19 +68,14 @@ pub(crate) fn fleck_filter_keeps_specks_in_water() {
         std::ptr::without_provenance_mut(1)
     }
     let _g = TEST_LOCK.lock_unpoisoned();
-    PARTICLE_TRAMPOLINE.store(add as *const () as usize, Ordering::SeqCst);
+    ADD_PARTICLE.store(add as *const () as usize, Ordering::SeqCst);
     ENGINE_TRACE.store(fake_engine_trace(), Ordering::SeqCst);
-    ENHANCED.store(true, Ordering::SeqCst);
     let spawn = |x: f32| unsafe {
         let point = [x, 64.0, 64.0];
-        !hook_add_particle(std::ptr::null_mut(), 0x50, std::ptr::null(), point.as_ptr()).is_null()
+        !spawn_speck(std::ptr::null_mut(), 0x50, std::ptr::null(), point.as_ptr()).is_null()
     };
-    SPAWNING.set(true);
     assert!(spawn(64.0));
     assert!(!spawn(300.0));
-    SPAWNING.set(false);
-    assert!(spawn(300.0), "other particles are left alone");
-    ENHANCED.store(false, Ordering::SeqCst);
     ENGINE_TRACE.store(0, Ordering::SeqCst);
 }
 
@@ -100,52 +86,61 @@ pub(crate) fn signature_matcher_handles_wildcards() {
     assert_eq!(find_all(&[1, 2], &pat), Vec::<usize>::new());
 }
 
-/// RVA of the one place SIG matches in the file's executable sections.
-pub(crate) fn sig_rva(d: &[u8], pe: &Pe) -> usize {
-    let pat = parse_sig(SIG);
-    let mut total = Vec::new();
-    for (_, rva, _, raw, rawsz, chars) in &pe.sections {
-        if chars & 0x2000_0000 != 0 {
-            for off in find_all(&d[*raw..*raw + *rawsz], &pat) {
-                total.push(rva + off);
-            }
+/// Matches inside a function lead to its start, on the real modules.
+#[test]
+pub(crate) fn hooked_functions_are_found_in_server_dll() {
+    let Some(d) = server_dll() else {
+        eprintln!("SERVER_DLL_X64 not set; skipping");
+        return;
+    };
+    let img = map_image(&d, &parse_pe(&d));
+    let base = img.as_ptr();
+    unsafe {
+        let set = find_set_water_level(base).expect("SetWaterLevel");
+        assert_eq!(find_edict(base), Ok(0x30));
+        // mov [rsp+8], rbx
+        assert_eq!(
+            std::slice::from_raw_parts(set, 5),
+            [0x48, 0x89, 0x5C, 0x24, 8]
+        );
+        let (touch, flags, event) = find_fluid_end_touch(base).expect("FluidEndTouch");
+        assert_eq!((flags, event), (0x198, 0x2e8 / 8));
+        let bubble = scan_sig(base, BUBBLE_TRAIL_SIG).expect("UTIL_BubbleTrail");
+        for f in [set, touch, bubble] {
+            assert_eq!(function_start(base, f), Ok(f));
+            assert_eq!(function_start(base, f.add(16)), Ok(f));
         }
+        // Padding between functions is in none.
+        assert!(function_start(base, base).is_err());
     }
-    assert_eq!(
-        total.len(),
-        1,
-        "SetWaterLevel signature must match exactly once: {total:x?}"
-    );
-    total[0]
 }
 
+/// A second copy of the code makes the match ambiguous, and none makes it missing; neither is hooked.
 #[test]
-pub(crate) fn signature_is_unique_in_server_dll() {
+pub(crate) fn an_ambiguous_or_missing_function_is_refused() {
     let Some(d) = server_dll() else {
         eprintln!("SERVER_DLL_X64 not set; skipping");
         return;
     };
     let pe = parse_pe(&d);
-    let pat = parse_sig(SIG);
-    let mut total = Vec::new();
-    for (name, rva, _, raw, rawsz, chars) in &pe.sections {
-        if chars & 0x2000_0000 != 0 {
-            for off in find_all(&d[*raw..*raw + *rawsz], &pat) {
-                total.push((name.clone(), rva + off));
-            }
-        }
+    let mut img = map_image(&d, &pe);
+    unsafe {
+        let base = img.as_ptr();
+        let rva = |at: *mut u8| at as usize - base as usize;
+        let set = rva(find_set_water_level(base).unwrap());
+        let touch = rva(find_fluid_end_touch(base).unwrap().0);
+        let copy = img[set..set + 0x60].to_vec();
+        img[touch..touch + 0x60].copy_from_slice(&copy);
+        assert!(find_set_water_level(img.as_ptr()).is_err());
+        img[set..set + 0x60].fill(0xCC);
+        img[touch..touch + 0x60].fill(0xCC);
+        img[touch + 0x60..touch + 0x90].fill(0xCC);
+        assert!(find_set_water_level(img.as_ptr()).is_err());
+        assert!(find_fluid_end_touch(img.as_ptr()).is_err());
+        img.truncate(0x1000);
+        img.resize(pe.size_of_image, 0xCC);
+        assert!(find_edict(img.as_ptr()).is_err());
     }
-    assert_eq!(total.len(), 1, "{total:?}");
-    assert_eq!(total[0].0, ".text");
-}
-
-#[test]
-pub(crate) fn scan_image_finds_the_function() {
-    let Some(d) = server_dll() else { return };
-    let pe = parse_pe(&d);
-    let img = map_image(&d, &pe);
-    let found = unsafe { scan_image(img.as_ptr()) }.expect("scan failed");
-    assert_eq!(found as usize - img.as_ptr() as usize, sig_rva(&d, &pe));
 }
 
 #[test]
@@ -161,7 +156,7 @@ pub(crate) fn every_hook_target_can_be_detoured_and_restored() {
         let targets = [
             (
                 "SetWaterLevel",
-                scan_sig(base, SIG),
+                find_set_water_level(base),
                 hook_set_water_level as *const (),
             ),
             (
@@ -171,7 +166,7 @@ pub(crate) fn every_hook_target_can_be_detoured_and_restored() {
             ),
             (
                 "FluidEndTouch",
-                scan_sig(base, FLUID_END_TOUCH_SIG),
+                find_fluid_end_touch(base).map(|f| f.0),
                 hook_fluid_end_touch as *const (),
             ),
         ];
@@ -244,9 +239,8 @@ pub(crate) fn find_all_agrees_with_the_naive_matcher_on_the_real_server_dll() {
         pe.sections.iter().find(|s| s.0 == ".text").unwrap().clone();
     let text = &d[text_raw..text_raw + text_size];
     for sig in [
-        SIG,
         BUBBLE_TRAIL_SIG,
-        FLUID_END_TOUCH_SIG,
+        FIRE_BULLETS_SIG,
         "48 8B ?? ?? ?? FF 15",
         "?? ?? ?? ??",
         "00 00 00 00 00 00 00 00 00 00 00 00",

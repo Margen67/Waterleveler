@@ -9,7 +9,6 @@ util.AddNetworkString("wl_volumes");
 ---@field WLHalf Vector
 ---@field WLPoints Vector[]?
 ---@field WLSurface number[]?
----@field WLLiquid string
 ---@field WLVolumeId integer
 ---@field WLFluidOptions table
 ---@field WLFluid integer
@@ -17,9 +16,10 @@ util.AddNetworkString("wl_volumes");
 ---@field WLPos Vector -- where the entity and fluid of a parented volume were last put
 ---@field WLAng Angle
 ---@field WLBuiltAt number?
+---@field DoNotDuplicate boolean?
 ---@field CHUNK_OFFSET Vector? -- set by the Infinite Map addon
 -- Buoyancy. Creates the same kind of engine object a map's
--- water brush uses: a static physics box with the liquid's material that
+-- water brush uses: a static physics box that
 -- gets a fluid controller (waterleveler.AttachFluid). vphysics then floats
 -- props that overlap it. Every volume has one as its handle (undo and cleanup remove it, and the volume with it); the buoyancy is only attached unless the tool's buoyancy option is off.
 do
@@ -57,9 +57,6 @@ do
 
         local phys = self:GetPhysicsObject();
         if not IsValid(phys) then return print("[waterleveler] fluid: no physics object"); end
-        -- The density (and so how high props float) comes from this material:
-        -- "water" is what a map's water brush uses, "slime" is the slime one.
-        phys:SetMaterial(self.WLLiquid);
         -- A box's mass is its volume / 100 (what PhysicsInitBox gives it); a convex starts at 1.
         if self.WLPoints then phys:SetMass(math.Clamp(phys:GetVolume() / 100, 1, 50000)); end
         phys:EnableMotion(false);
@@ -87,7 +84,24 @@ do
     -- vphysics leaves a destroyed controller's buoyancy solver on a live object, where its next
     -- step reads freed memory: the object goes in the same tick as the controller.
     fluidEnt.PhysgunDisabled = true;
-    fluidEnt.DoNotDuplicate = true;
+    -- The duplicator and saved games keep only what the volume is made again from.
+    function fluidEnt:OnEntityCopyTableFinish(data)
+        local keep = {
+            Class = true,
+            Pos = true,
+            Angle = true,
+            Model = true,
+            Mins = true,
+            Maxs = true
+        };
+
+        for k in pairs(data) do
+            if not keep[k] then data[k] = nil; end
+        end
+
+        data.WLVolume = WLWater.Describe(self.WLVolumeId);
+    end
+
     function fluidEnt:OnRemove()
         if self.WLFluid then
             waterleveler.DetachFluid(self.WLFluid);
@@ -173,6 +187,14 @@ local function writeBox(id, b)
         end
     end
 
+    -- What carries players (the client predicts it).
+    net.WriteBool(b.current ~= nil);
+    if b.current then
+        net.WriteFloat(b.current.x);
+        net.WriteFloat(b.current.y);
+        net.WriteFloat(b.current.z);
+    end
+
     for _, c in ipairs({b.color, b.outlineColor}) do
         net.WriteUInt(c.r, 8);
         net.WriteUInt(c.g, 8);
@@ -244,10 +266,84 @@ local function setBuoyancy(ent, on)
     end
 end
 
+-- Turns the current of fluid options by the matrix `m`.
+local function turnCurrent(options, m)
+    local current = Vector(tonumber(options.currentx) or 0, tonumber(options.currenty) or 0, tonumber(options.currentz) or 0);
+    current:Rotate(m:GetAngles());
+    options.currentx, options.currenty, options.currentz = current.x, current.y, current.z;
+end
+
+-- A volume as plain data: its hulls (a box's corners) moved by the matrix `m`, and the options it
+-- was made with.
+---@param b table
+---@param m VMatrix
+---@return table
+local function describe(b, m)
+    local hulls = b.hulls;
+    if not hulls then
+        local corners = {};
+        for i = 0, 7 do
+            corners[i + 1] = Vector(bit.band(i, 1) == 0 and b.mins.x or b.maxs.x, bit.band(i, 2) == 0 and b.mins.y or b.maxs.y, bit.band(i, 4) == 0 and b.mins.z or b.maxs.z);
+        end
+
+        hulls = {corners};
+    end
+
+    local moved = {};
+    for h, points in ipairs(hulls) do
+        moved[h] = {};
+        for i, p in ipairs(points) do
+            moved[h][i] = m * p;
+        end
+    end
+
+    local fluidOptions = table.Copy(b.fluidOptions);
+    turnCurrent(fluidOptions, m);
+    return {
+        hulls = moved,
+        box = b.hulls == nil,
+        liquid = b.liquid,
+        fluid = b.fluid,
+        fluidOptions = fluidOptions,
+        material = b.material,
+        solid = b.solid,
+        color = b.color,
+        outline = b.outline,
+        outlineColor = b.outlineColor,
+        tool = b.tool,
+    };
+end
+
+--- A volume as plain data, around its middle.
+function WLWater.Describe(id)
+    local b = boxes[id];
+    if not b then return; end
+    local m = Matrix();
+    m:SetTranslation((b.mins + b.maxs) * -0.5);
+    return describe(b, m);
+end
+
+-- A copy of an entity takes the volumes that follow it along: they are kept in the entity's own
+-- data, relative to it, instead of being copied as entities.
+local function storeOnParent(parent)
+    local volumes = {};
+    for _, b in pairs(parented) do
+        if b.parent == parent then volumes[#volumes + 1] = describe(b, b.inverse); end
+    end
+
+    duplicator.ClearEntityModifier(parent, "waterleveler");
+    if #volumes > 0 then
+        duplicator.StoreEntityModifier(parent, "waterleveler", {
+            volumes = volumes
+        });
+    end
+end
+
 local function unparent(id, b)
     parented[id] = nil;
     local parent = b.parent;
     if not IsValid(parent) then return; end
+    storeOnParent(parent);
     parent:RemoveCallOnRemove("wl_volume_" .. id);
     for _, other in pairs(parented) do
         if other.parent == parent and other.floats then return; end
@@ -368,11 +464,13 @@ local function parentVolume(id, b, e, parent)
     end
 
     rest(e);
+    e.DoNotDuplicate = true; -- the parent has it
     for _, extra in ipairs(e.WLExtras or {}) do
         rest(extra);
     end
 
     parented[id] = b;
+    storeOnParent(parent);
     parent:CallOnRemove("wl_volume_" .. id, function() if IsValid(e) then e:Remove(); end end);
     b.floats = e.WLFluidOptions ~= nil;
     if b.floats then setBuoyancy(parent, false); end
@@ -431,6 +529,12 @@ local function finish(ply, id, box, opts)
     -- Made by the Water Volume tool (opts.tool): only those can be removed with it.
     box.tool = opts.tool == true;
     box.outlineColor = colorOf(opts.outlineColor, 255);
+    -- Without buoyancy its options are kept (for a copy), but there is no current either.
+    box.fluid = opts.fluid ~= false;
+    box.fluidOptions = table.Copy(opts.fluidOptions or {}); -- empty = a map water brush's values
+    box.fluidOptions.contents = opts.liquid;
+    local current = Vector(box.fluidOptions.currentx or 0, box.fluidOptions.currenty or 0, box.fluidOptions.currentz or 0);
+    if box.fluid and not current:IsZero() and waterleveler.SetVolumeCurrent(id, current.x, current.y, current.z) then box.current = current; end
     boxes[id] = box;
     local mins, maxs = box.mins, box.maxs;
     -- Every volume has a wl_fluid entity: it is what undo and cleanup remove (the volume
@@ -444,7 +548,6 @@ local function finish(ply, id, box, opts)
 
     local centre = (mins + maxs) / 2;
     e.WLHalf = (maxs - mins) / 2;
-    e.WLLiquid = opts.liquid;
     e.WLVolumeId = id;
     -- The entity is put where the volume is in the world; with the Infinite Map addon SetPos
     -- takes global positions (and puts the entity in that chunk).
@@ -456,7 +559,7 @@ local function finish(ply, id, box, opts)
         -- own fluid object: a single plane would put the splashes of props over the other
         -- slope at the wrong height. A group's hulls are pieces of their own (and each is
         -- split in turn).
-        local pieces = opts.fluid ~= false and waterleveler.HullPieces(id) or {};
+        local pieces = box.fluid and waterleveler.HullPieces(id) or {};
         if #pieces > 1 then
             ---@diagnostic disable-next-line: inject-field
             e.WLExtras = {};
@@ -471,16 +574,16 @@ local function finish(ply, id, box, opts)
                 else
                     local extra = ents.Create("wl_fluid");
                     if IsValid(extra) then
-                        extra.WLLiquid, extra.WLHalf = opts.liquid, e.WLHalf;
+                        extra.WLHalf = e.WLHalf;
                         extra.WLPoints, extra.WLSurface = points, piece[2];
-                        extra.WLFluidOptions = table.Copy(opts.fluidOptions or {});
-                        extra.WLFluidOptions.contents = opts.liquid;
+                        extra.WLFluidOptions = box.fluidOptions;
+                        extra.DoNotDuplicate = true;
                         extra:SetPos(at);
                         e.WLExtras[#e.WLExtras + 1] = extra;
                     end
                 end
             end
-        elseif opts.fluid ~= false then
+        elseif box.fluid then
             e.WLPoints = {};
             for i, p in ipairs(box.hulls[1]) do
                 e.WLPoints[i] = p - centre;
@@ -490,12 +593,7 @@ local function finish(ply, id, box, opts)
         end
     end
 
-    if opts.fluid ~= false then
-        local fo = table.Copy(opts.fluidOptions or {}); -- empty = a map water brush's values
-        fo.contents = opts.liquid;
-        e.WLFluidOptions = fo;
-    end
-
+    if box.fluid then e.WLFluidOptions = box.fluidOptions; end
     if not box.hulls then e:SetPos(at); end
     e:Spawn();
     for _, extra in ipairs(e.WLExtras or {}) do
@@ -505,22 +603,38 @@ local function finish(ply, id, box, opts)
     if IsValid(opts.parent) then parentVolume(id, box, e, opts.parent); end
     sendAdded({id});
     if IsValid(ply) then
-        local size = maxs - mins;
-        undo.Create("Water Volume");
-        undo.SetPlayer(ply);
-        undo.AddEntity(e);
-        undo.SetCustomUndoText("Undone Water Volume");
-        undo.Finish(("Water Volume (%dx%dx%d)"):format(size.x, size.y, size.z));
+        if not opts.pasted then -- the duplicator has its own undo
+            local size = maxs - mins;
+            undo.Create("Water Volume");
+            undo.SetPlayer(ply);
+            undo.AddEntity(e);
+            undo.SetCustomUndoText("Undone Water Volume");
+            undo.Finish(("Water Volume (%dx%dx%d)"):format(size.x, size.y, size.z));
+        end
+
         ply:AddCleanup("waterleveler", e);
     end
-    return id;
+    return id, nil, e;
+end
+
+-- The options of a volume with their liquid's name made one of the two; or nil, err.
+---@param opts table?
+---@return table? opts
+---@return string? err
+local function prepare(opts)
+    opts = opts or {};
+    opts.liquid = WLWater.IsSlime(opts.liquid) and "slime" or "water";
+    local limit = WLWater.FluidLimits.density;
+    local density = opts.fluidOptions and opts.fluidOptions.density;
+    if density ~= nil and not (isnumber(density) and density >= limit[1] and density <= limit[2]) then return nil, ("density must be a number from %d to %d"):format(limit[1], limit[2]); end
+    return opts;
 end
 
 --- Create a volume (engine water + optional buoyancy + undo entry).
 --- `ply` (the player whose undo list and cleanup get it) and `opts` are optional, and so is every
 --- field of `opts`; the defaults are what a map's water brush has:
----   liquid        "water" ("slime" picks slime contents and the fluid's physics material)
----   fluid         true (buoyancy for props; false = engine water only)
+---   liquid        "water" ("slime" picks slime contents and density)
+---   fluid         true (buoyancy for props, and currents; false = engine water only)
 ---   material      "" (none: the volume is real to the engine but nothing is drawn, unless it has a
 ---                 solid colour or an outline)
 ---   solid         false (true: drawn as one translucent colour instead of the material)
@@ -528,14 +642,16 @@ end
 ---                 the solid colour (a Color)
 ---   outline       false (true: the box's edges are drawn)
 ---   outlineColor  the liquid's colour, opaque (a Color)
----   fluidOptions  {} (the options of waterleveler.AttachFluid: damping 0.01, torque 0,
----                 viscosity 0, aerodynamics false, no current; `contents` follows liquid)
+---   fluidOptions  {} (the options of waterleveler.AttachFluid: density 1000, or 2000 for slime,
+---                 damping 0.01, torque 0.01, viscosity 0, aerodynamics false, no current;
+---                 `contents` follows liquid). The current also carries players who swim.
 ---   parent        nil (an entity: the volume moves and turns with it, and goes when it does)
 --- mins and maxs may be any two opposite corners.
 --- Returns the volume id, or nil, err.
 function WLWater.Spawn(ply, mins, maxs, opts)
-    opts = opts or {};
-    opts.liquid = WLWater.IsSlime(opts.liquid) and "slime" or "water";
+    local why;
+    opts, why = prepare(opts);
+    if not opts then return nil, why; end
     mins, maxs = Vector(mins), Vector(maxs);
     OrderVectors(mins, maxs);
     -- Chunk-relative from here on (with the Infinite Map addon; else the offset is zero).
@@ -567,9 +683,10 @@ end
 --- them are not drawn; each gets its own buoyancy. The undo entry and the cleanup remove all of
 --- them together. `ply` and `opts` as WLWater.Spawn. Returns the volume id, or nil, err.
 function WLWater.SpawnHullGroup(ply, hulls, opts, caller)
-    opts = opts or {};
     caller = caller or "SpawnHullGroup";
-    opts.liquid = WLWater.IsSlime(opts.liquid) and "slime" or "water";
+    local why;
+    opts, why = prepare(opts);
+    if not opts then return nil, why; end
     if not istable(hulls) or #hulls == 0 then return nil, caller .. " needs a table of tables of Vectors"; end
     local flats, lists = {}, {};
     local mins, maxs;
@@ -627,6 +744,76 @@ function WLWater.SpawnHullGroup(ply, hulls, opts, caller)
         surface = {nx, ny, nz, d}
     }, opts);
 end
+
+-- Makes a volume again from what `describe` gave, with its origin at pos, ang. The data may come from
+-- a player's file, so nothing in it is taken for granted.
+---@param ply Player?
+---@param data any
+---@param pos Vector
+---@param ang Angle
+---@param parent Entity?
+---@return Entity? handle
+local function restore(ply, data, pos, ang, parent)
+    if not istable(data) or not istable(data.hulls) or not WLWater.Allowed(ply) then return; end
+    local m = Matrix();
+    m:SetTranslation(pos);
+    m:SetAngles(ang);
+    local hulls, mins, maxs = {}, nil, nil;
+    for h, points in ipairs(data.hulls) do
+        if not istable(points) then return; end
+        hulls[h] = {};
+        for i, p in ipairs(points) do
+            if not isvector(p) then return; end
+            p = m * p;
+            hulls[h][i] = p;
+            mins, maxs = mins or Vector(p), maxs or Vector(p);
+            mins.x, mins.y, mins.z = math.min(mins.x, p.x), math.min(mins.y, p.y), math.min(mins.z, p.z);
+            maxs.x, maxs.y, maxs.z = math.max(maxs.x, p.x), math.max(maxs.y, p.y), math.max(maxs.z, p.z);
+        end
+    end
+
+    if not mins or not maxs then return; end
+    -- A box that is still upright is a box again: every corner is one of the box around it.
+    local upright = data.box == true and #hulls == 1;
+    for _, p in ipairs(hulls[1]) do
+        for _, axis in ipairs({"x", "y", "z"}) do
+            if math.min(p[axis] - mins[axis], maxs[axis] - p[axis]) > 0.01 then upright = false; end
+        end
+    end
+
+    local fluidOptions = istable(data.fluidOptions) and data.fluidOptions or {};
+    turnCurrent(fluidOptions, m);
+    local opts = {
+        liquid = data.liquid,
+        fluid = data.fluid ~= false,
+        fluidOptions = WLWater.CleanFluid(fluidOptions),
+        material = isstring(data.material) and data.material or "",
+        solid = data.solid,
+        color = data.color,
+        outline = data.outline,
+        outlineColor = data.outlineColor,
+        tool = data.tool,
+        parent = parent,
+        pasted = true
+    };
+
+    local id, err, handle;
+    if upright then
+        id, err, handle = WLWater.Spawn(ply, mins, maxs, opts);
+    else
+        id, err, handle = WLWater.SpawnHullGroup(ply, hulls, opts);
+    end
+
+    if not id then print("[waterleveler] a copied volume could not be created: " .. tostring(err)); end
+    return handle;
+end
+
+duplicator.RegisterEntityClass("wl_fluid", function(ply, pos, ang, data) return restore(ply, data, pos, ang) or NULL; end, "Pos", "Angle", "WLVolume");
+duplicator.RegisterEntityModifier("waterleveler", function(ply, ent, data)
+    for _, volume in ipairs(istable(data.volumes) and data.volumes or {}) do
+        restore(ply, volume, ent:GetPos(), ent:GetAngles(), ent);
+    end
+end);
 
 function WLWater.Allowed(ply)
     return not IsValid(ply) or ply:IsSuperAdmin() or game.SinglePlayer() or ply:IsListenServerHost();

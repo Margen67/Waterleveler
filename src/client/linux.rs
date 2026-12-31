@@ -3,5 +3,5 @@
 
 use crate::*;
 
-/// `C_BasePlayer::CreateWaterEffects`' water level check (see `linux_sigs::FLECK_SIGS`).
-pub(crate) const FLECK_SIGS: &[(&str, usize)] = &linux_sigs::FLECK_SIGS;
+/// `C_BasePlayer::CreateWaterEffects`' water level check (see `linux_sigs::FLECK_SIG`).
+pub(crate) const FLECK_SIG: &str = linux_sigs::FLECK_SIG;

@@ -14,13 +14,15 @@ supported.
 |------------------|----------------------------------------------------------------------------|
 | Swimming         | Players and NPCs swim, wade and drown; water level and its hooks work      |
 | Splashes         | Bullets, grenades, props and players splash and make ripples               |
-| Buoyancy         | Props float; damping, currents, torque and viscosity are adjustable        |
+| Buoyancy         | Props float; density, damping, torque and viscosity are set per volume     |
+| Currents         | Carry props and swimming players, in any direction                         |
 | Explosions       | Underwater explosions use the water effect, with the muffled sound         |
 | Bubble trails    | Bullets leave bubbles, kept inside the water (map water too)               |
 | Moving water     | A volume can be parented to an entity and moves and turns with it          |
 | Water or slime   | Slime has its own splashes, slower wading and physics material             |
 | Underwater view  | Screen warp and muffled sound; fleck particles can be kept in the water    |
 | Multiplayer      | Clients that join later see every volume; undo and cleanup work            |
+| Duplicator, saves | Volumes keep their shape and settings                                     |
 
 Details of how each one works are in [NOTES.md](../docs/NOTES.md).
 
@@ -55,7 +57,7 @@ Tools tab > Construction > **Water Volume**.
 | Shape          | Box, triangle, diamond, slope, or the groups L, staircase, U and ring |
 | Size, Offset, Pitch, Yaw, Roll | Size per axis (or all at once), an offset per axis, and the shape turned on every axis |
 | Liquid         | Water or slime                                                        |
-| Buoyancy       | Props float; damping, torque, viscosity, aerodynamics and currents    |
+| Buoyancy and currents | Props float and currents carry props and players; density (set by the liquid you choose), damping, torque, viscosity, aerodynamics and the current on each axis. Off hides them and keeps their values |
 | Material       | A text box and a `...` button that opens a window: a list of materials (a preview and the name) for all games or one chosen in its dropdown, by default the ones that suit the liquid, or every material with `Show all`. A click shows the material in the tool at once, a double-click keeps it, closing the window any other way puts the old one back. Starts with `Solid color` (one translucent color), a few usual materials and `Nothing` |
 | Outline        | Draw the volume's edges in a color                                    |
 
@@ -84,7 +86,7 @@ local id = WLWater.Spawn(ply, mins, maxs, {
     color = Color(90, 190, 255, 110),       -- the solid color (default: blue or green)
     outline = true,                         -- default false: draw the edges
     outlineColor = Color(90, 190, 255),     -- default: the liquid's color
-    fluidOptions = { damping = 0.05, currentx = 100 },
+    fluidOptions = { density = 900, currentx = 100 },
     parent = ent,                           -- default nil: the volume follows this entity
 })
 
@@ -112,12 +114,14 @@ A shape that is not convex is a group of hulls under one id: `AddHullGroup({poin
 
 `fluidOptions` are the options of `waterleveler.AttachFluid(physobj, nx, ny, nz, dist [, damping] [, options])`:
 
-| Option                         | Default | Notes                         |
-|--------------------------------|---------|-------------------------------|
-| `damping`                      | 0.01    | Drag (may be negative)        |
-| `torque`, `viscosity`          | 0       | Passed to vphysics unchanged  |
-| `aerodynamics`                 | false   | Aerodynamic drag              |
-| `currentx`, `currenty`, `currentz` | 0   | Flow in units per second      |
+| Option                             | Default | Limits   | Notes                          |
+|------------------------------------|---------|----------|--------------------------------|
+| `density`                          | 1000, slime 2000 | 1-3000 | kg/m³; denser floats props higher |
+| `damping`                          | 0.01    | +-10     | Slows props; negative speeds them up |
+| `torque`                           | 0.01    | 0-10     | Keeps props spinning           |
+| `viscosity`                        | 0       | 0-10     | A weak drag                    |
+| `aerodynamics`                     | false   |          | Uses the prop's own drag shape |
+| `currentx`, `currenty`, `currentz` | 0       | +-1000   | Flow; a player drifts at this many units per second, props go faster |
 
 ### Entity water level
 
@@ -139,7 +143,7 @@ Overrides are dropped when the entity is removed and when the module unloads.
 | Function                       | Returns                                         |
 |--------------------------------|-------------------------------------------------|
 | `waterleveler.IsAvailable()`   | Whether volumes work (the engine's data found)  |
-| `waterleveler.IsHooked()`      | Whether the engine hook is active               |
+| `waterleveler.IsHooked()`      | Whether water level overrides are hooked (from the first one set) |
 | `waterleveler.HookStatus()`    | Which hooks are active and where                |
 
 Console commands: `waterleveler_status` (server) and `waterleveler_client_status` (client). More are in [NOTES.md](../docs/NOTES.md).
@@ -180,6 +184,7 @@ Lua is linted and formatted with [GLuaFixer](https://github.com/FPtje/GLuaFixer)
 ## More
 
 [NOTES.md](../docs/NOTES.md): how it works, limits, what was verified, and debugging commands.
+[RENDERING.md](../docs/RENDERING.md): what drawing volumes as the game's own water would take.
 
 ## License
 

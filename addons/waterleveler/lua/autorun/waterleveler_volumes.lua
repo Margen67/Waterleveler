@@ -62,6 +62,41 @@ function WLWater.DefaultMaterial(liquid)
     return "nature/water_movingplane";
 end
 
+--- The limits of the fluid options (`waterleveler.AttachFluid`). Density is in kg/m³: with more
+--- than 3000, vphysics throws the lightest props (150 kg/m³) out of the fluid. Torque and
+--- viscosity below 0 only add energy. The current is per axis.
+WLWater.FluidLimits = {
+    density = {1, 3000},
+    damping = {-10, 10},
+    torque = {0, 10},
+    viscosity = {0, 10},
+    currentx = {-1000, 1000},
+    currenty = {-1000, 1000},
+    currentz = {-1000, 1000},
+};
+
+--- The density of a liquid: that of the game's own water and slime.
+function WLWater.LiquidDensity(liquid)
+    return WLWater.IsSlime(liquid) and 2000 or 1000;
+end
+
+--- Fluid options from a source that may hold anything (a player's tool, a saved volume): the
+--- numbers that are any, within the limits. The rest is left to the defaults.
+---@param options table
+---@return table
+function WLWater.CleanFluid(options)
+    ---@type table<string, number|boolean>
+    local clean = {
+        aerodynamics = options.aerodynamics == true
+    };
+
+    for name, limit in pairs(WLWater.FluidLimits) do
+        local value = tonumber(options[name]);
+        if value and value == value then clean[name] = math.Clamp(value, limit[1], limit[2]); end
+    end
+    return clean;
+end
+
 --- On a map with the Infinite Map addon every position the scripts see is global, while the
 --- engine's (and so the module's, and what the clients draw) is relative to a chunk. Returns the
 --- chunk the box mins..maxs is in, by its middle (a Vector of whole numbers), and the offset to

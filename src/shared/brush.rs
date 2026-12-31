@@ -17,7 +17,14 @@ pub(crate) struct BrushSide {
 /// planes there. The first six sides are the axial ones (-x, +x, -y, +y, -z, +z), then the
 /// other faces, then the edge bevels.
 pub(crate) fn brush_sides(hull: &Hull) -> Vec<BrushSide> {
-    let corners = || hull.faces.iter().flatten();
+    // Faces that meet share corners to the bit: each corner once.
+    let mut corners: Vec<[f32; 3]> = hull.faces.concat();
+    corners.sort_unstable_by(|a, b| {
+        a[0].total_cmp(&b[0])
+            .then(a[1].total_cmp(&b[1]))
+            .then(a[2].total_cmp(&b[2]))
+    });
+    corners.dedup();
     let mut sides = Vec::with_capacity(hull.planes.len() + 6);
     for axis in 0..3 {
         for sign in [-1.0f32, 1.0] {
@@ -29,7 +36,8 @@ pub(crate) fn brush_sides(hull: &Hull) -> Vec<BrushSide> {
                 .find(|p| p[axis] * sign > 1.0 - 1e-6)
                 .map(|p| p[3]);
             let dist = face.unwrap_or_else(|| {
-                corners()
+                corners
+                    .iter()
                     .map(|c| c[axis] * sign)
                     .fold(f32::NEG_INFINITY, f32::max)
             });
@@ -76,7 +84,7 @@ pub(crate) fn brush_sides(hull: &Hull) -> Vec<BrushSide> {
                             && (0..3).all(|k| (s.plane[k] - normal[k]).abs() < 1e-4)
                     });
                     // It is a side of the brush only if the whole hull is behind it.
-                    if !known && corners().all(|c| along(c) - dist <= 0.1) {
+                    if !known && corners.iter().all(|c| along(c) - dist <= 0.1) {
                         sides.push(BrushSide {
                             plane: [normal[0], normal[1], normal[2], dist],
                             bevel: true,

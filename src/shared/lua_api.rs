@@ -201,6 +201,8 @@ fn insert_volume(
             contents,
             hull,
             rest: None,
+            current: [0.0; 3],
+            flow: [0.0; 3],
         });
         id
     });
@@ -322,6 +324,8 @@ pub(crate) unsafe fn l_add_hull_group(l: State) -> i32 {
                     contents,
                     hull: Some(Arc::new(hull)),
                     rest: None,
+                    current: [0.0; 3],
+                    flow: [0.0; 3],
                 }));
                 id
             });
@@ -641,6 +645,22 @@ pub(crate) unsafe fn l_move_volume(l: State) -> i32 {
             }
             known
         };
+        l.push_boolean(known);
+        1
+    }
+}
+
+/// waterleveler.SetVolumeCurrent(id, x, y, z) -> bool | nil, err
+/// The current that carries players swimming in the volume, in units/s. It turns with the
+/// volume (set it before the volume is moved). Set it in both realms, so that the client predicts what the server does.
+#[gmod::lua_function]
+pub(crate) unsafe fn l_set_volume_current(l: State) -> i32 {
+    unsafe {
+        let current = [2, 3, 4].map(|i| l.to_number(i) as f32);
+        if !current.iter().all(|c| c.is_finite()) {
+            return fail(l, "a current must be finite");
+        }
+        let known = volumes().set_current(l.to_number(1) as u32, current);
         l.push_boolean(known);
         1
     }

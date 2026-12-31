@@ -9,9 +9,10 @@
 //! added. `docs/NOTES.md` lists the functions.
 //!
 //! A water volume is a brush added to the map's collision data, so the engine answers point
-//! queries and traces itself. The server detours `CBaseEntity::SetWaterLevel` (the overrides),
-//! `UTIL_BubbleTrail` and `FluidEndTouch`, and on request `FireBullets` (`server/effects.rs`);
-//! the client stops the underwater flecks, or keeps them in the water, on request.
+//! queries and traces itself. The server detours `UTIL_BubbleTrail` and `FluidEndTouch`, with the
+//! first override `CBaseEntity::SetWaterLevel`, and on request `FireBullets`
+//! (`server/effects.rs`); the client stops the underwater flecks, or keeps them in the water, on
+//! request. Both make currents carry players (`shared/movement.rs`).
 //!
 //! The Lua C API is resolved at runtime from the already-loaded `lua_shared` library, so there
 //! are no link-time dependencies.

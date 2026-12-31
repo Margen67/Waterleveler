@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 Margen67
 
-use super::signatures::detours_round_trip;
+use super::signatures::fleck_patches_round_trip;
 use super::*;
 
 /// A real 64-bit Linux build the tests can run against. The files come from the environment (a
@@ -42,54 +42,6 @@ impl Build {
     }
 }
 
-/// Virtual addresses of every match of `sig` in the executable segments of a 64-bit ELF.
-pub(crate) fn elf_matches(d: &[u8], sig: &str) -> Vec<usize> {
-    let rd = |o: usize, n: usize| {
-        usize::try_from(u64::from_le_bytes({
-            let mut b = [0u8; 8];
-            b[..n].copy_from_slice(&d[o..o + n]);
-            b
-        }))
-        .unwrap()
-    };
-    assert_eq!(&d[..4], b"\x7fELF");
-    let (phoff, phentsize, phnum) = (rd(0x20, 8), rd(0x36, 2), rd(0x38, 2));
-    let mut out = Vec::new();
-    for i in 0..phnum {
-        let ph = phoff + i * phentsize;
-        if rd(ph, 4) == 1 && rd(ph + 4, 4) & 1 != 0 {
-            let (off, va, filesz) = (rd(ph + 8, 8), rd(ph + 0x10, 8), rd(ph + 0x20, 8));
-            out.extend(
-                find_sig(&d[off..off + filesz], sig)
-                    .into_iter()
-                    .map(|m| va + m),
-            );
-        }
-    }
-    out
-}
-
-#[test]
-pub(crate) fn linux_signatures_are_unique_in_server_so() {
-    use linux_sigs as l;
-    for build in &BUILDS {
-        let Some(d) = build.server() else {
-            eprintln!("{} not set; skipping", build.server_env);
-            continue;
-        };
-        let sigs = [
-            ("SetWaterLevel", l::SIG.to_string()),
-            ("FluidEndTouch", l::FLUID_END_TOUCH_SIG.to_string()),
-            ("UTIL_BubbleTrail", l::BUBBLE_TRAIL_SIG.to_string()),
-            ("physenv user", l::PHYSENV_SIG.to_string()),
-        ];
-        for (name, sig) in sigs {
-            let m = elf_matches(&d, &sig);
-            assert_eq!(m.len(), 1, "{}: {name}: {} matches", build.name, m.len());
-        }
-    }
-}
-
 /// Whether `rva` is in a writable segment (the file's or its zeroed tail): where the engine's
 /// variables and GOT slots are.
 pub(crate) fn elf_is_data(d: &[u8], rva: usize) -> bool {
@@ -108,6 +60,11 @@ pub(crate) fn elf_is_data(d: &[u8], rva: usize) -> bool {
 /// Maps the `PT_LOAD` segments of a 64-bit ELF into one anonymous region at their virtual
 /// addresses (no relocations, nothing is executed) and returns its base.
 pub(crate) unsafe fn map_elf(d: &[u8]) -> *mut u8 {
+    unsafe { map_elf_sized(d).0 }
+}
+
+/// The same, with the region's size.
+pub(crate) unsafe fn map_elf_sized(d: &[u8]) -> (*mut u8, usize) {
     unsafe {
         let rd = |o: usize, n: usize| {
             let mut b = [0u8; 8];
@@ -132,7 +89,7 @@ pub(crate) unsafe fn map_elf(d: &[u8]) -> *mut u8 {
                 std::ptr::copy_nonoverlapping(d[off..].as_ptr(), base.add(va), filesz);
             }
         }
-        base
+        (base, size)
     }
 }
 
@@ -154,7 +111,8 @@ unsafe fn patches_install(build: &Build, d: &[u8]) {
         extern "C" {
             fn mprotect(addr: *mut c_void, len: usize, prot: i32) -> i32;
         }
-        let text = scan_sig(base, l::SIG).expect("SetWaterLevel");
+        let text = find_set_water_level(base).expect(build.name);
+        assert_eq!(find_edict(base), Ok(0x40), "{}", build.name);
         let page = (text as usize & !4095) as *mut c_void;
         assert_eq!(mprotect(page, 4096, 5), 0, "r-x");
 
@@ -183,17 +141,17 @@ unsafe fn patches_install(build: &Build, d: &[u8]) {
         drop(detour);
         assert_eq!(std::slice::from_raw_parts(text, 32), &before[..]);
 
-        // the global, decoded from the match (the tests build with the Windows constants, so
-        // the Linux signature is passed explicitly)
-        let env = scan_sig(base, l::PHYSENV_SIG).expect("physenv user");
-        let physenv = only_global(&decode_match(env, l::PHYSENV_SIG)).unwrap();
-        assert!(elf_is_data(d, physenv - base as usize), "{}", build.name);
-        // the other hooked prologues can be detoured and restored
-        for sig in [l::BUBBLE_TRAIL_SIG, l::FLUID_END_TOUCH_SIG] {
-            let at = scan_sig(base, sig).expect("matches once");
+        // the other hooked functions can be detoured and restored
+        let (end_touch, flags, event) = find_fluid_end_touch(base).expect(build.name);
+        assert_eq!((flags, event), (0x1c0, 0x2f0 / 8), "{}", build.name);
+        let bubble = scan_sig(base, l::BUBBLE_TRAIL_SIG).expect(build.name);
+        assert_eq!(function_start(base, bubble), Ok(bubble), "{}", build.name);
+        for at in [end_touch, bubble] {
+            // push rbp
+            assert_eq!(*at, 0x55, "{}", build.name);
             let before = std::slice::from_raw_parts(at, 32).to_vec();
             let detour = install_detour(at, hook_set_water_level as *const (), &slot)
-                .unwrap_or_else(|why| panic!("{}: detour of {sig}: {why:?}", build.name));
+                .unwrap_or_else(|why| panic!("{}: detour: {why:?}", build.name));
             assert_ne!(std::slice::from_raw_parts(at, 5), &before[..5]);
             drop(detour);
             assert_eq!(std::slice::from_raw_parts(at, 32), &before[..]);
@@ -201,41 +159,21 @@ unsafe fn patches_install(build: &Build, d: &[u8]) {
     }
 }
 
-/// The fleck patch on the Linux builds: one signature matches, once, and ends in the
-/// conditional jump of the stated length (`jbe rel32` / `jg rel8`), which goes to the early
-/// return `mov byte ptr [reg+disp32], 1` (or past it).
+/// The fleck patches on the Linux clients.
 #[test]
-pub(crate) fn linux_fleck_signature_matches_once_per_build() {
-    let want = [("dev branch", 0usize), ("x86-64 branch", 1)];
-    for (name, which) in want {
-        let build = BUILDS.iter().find(|b| b.name == name).unwrap();
+pub(crate) fn linux_fleck_patches_go_in_and_out() {
+    let _g = TEST_LOCK.lock_unpoisoned();
+    for build in &BUILDS[..2] {
         let Some(d) = build.client() else {
             eprintln!("{} not set; skipping", build.client_env);
             continue;
         };
-        for (i, (sig, len)) in linux_sigs::FLECK_SIGS.iter().enumerate() {
-            let m = elf_matches(&d, sig);
-            assert_eq!(m.len(), usize::from(i == which), "{name}: sig {i}");
-            let Some(&at) = m.first() else { continue };
-            let jump = at + sig.split_whitespace().count() - len;
-            let bytes = unsafe { std::slice::from_raw_parts(map_elf(&d).add(jump), 6) };
-            if *len == 6 {
-                assert_eq!(&bytes[..2], [0x0F, 0x86], "{name}: jbe");
-            } else {
-                assert_eq!(bytes[0], 0x7F, "{name}: jg");
-            }
-            unsafe {
-                let base = map_elf(&d);
-                let start = function_start(base.add(at)).expect("CreateWaterEffects");
-                let add = add_particle_of(start).expect("its AddParticle call");
-                // `push rbp; add rdi, 0x10`
-                assert_eq!(
-                    std::slice::from_raw_parts(add, 5),
-                    [0x55, 0x48, 0x83, 0xC7, 0x10],
-                    "{name}"
-                );
-                detours_round_trip([start, add]);
-            }
-        }
+        unsafe {
+            fleck_patches_round_trip(
+                map_elf(&d),
+                linux_sigs::FLECK_SIG,
+                &[0x55, 0x48, 0x83, 0xC7, 0x10],
+            )
+        };
     }
 }

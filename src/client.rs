@@ -51,7 +51,7 @@ pub(crate) unsafe fn open_client(l: State) -> i32 {
         {
             // Nothing goes in until the Lua side says this client has collision data of
             // its own (`SetBrushes`).
-            let report = match engine_brushes::open() {
+            let report = match engine_brushes::open(c"EngineTraceClient003") {
                 Ok(()) => Report::success("engine brushes"),
                 Err(why) => Report::error(format!("volumes are not engine brushes: {why}")),
             };
@@ -60,14 +60,23 @@ pub(crate) unsafe fn open_client(l: State) -> i32 {
             log(l, report.level, &format!("[waterleveler] {status}"));
             *HOOK_STATUS.lock_unpoisoned() = status;
             // The specks underwater: an optional patch, the rest works without it.
-            if let Err(why) = install_fleck_patch(os::client_base()) {
+            if let Err(why) = install_fleck_patch(os::module_base(os::CLIENT)) {
                 log(
                     l,
                     LogLevel::Warning,
                     &format!("[waterleveler] fleck option unavailable: {why}"),
                 );
             }
-            l.create_table(0, 10);
+            if let Err(why) = interface!(CLIENT, c"GameMovement001")
+                .and_then(|m| install_currents(os::module_base(os::CLIENT), m))
+            {
+                log(
+                    l,
+                    LogLevel::Warning,
+                    &format!("[waterleveler] currents are not predicted for players: {why}"),
+                );
+            }
+            l.create_table(0, 20);
             let t = base + 1;
             set_fn(l, t, c"AddVolume", l_add_volume);
             set_fn(l, t, c"RemoveVolume", l_remove_volume);
@@ -83,6 +92,7 @@ pub(crate) unsafe fn open_client(l: State) -> i32 {
             set_fn(l, t, c"PointInVolume", l_point_in_volume);
             set_fn(l, t, c"HasBrushes", l_has_brushes);
             set_fn(l, t, c"MoveVolume", l_move_volume);
+            set_fn(l, t, c"SetVolumeCurrent", l_set_volume_current);
             set_fn(l, t, c"SetFlecks", l_set_flecks);
             set_fn(l, t, c"SetBrushes", l_set_brushes);
             set_fn(l, t, c"BrushCount", l_brush_count);
@@ -99,6 +109,7 @@ pub(crate) unsafe fn close_client(l: State) -> i32 {
     unsafe {
         let base = l.get_top();
         remove_fleck_patch();
+        remove_currents();
         volumes().clear();
         engine_brushes::close();
         l.push_nil();

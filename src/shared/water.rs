@@ -14,22 +14,11 @@ pub(crate) static ENGINE_TRACE: AtomicUsize = AtomicUsize::new(0);
 const MASK_WATER: c_int = 0x30;
 
 /// Gets the engine's trace interface by its name (`EngineTraceServer003` or
-/// `EngineTraceClient003`) from the engine's exported `CreateInterface`.
-pub(crate) unsafe fn open_engine_trace(name: &CStr) -> Result<(), &'static str> {
-    unsafe {
-        type CreateInterface = unsafe extern "C" fn(*const c_char, *mut c_int) -> *mut c_void;
-        let create = os::engine_export(c"CreateInterface");
-        if create.is_null() {
-            return Err("the engine's CreateInterface was not found");
-        }
-        let create: CreateInterface = std::mem::transmute(create);
-        let trace = create(name.as_ptr(), std::ptr::null_mut());
-        if trace.is_null() {
-            return Err("the engine has no trace interface of this version");
-        }
-        ENGINE_TRACE.store(trace as usize, Ordering::Relaxed);
-        Ok(())
-    }
+/// `EngineTraceClient003`).
+pub(crate) unsafe fn open_engine_trace(name: &CStr) -> Result<*mut c_void, &'static str> {
+    let trace = unsafe { interface!(ENGINE, name) }?;
+    ENGINE_TRACE.store(trace as usize, Ordering::Relaxed);
+    Ok(trace)
 }
 
 /// A test for water at a point, if the trace interface was found.

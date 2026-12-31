@@ -4,74 +4,88 @@
 use super::*;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+/// The check, run for real once patched: the shooter's water level decides, whatever
+/// `maxClients` is. Both Linux branches have it as a function of its own.
 #[test]
-pub(crate) fn gate_code_replaces_exactly_the_check() {
-    // Windows: short and near `jne`.
-    assert_eq!(windows_gate_code(0x75, 0).len(), 22);
-    let code = windows_gate_code(0x0F, 0x1122_3344_5566_7788);
-    assert_eq!(code.len(), 26);
-    assert_eq!(
-        code[..10],
-        [0x48, 0xA1, 0x88, 0x77, 0x66, 0x55, 0x44, 0x33, 0x22, 0x11]
-    );
-    assert!(code[10..].iter().all(|&b| b == 0x90));
-}
-
-#[cfg(target_os = "linux")]
-#[test]
-pub(crate) fn linux_gate_code_jumps_past_the_call() {
-    // Linux: the 20 matched bytes, ending in a jump 9 bytes past the old `je` target.
-    let code = linux_gate_code(-0x212B, 0);
-    assert_eq!(code.len(), 20);
-    assert_eq!(code[15], 0xE9);
-    assert_eq!(
-        i32::from_le_bytes(code[16..].try_into().unwrap()),
-        -0x212B + 9
-    );
-}
-
-/// The patched x86-64 function, run for real: the shooter's water level decides.
-#[cfg(target_os = "linux")]
-#[test]
-pub(crate) fn linux_gate_function_tests_the_shooter() {
-    let Some(d) = BUILDS[1].server() else {
-        eprintln!("SERVER_SO_X86_64 not set; skipping");
-        return;
-    };
-    unsafe {
-        let base = map_elf(&d);
-        let shooter: Box<AtomicUsize> = Box::default();
-        let gates = linux_gates(base, shooter.as_ptr() as usize).expect("the check");
-        assert_eq!(gates.len(), 1);
-        gates[0].write(true).unwrap();
-        let at = scan_sig_all(base, "48 A1 ?? ?? ?? ?? ?? ?? ?? ?? 55 48 89 E5 90 90").unwrap();
-        assert_eq!(at.len(), 1);
-        let bubbles: extern "sysv64" fn() -> bool = std::mem::transmute(at[0]);
-        assert!(!bubbles(), "nobody is shooting");
-        // `cmp byte ptr [rax+disp32], 3`, after `test rax, rax; je`
-        let level = at[0].add(37 + 5 + 2).cast::<u32>().read_unaligned() as usize;
-        let mut entity = vec![0u8; level + 1];
-        shooter.store(entity.as_ptr() as usize, Ordering::SeqCst);
-        assert!(!bubbles(), "a dry shooter");
-        entity.as_mut_ptr().add(level).write_volatile(3);
-        assert!(bubbles(), "a submerged shooter");
+pub(crate) fn the_patched_check_tests_the_shooter() {
+    for build in &BUILDS[..2] {
+        let Some(d) = build.server() else {
+            eprintln!("{}: file not set; skipping", build.name);
+            continue;
+        };
+        unsafe {
+            let base = map_elf(&d);
+            let shooter: Box<AtomicUsize> = Box::default();
+            let (gates, found) = find_gates(base, shooter.as_ptr() as usize).expect(build.name);
+            let check = found
+                .iter()
+                .map(|g| (g, function_start(base, g.jump as *const u8).unwrap()))
+                .find(|(g, start)| g.jump - *start as usize <= 0x20)
+                .expect("the function");
+            // `lea rax, [gpGlobals]` or `mov rax, [&gpGlobals in the GOT]`; 16 players
+            let mut globals = [0u32; 16];
+            globals[0x1c / 4] = 16;
+            let globals = globals.as_ptr();
+            let load = &decode_at(check.1, 7)[0];
+            let slot = load.ip_rel_memory_address() as *mut usize;
+            if load.code() == iced_x86::Code::Lea_r64_m {
+                slot.write(globals as usize);
+            } else {
+                slot.write(&raw const globals as usize);
+            }
+            let bubbles: extern "sysv64" fn() -> bool = std::mem::transmute(check.1);
+            let mut entity = vec![0u8; check.0.water_level + 1];
+            shooter.store(entity.as_ptr() as usize, Ordering::SeqCst);
+            entity
+                .as_mut_ptr()
+                .add(check.0.water_level)
+                .write_volatile(3);
+            assert!(!bubbles(), "{}: more than one player", build.name);
+            for patch in &gates.patches {
+                patch.write(true).unwrap();
+            }
+            assert!(bubbles(), "{}: a submerged shooter", build.name);
+            entity
+                .as_mut_ptr()
+                .add(check.0.water_level)
+                .write_volatile(2);
+            assert!(!bubbles(), "{}: a wading shooter", build.name);
+            shooter.store(0, Ordering::SeqCst);
+            assert!(!bubbles(), "{}: nobody is shooting", build.name);
+        }
     }
 }
 
-/// The patch goes in and comes out, and the hooked functions can be detoured and restored.
-unsafe fn patches_round_trip(gates: &[CodePatch], hook: *mut u8) {
+/// The patches go in and come out, and `FireBullets` can be detoured and restored.
+unsafe fn effects_round_trip(base: *mut u8, regions: usize, fire_sig: &str) {
     unsafe {
-        for gate in gates {
-            gate.write(true).unwrap();
-            gate.write(false).unwrap();
+        let (gates, found) = find_gates(base, 0x1234).expect("the checks");
+        assert_eq!(gates.patches.len(), 2 * found.len());
+        assert_eq!(found.len(), regions);
+        let fire = find_fire_bullets(base, fire_sig).expect("FireBullets");
+        if found.len() > 1 {
+            let inlined = |g: &BubbleGate| function_start(base, g.jump as *const u8) == Ok(fire);
+            assert_eq!(found.iter().filter(|g| inlined(g)).count(), 1);
+        }
+        for gate in &found {
+            let code = std::slice::from_raw_parts(gate.jump as *const u8, 64);
+            let before = code.to_vec();
+            for patch in &gates.patches {
+                patch.write(true).unwrap();
+            }
+            assert_ne!(code, before);
+            for patch in &gates.patches {
+                patch.write(false).unwrap();
+            }
+            assert_eq!(code, before);
         }
         let slot = AtomicUsize::new(0);
-        let before = std::slice::from_raw_parts(hook, 32).to_vec();
-        let detour = install_detour(hook, hook_fire_bullets as *const (), &slot).unwrap();
+        let before = std::slice::from_raw_parts(fire, 32).to_vec();
+        let detour = install_detour(fire, hook_fire_bullets as *const (), &slot).unwrap();
         assert_ne!(slot.load(Ordering::SeqCst), 0);
-        assert_ne!(std::slice::from_raw_parts(hook, 5), &before[..5]);
+        assert_ne!(std::slice::from_raw_parts(fire, 5), &before[..5]);
         drop(detour);
-        assert_eq!(std::slice::from_raw_parts(hook, 32), &before[..]);
+        assert_eq!(std::slice::from_raw_parts(fire, 32), &before[..]);
     }
 }
 
@@ -81,34 +95,18 @@ pub(crate) fn effect_patches_fit_server_dll() {
         eprintln!("SERVER_DLL_X64 not set; skipping");
         return;
     };
-    let pe = parse_pe(&d);
-    unsafe {
-        let base = map_image_exec(&d, &pe);
-        let gates = windows_gates(base, 0x1234).expect("both checks");
-        let fire = scan_sig(base, FIRE_BULLETS_SIG).expect("FireBullets");
-        let dispatch = scan_sig(base, DISPATCH_EFFECT_SIG).expect("DispatchEffect");
-        assert!(te_from(dispatch, DISPATCH_EFFECT_SIG).unwrap() > base as usize);
-        patches_round_trip(&gates, fire);
-    }
+    unsafe { effects_round_trip(map_image_exec(&d, &parse_pe(&d)), 2, FIRE_BULLETS_SIG) };
 }
 
-#[cfg(target_os = "linux")]
 #[test]
 pub(crate) fn effect_patches_fit_every_server_so() {
-    use linux_sigs as l;
-    for build in &BUILDS {
+    // The dev branch has the function and two inlined copies, the x86-64 one only the function.
+    for (build, checks) in BUILDS.iter().zip([3, 1, 1]) {
         let Some(d) = build.server() else {
             eprintln!("{}: file not set; skipping", build.name);
             continue;
         };
-        unsafe {
-            let base = map_elf(&d);
-            let gates = linux_gates(base, 0x1234).expect(build.name);
-            let fire = scan_sig(base, l::FIRE_BULLETS_SIG).expect(build.name);
-            let dispatch = scan_sig(base, l::DISPATCH_EFFECT_SIG).expect(build.name);
-            assert!(te_from(dispatch, l::DISPATCH_EFFECT_SIG).unwrap() > base as usize);
-            patches_round_trip(&gates, fire);
-        }
+        unsafe { effects_round_trip(map_elf(&d), checks, linux_sigs::FIRE_BULLETS_SIG) };
     }
 }
 
@@ -117,7 +115,7 @@ pub(crate) fn prediction_filtering_is_off_only_while_sending() {
     let _g = TEST_LOCK.lock_unpoisoned();
     let mut system = [0i32; 8];
     let te: *mut i32 = system.as_mut_ptr();
-    TE.store(std::ptr::from_ref(&te) as usize, Ordering::SeqCst);
+    TE.store(te as usize, Ordering::SeqCst);
     let pushed = unsafe { te.add(0x18 / 4) };
     unsafe {
         let mut seen = 0;

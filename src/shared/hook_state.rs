@@ -5,16 +5,27 @@ use crate::*;
 
 pub(crate) static WATER_LEVEL_DETOUR: Mutex<Option<detour::RawDetour>> = Mutex::new(None);
 
-pub(crate) unsafe fn install() -> Result<usize, &'static str> {
+/// Detours `CBaseEntity::SetWaterLevel`, the first time an override needs it: until then the
+/// function is left alone. Lua only runs outside it (it calls nothing but the entity's
+/// `NetworkStateChanged`), and on the thread that calls it, so its code is not in use.
+pub(crate) unsafe fn install() -> Result<(), &'static str> {
     unsafe {
-        let base = os::server_base();
+        let mut slot = WATER_LEVEL_DETOUR.lock_unpoisoned();
+        if slot.is_some() {
+            return Ok(());
+        }
+        let base = os::module_base(os::SERVER);
         if base.is_null() {
             return Err("the server module is not loaded");
         }
-        let target = scan_image(base)?;
-        let detour = install_detour(target, hook_set_water_level as *const (), &TRAMPOLINE)?;
-        *WATER_LEVEL_DETOUR.lock_unpoisoned() = Some(detour);
-        Ok(target as usize - base as usize)
+        EDICT.store(find_edict(base)?, Ordering::Relaxed);
+        *slot = Some(install_detour(
+            find_set_water_level(base)?,
+            hook_set_water_level as *const (),
+            &TRAMPOLINE,
+        )?);
+        drop(slot);
+        Ok(())
     }
 }
 
@@ -31,13 +42,14 @@ pub(crate) fn active() -> bool {
 /// The two other server hooks: bubble trails, and fluids destroyed while props are in them.
 pub(crate) unsafe fn install_extras() -> Result<Report, &'static str> {
     unsafe {
-        let base = os::server_base();
+        let base = os::module_base(os::SERVER);
         if base.is_null() {
             return Err("the server module is not loaded");
         }
         // Bubble trails are clipped to the water they go through.
-        let bubble = match open_engine_trace(c"EngineTraceServer003")
-            .and_then(|()| scan_sig(base, BUBBLE_TRAIL_SIG))
+        let bubble = match water_test()
+            .ok_or("the engine's traces were not found")
+            .and_then(|_| scan_sig(base, BUBBLE_TRAIL_SIG))
             .and_then(|t| install_detour(t, hook_bubble_trail as *const (), &BUBBLE_TRAMPOLINE))
         {
             Ok(detour) => {
@@ -47,8 +59,9 @@ pub(crate) unsafe fn install_extras() -> Result<Report, &'static str> {
             Err(why) => Report::warning(format!(" (bubble-trail clipping inactive: {why})")),
         };
         // Fluids destroyed while props are in them must not crash FluidEndTouch.
-        let end_touch = match scan_sig(base, FLUID_END_TOUCH_SIG).and_then(|t| {
-            learn_fluid_layout(t)?;
+        let end_touch = match find_fluid_end_touch(base).and_then(|(t, flags, event)| {
+            EFLAGS_OFFSET.store(flags, Ordering::SeqCst);
+            EVENT_SLOT.store(event, Ordering::SeqCst);
             install_detour(
                 t,
                 hook_fluid_end_touch as *const (),
@@ -70,35 +83,17 @@ pub(crate) unsafe fn install_extras() -> Result<Report, &'static str> {
 pub(crate) static BUBBLE: Mutex<Option<detour::RawDetour>> = Mutex::new(None);
 pub(crate) static FLUID_END_TOUCH: Mutex<Option<detour::RawDetour>> = Mutex::new(None);
 
-/// (id, controller pointer, contents) for every fluid this module created.
-pub(crate) static FLUIDS: Mutex<Vec<(u32, usize, c_int)>> = Mutex::new(Vec::new());
-static NEXT_FLUID: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-
-/// Where the server keeps its physics environment pointer: found once, as the signature
-/// scan reads the whole module and every fluid attach and detach needs it.
-static PHYSENV: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
-
-unsafe fn physenv() -> Result<*mut c_void, &'static str> {
-    unsafe {
-        let global = if let Some(&global) = PHYSENV.get() {
-            global
-        } else {
-            let base = os::server_base();
-            if base.is_null() {
-                return Err("the server module is not loaded");
-            }
-            let at = scan_sig(base, PHYSENV_SIG)
-                .map_err(|_| "physics environment pointer not found in server.dll")?;
-            let global = physenv_global_from(at)? as usize;
-            *PHYSENV.get_or_init(|| global)
-        };
-        let env = (global as *const *mut c_void).read();
-        if env.is_null() {
-            return Err("the physics environment has not been created yet");
-        }
-        Ok(env)
-    }
+/// A fluid this module created.
+pub(crate) struct Fluid {
+    id: u32,
+    controller: usize,
+    /// The physics environment it is in.
+    env: usize,
+    contents: c_int,
 }
+
+pub(crate) static FLUIDS: Mutex<Vec<Fluid>> = Mutex::new(Vec::new());
+static NEXT_FLUID: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
 pub(crate) unsafe fn fluid_attach(
     object: usize,
@@ -106,7 +101,10 @@ pub(crate) unsafe fn fluid_attach(
     fluid: &FluidSettings,
 ) -> Result<u32, &'static str> {
     unsafe {
-        let env = physenv()?;
+        if object == 0 {
+            return Err("null physics object");
+        }
+        let env = environment_of(object as *mut _)?;
         let params = FluidParams {
             surface_plane: plane,
             current_velocity: fluid.current,
@@ -117,18 +115,22 @@ pub(crate) unsafe fn fluid_attach(
             use_aerodynamics: u8::from(fluid.aerodynamics),
             contents: fluid.contents.bits(),
         };
-        if object == 0 {
-            return Err("null physics object");
-        }
         add_fluid_callback_flag(object as *mut _);
         let controller = create_fluid(env, object as *mut _, &params);
         if controller.is_null() {
             return Err("the engine refused to create a fluid controller (object has no physics?)");
         }
+        if let Err(why) = tune_fluid(controller, fluid) {
+            destroy_fluid(env, controller);
+            return Err(why);
+        }
         let id = NEXT_FLUID.fetch_add(1, Ordering::Relaxed) + 1;
-        FLUIDS
-            .lock_unpoisoned()
-            .push((id, controller as usize, fluid.contents.bits()));
+        FLUIDS.lock_unpoisoned().push(Fluid {
+            id,
+            controller: controller as usize,
+            env: env as usize,
+            contents: fluid.contents.bits(),
+        });
         fluid_born(controller as usize);
         Ok(id)
     }
@@ -138,23 +140,24 @@ pub(crate) unsafe fn fluid_detach(id: u32) -> bool {
     unsafe {
         let taken = {
             let mut list = FLUIDS.lock_unpoisoned();
-            list.iter().position(|f| f.0 == id).map(|i| list.remove(i))
+            list.iter().position(|f| f.id == id).map(|i| list.remove(i))
         };
-        let Some((_, fluid, contents)) = taken else {
+        let Some(fluid) = taken else {
             return false;
         };
-        let Ok(env) = physenv() else {
+        // An environment takes its fluids with it: after a map change there is nothing left.
+        if !environment_exists(fluid.env as *mut _) {
             return false;
-        };
-        destroy_fluid(env, fluid as *mut _);
-        fluid_died(fluid, contents);
+        }
+        destroy_fluid(fluid.env as *mut _, fluid.controller as *mut _);
+        fluid_died(fluid.controller, fluid.contents);
         true
     }
 }
 
 pub(crate) unsafe fn fluid_detach_all() {
     unsafe {
-        let ids: Vec<u32> = FLUIDS.lock_unpoisoned().iter().map(|f| f.0).collect();
+        let ids: Vec<u32> = FLUIDS.lock_unpoisoned().iter().map(|f| f.id).collect();
         for id in ids {
             fluid_detach(id);
         }

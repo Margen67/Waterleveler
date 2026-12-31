@@ -2,40 +2,76 @@
 // Copyright (C) 2026 Margen67
 // Adds a brush to the engine's loaded collision BSP (the layout is in docs/NOTES.md).
 
-use super::brush::brush_sides;
 use super::{Contents, Hull};
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
 
-/// `int CM_PointContents(const Vector&, int headnode)` in the Windows x64 `engine.dll`. It
-/// names the collision data twice: `numnodes` in the `cmp` (displacement at +8, the next
-/// instruction at +13) and the data itself in the `lea` (displacement at +34, next at +38).
-#[cfg(any(windows, test))]
-pub(crate) const COLLISION_DATA_SIG: &str = "40 55 48 83 EC 40 83 3D ?? ?? ?? ?? 00 48 8B E9 \
-     75 ?? 33 C0 48 83 C4 40 5D C3 48 89 74 24 ?? 48 8D 0D ?? ?? ?? ??";
+/// How much of `IEngineTrace::GetPointContents` and `CM_PointContents` is read.
+pub(crate) const POINT_CONTENTS_LEN: usize = 0x60;
 
-/// What a match of `linux_sigs::COLLISION_DATA_SIG` names: the collision data itself (dev
-/// branch), or the GOT slot holding its address (x86-64 branch), for `resolve_global`.
-///
-/// # Safety
-/// `at` must be a match of the signature.
-#[cfg(target_os = "linux")]
-pub(crate) unsafe fn linux_collision_slot(at: *const u8) -> Result<usize, &'static str> {
-    unsafe {
-        let rip = |disp: usize, next: usize| {
-            (at as usize + next)
-                .wrapping_add_signed(at.add(disp).cast::<i32>().read_unaligned() as isize)
+/// Where the 32-bit displacement at `code[at..]` points, for an instruction that ends with it.
+fn rip_target(code: &[u8], at: usize) -> Option<usize> {
+    let rel = i32::from_le_bytes(code.get(at..at + 4)?.try_into().ok()?);
+    Some((code.as_ptr() as usize + at + 4).wrapping_add_signed(rel as isize))
+}
+
+/// `CM_PointContents(point, 0)`, from the code of `IEngineTrace::GetPointContents`, which calls
+/// it first and then tests the result for currents (`test eax, 0xfc0000`).
+pub(crate) fn point_contents_of(code: &[u8]) -> Option<usize> {
+    let test = memchr::memmem::find(code, &[0xA9, 0, 0, 0xFC, 0])?;
+    let call = (test.checked_sub(16)?..=test.checked_sub(5)?).find(|&i| code[i] == 0xE8)?;
+    rip_target(code, call + 1)
+}
+
+/// The engine's collision data, from the code of `CM_PointContents`: its address, or that of the
+/// GOT slot with its address (true). The function hands it to the BSP walk (`lea`, or `mov`
+/// from the GOT), after testing `nodes.count` and before indexing `leafs.data` in it.
+pub(crate) fn collision_data_of(code: &[u8]) -> Result<(usize, bool), &'static str> {
+    const NODES: usize = std::mem::offset_of!(CollisionData, nodes);
+    const LEAFS: usize =
+        std::mem::offset_of!(CollisionData, leafs) + std::mem::offset_of!(Array<u8>, data);
+    // Whether an instruction of the function has this displacement, counted from its own end
+    // (`add r64, [rip+x]`) or from the data (`add r64, [r64+x]`).
+    let adds = |data: usize, via_got: bool| {
+        code.windows(3).enumerate().any(|(i, w)| {
+            if w[0] & 0xF8 != 0x48 || w[1] != 0x03 {
+                return false;
+            }
+            // A base of r12 takes one more byte.
+            let sib = usize::from(via_got && w[2] & 7 == 4);
+            if via_got {
+                let field = code.get(i + 3 + sib..i + 7 + sib);
+                w[2] >> 6 == 2 && field == Some(&(LEAFS as u32).to_le_bytes()[..])
+            } else {
+                w[2] & 0xC7 == 5 && rip_target(code, i + 3) == Some(data + LEAFS)
+            }
+        })
+    };
+    let tests_nodes = |data: usize, via_got: bool| {
+        (0..code.len()).any(|i| {
+            if via_got {
+                code.get(i..i + 4) == Some(&(NODES as u32).to_le_bytes()[..])
+            } else {
+                // `cmp [rip+x], 0` has a byte after the displacement, `mov r32, [rip+x]` none.
+                rip_target(code, i).is_some_and(|x| x == data + NODES || x + 1 == data + NODES)
+            }
+        })
+    };
+    let mut found = code.windows(3).enumerate().filter_map(|(i, w)| {
+        let via_got = match w[1] {
+            0x8D => false,
+            0x8B => true,
+            _ => return None,
         };
-        let slot = rip(3, 7);
-        // The `lea` form's second load is rip-relative too, so its offset is checked here.
-        if *at == 0x4c
-            && rip(31, 35)
-                != slot
-                    + std::mem::offset_of!(CollisionData, submodels)
-                    + std::mem::offset_of!(Array<u8>, data)
-        {
-            return Err("the collision data is laid out differently in this build");
-        }
-        Ok(slot)
+        // A REX.W prefix, and a RIP-relative operand.
+        let data = (w[0] & 0xF8 == 0x48 && w[2] & 0xC7 == 5)
+            .then(|| rip_target(code, i + 3))
+            .flatten()?;
+        (adds(data, via_got) && tests_nodes(data, via_got)).then_some((data, via_got))
+    });
+    match (found.next(), found.next()) {
+        (Some(data), None) => Ok(data),
+        _ => Err("the collision data is laid out differently in this build"),
     }
 }
 
@@ -159,8 +195,8 @@ pub(crate) struct AddedBrushes {
     old_sides: Array<Side>,
     old_brushes: Array<Brush>,
     old_leaf_brushes: Array<u16>,
-    /// Each leaf's first leaf brush and count, as they were.
-    leafs: Vec<(u16, u16)>,
+    /// The first leaf brush and the count of each leaf that changed, as they were.
+    leafs: Vec<(usize, u16, u16)>,
     /// How many brushes went in: those that touch no leaf, or do not fit, are left out.
     count: usize,
     brushes: Vec<Brush>,
@@ -219,35 +255,52 @@ unsafe fn leafs_in(
     Ok(found)
 }
 
-/// Every leaf's brushes written out again, with those added to it below brush `end`: the list,
-/// and each leaf's place in it. Leaves with the same brushes share one run, so a volume costs
+/// A list of leaf brushes, and the places in it (first and count) of the leaves that change.
+type Layout = (Vec<u16>, Vec<(usize, u16, u16)>);
+
+/// The map's leaf brushes with those added to each leaf below brush `end`. The leaves that get
+/// some have their brushes written out again after the map's own list; with `compact`, every leaf's
+/// are, and that list is left out. Leaves with the same brushes share one run, so a volume costs
 /// about one entry for each leaf it touches. `None` if the list would be too long: a leaf's
 /// first entry is a 16-bit index.
-#[allow(clippy::type_complexity)]
 fn lay_out(
     leafs: &[Leaf],
     old_list: &[u16],
     in_leaf: &BTreeMap<usize, Vec<u16>>,
     end: usize,
-) -> Result<Option<(Vec<u16>, Vec<(u16, u16)>)>, &'static str> {
-    let mut list = Vec::with_capacity(old_list.len());
-    let mut places = Vec::with_capacity(leafs.len());
-    let mut runs = HashMap::<Vec<u16>, u16>::new();
-    for (index, leaf) in leafs.iter().enumerate() {
+    compact: bool,
+) -> Result<Option<Layout>, &'static str> {
+    let mut list = if compact {
+        Vec::new()
+    } else {
+        old_list.to_vec()
+    };
+    let mut places = Vec::new();
+    let mut runs = HashMap::<Cow<'_, [u16]>, u16>::new();
+    let changed: &mut dyn Iterator<Item = usize> = if compact {
+        &mut (0..leafs.len())
+    } else {
+        &mut in_leaf.keys().copied()
+    };
+    for index in changed {
+        let leaf = leafs[index];
         let (start, len) = (usize::from(leaf.first_brush), usize::from(leaf.num_brushes));
-        let mut run = if len == 0 {
-            Vec::new()
+        let mut run: Cow<'_, [u16]> = Cow::Borrowed(if len == 0 {
+            &[]
         } else {
             old_list
                 .get(start..start + len)
                 .ok_or("a leaf's brushes are out of range")?
-                .to_vec()
-        };
-        if let Some(added) = in_leaf.get(&index) {
-            run.extend(added.iter().filter(|&&brush| usize::from(brush) < end));
+        });
+        if let Some(added) = in_leaf
+            .get(&index)
+            .filter(|added| usize::from(added[0]) < end)
+        {
+            run.to_mut()
+                .extend(added.iter().filter(|&&brush| usize::from(brush) < end));
         }
         if run.is_empty() {
-            places.push((0, 0));
+            places.push((index, 0, 0));
             continue;
         }
         let Ok(count) = u16::try_from(run.len()) else {
@@ -263,9 +316,33 @@ fn lay_out(
             runs.insert(run, first);
             first
         };
-        places.push((first, count));
+        places.push((index, first, count));
     }
     Ok((list.len() <= 0x1_0000).then_some((list, places)))
+}
+
+/// As many of `count` brushes, oldest first, as the leaf-brush list has room for, and how `lay_out`
+/// (given how many, and whether to compact) places them.
+fn fit(
+    count: usize,
+    lay_out: impl Fn(usize, bool) -> Result<Option<Layout>, &'static str>,
+) -> Result<(usize, Layout), &'static str> {
+    // Nearly always they all fit after the map's own list, so that is tried first.
+    for compact in [false, true] {
+        if let Some(laid) = lay_out(count, compact)? {
+            return Ok((count, laid));
+        }
+    }
+    let mut laid = lay_out(0, true)?.ok_or("the map's leaf brushes do not fit")?;
+    let (mut fitting, mut over) = (0, count);
+    while fitting + 1 < over {
+        let middle = usize::midpoint(fitting, over);
+        match lay_out(middle, true)? {
+            Some(found) => (fitting, laid) = (middle, found),
+            None => over = middle,
+        }
+    }
+    Ok((fitting, laid))
 }
 
 /// Adds each hull to the world as a brush of its contents. Leaf contents are left alone: point
@@ -281,6 +358,7 @@ pub(crate) unsafe fn add_brushes(
     // The new brushes of each leaf that gets any.
     let mut in_leaf = BTreeMap::<usize, Vec<u16>>::new();
     let mut shapes = Vec::with_capacity(wanted.len());
+    let first_brush = d.brushes.count as usize;
     for &(hull, contents) in wanted {
         let (mut lo, mut hi) = ([f32::INFINITY; 3], [f32::NEG_INFINITY; 3]);
         for corner in hull.faces.iter().flatten() {
@@ -293,39 +371,24 @@ pub(crate) unsafe fn add_brushes(
         if touched.is_empty() {
             continue;
         }
-        let brush = u16::try_from(d.brushes.count as usize + shapes.len())
+        let brush = u16::try_from(first_brush + shapes.len())
             .map_err(|_| "the map has too many brushes")?;
         for leaf in touched {
             in_leaf.entry(leaf).or_default().push(brush);
         }
-        shapes.push((brush_sides(hull), contents));
+        shapes.push((hull.sides(), contents));
     }
 
-    // As many of the brushes, oldest first, as the leaf-brush list has room for.
     let old_leafs = unsafe { d.leafs.as_slice() };
     let old_list = unsafe { d.leaf_brushes.as_slice() };
-    let first_brush = d.brushes.count as usize;
-    let fit = |count: usize| lay_out(old_leafs, old_list, &in_leaf, first_brush + count);
-    // Nearly always they all fit, so that is tried first.
-    let (fitting, (list, moved)) = if let Some(laid) = fit(shapes.len())? {
-        (shapes.len(), laid)
-    } else {
-        let mut laid = fit(0)?.ok_or("the map's leaf brushes do not fit")?;
-        let (mut fitting, mut over) = (0, shapes.len());
-        while fitting + 1 < over {
-            let middle = usize::midpoint(fitting, over);
-            match fit(middle)? {
-                Some(found) => (fitting, laid) = (middle, found),
-                None => over = middle,
-            }
-        }
-        (fitting, laid)
-    };
-    shapes.truncate(fitting);
+    let (count, (list, moved)) = fit(shapes.len(), |count, compact| {
+        lay_out(old_leafs, old_list, &in_leaf, first_brush + count, compact)
+    })?;
+    shapes.truncate(count);
 
     let mut planes: Vec<Plane> = shapes
         .iter()
-        .flat_map(|(shape, _)| shape)
+        .flat_map(|&(shape, _)| shape)
         .map(|side| {
             let [x, y, z, dist] = side.plane;
             let normal = [x, y, z];
@@ -341,7 +404,7 @@ pub(crate) unsafe fn add_brushes(
     let mut sides = unsafe { d.sides.as_slice() }.to_vec();
     let mut brushes = unsafe { d.brushes.as_slice() }.to_vec();
     let mut plane = 0;
-    for (shape, contents) in &shapes {
+    for &(shape, contents) in &shapes {
         brushes.push(Brush {
             contents: contents.bits(),
             sides: shape.len() as i32,
@@ -363,11 +426,17 @@ pub(crate) unsafe fn add_brushes(
         old_sides: d.sides,
         old_brushes: d.brushes,
         old_leaf_brushes: d.leaf_brushes,
-        leafs: old_leafs
+        leafs: moved
             .iter()
-            .map(|leaf| (leaf.first_brush, leaf.num_brushes))
+            .map(|&(index, ..)| {
+                (
+                    index,
+                    old_leafs[index].first_brush,
+                    old_leafs[index].num_brushes,
+                )
+            })
             .collect(),
-        count: shapes.len(),
+        count,
         brushes,
         _planes: planes,
         sides,
@@ -378,7 +447,7 @@ pub(crate) unsafe fn add_brushes(
         (*data).brushes = Array::of(&mut added.brushes);
         (*data).leaf_brushes = Array::of(&mut added.leaf_brushes);
         // The leaves last: each one only ever points into a list that holds its entries.
-        for (index, (first, count)) in moved.into_iter().enumerate() {
+        for (index, first, count) in moved {
             let leaf = (*data).leafs.data.add(index);
             (*leaf).first_brush = first;
             (*leaf).num_brushes = count;
@@ -398,7 +467,7 @@ impl AddedBrushes {
             if (*self.data).brushes.data.cast_const() != self.brushes.as_ptr() {
                 return false;
             }
-            for (index, &(first, count)) in self.leafs.iter().enumerate() {
+            for &(index, first, count) in &self.leafs {
                 let leaf = (*self.data).leafs.data.add(index);
                 (*leaf).first_brush = first;
                 (*leaf).num_brushes = count;

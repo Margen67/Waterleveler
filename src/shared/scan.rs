@@ -2,6 +2,8 @@
 // Copyright (C) 2026 Margen67
 
 use crate::*;
+use memchr::arch::all::packedpair::HeuristicFrequencyRank;
+use memchr::memmem::FinderBuilder;
 
 /// The alternatives of a signature: one per game build, separated by `|`.
 pub(crate) fn alternatives(sig: &str) -> impl Iterator<Item = &str> {
@@ -20,20 +22,41 @@ pub(crate) fn parse_sig(sig: &str) -> Vec<Option<u8>> {
         .collect()
 }
 
-/// The longest run of fixed (non-wildcard) bytes of `pat` as (start, length).
-fn longest_fixed_run(pat: &[Option<u8>]) -> (usize, usize) {
-    let (mut best, mut start) = ((0, 0), 0);
-    for (i, b) in pat.iter().enumerate() {
-        if b.is_none() {
-            start = i + 1;
-        } else if i + 1 - start > best.1 {
-            best = (start, i + 1 - start);
+/// How common a byte is in x86-64 code, for `memchr` to look for the rare ones of a pattern: its
+/// own table is made for text, where it takes zeros for rare.
+struct InCode;
+
+impl HeuristicFrequencyRank for InCode {
+    fn rank(&self, byte: u8) -> u8 {
+        match byte {
+            // Below the highest rank, so that a run of zeros still counts for more than no run.
+            0 => 250,
+            0x48 | 0xFF | 0x8B => 200,
+            0x01 | 0x0F | 0x24 | 0x41 | 0x44 | 0x4C | 0x83 | 0x85 | 0x89 | 0x8D | 0xC0 | 0xCC
+            | 0xE8 => 150,
+            _ => 50,
         }
     }
-    best
 }
 
-/// Offsets of every match of `pat` in `hay`, in order. `memchr` finds the longest fixed run
+/// The run of fixed (non-wildcard) bytes of `pat` that code has the least of, as (start, bytes).
+fn rarest_fixed_run(pat: &[Option<u8>]) -> (usize, Vec<u8>) {
+    let mut start = 0;
+    pat.split(Option::is_none)
+        .map(|run| {
+            let at = start;
+            start += run.len() + 1;
+            (at, run.iter().flatten().copied().collect::<Vec<u8>>())
+        })
+        .max_by_key(|(_, run)| {
+            run.iter()
+                .map(|&b| usize::from(u8::MAX - InCode.rank(b)))
+                .sum::<usize>()
+        })
+        .unwrap_or_default()
+}
+
+/// Offsets of every match of `pat` in `hay`, in order. `memchr` finds the rarest fixed run
 /// of the pattern (SIMD), and only the places where it occurs are checked against the
 /// whole pattern, wildcards included.
 pub(crate) fn find_all(hay: &[u8], pat: &[Option<u8>]) -> Vec<usize> {
@@ -41,13 +64,12 @@ pub(crate) fn find_all(hay: &[u8], pat: &[Option<u8>]) -> Vec<usize> {
         return Vec::new();
     }
     let last = hay.len() - pat.len();
-    let (start, len) = longest_fixed_run(pat);
-    if len == 0 {
+    let (start, anchor) = rarest_fixed_run(pat);
+    if anchor.is_empty() {
         // nothing but wildcards: every position matches
         return (0..=last).collect();
     }
-    let anchor: Vec<u8> = pat[start..start + len].iter().flatten().copied().collect();
-    let finder = memchr::memmem::Finder::new(&anchor);
+    let finder = FinderBuilder::new().build_forward_with_ranker(InCode, &anchor);
     let mut out = Vec::new();
     let mut from = 0;
     while let Some(rel) = finder.find(&hay[from..]) {

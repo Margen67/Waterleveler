@@ -59,6 +59,7 @@ local function readBox()
         end
     end
 
+    if net.ReadBool() then b.current = {net.ReadFloat(), net.ReadFloat(), net.ReadFloat()}; end
     -- Only a solid volume uses its colour and only an outlined one its outline colour; the
     -- others skip the bytes without making a Color.
     local r, g, bl, a = net.ReadUInt(8), net.ReadUInt(8), net.ReadUInt(8), net.ReadUInt(8);
@@ -157,6 +158,8 @@ net.Receive("wl_volumes", function()
                 elseif waterlevelercore then
                     b.moduleId = waterlevelercore.AddVolume(b.mins.x, b.mins.y, b.mins.z, b.maxs.x, b.maxs.y, b.maxs.z, b.liquid);
                 end
+
+                if b.current and b.moduleId then waterlevelercore.SetVolumeCurrent(b.moduleId, b.current[1], b.current[2], b.current[3]); end
             end
         end);
 

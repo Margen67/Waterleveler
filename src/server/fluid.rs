@@ -4,14 +4,54 @@
 use crate::*;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-/// Address of the engine's `physenv` variable.
-pub(crate) unsafe fn physenv_global_from(
-    func: *const u8,
-) -> Result<*const *mut c_void, &'static str> {
+/// The physics environments that exist now: the server's, and in a game that also runs a client
+/// the one it predicts with.
+unsafe fn environments() -> Result<impl Iterator<Item = *mut c_void>, &'static str> {
     unsafe {
-        let code = decode_match(func, PHYSENV_SIG);
-        only_global(&code).map(|global| os::resolve_global(global) as *const *mut c_void)
+        let physics = interface!(VPHYSICS, c"VPhysics031")?;
+        // `IPhysics::GetActiveEnvironmentByIndex`: slot 7, or 11 on the x86-64 branch, whose
+        // interfaces begin with four more functions.
+        let get = only(
+            [7, 11]
+                .map(|slot| vfn::<_, *const u8>(physics, slot))
+                .into_iter()
+                .filter(|&f| indexes_a_list(&decode_at(f, 40))),
+        )
+        .map_err(|_| "the physics engine is not the expected one (different game build?)")?;
+        let get: engine_fn!((*mut c_void, c_int) -> *mut c_void) = std::mem::transmute(get);
+        Ok((0..).map_while(move |i| {
+            let env = get(physics, i);
+            (!env.is_null()).then_some(env)
+        }))
     }
+}
+
+/// The physics environment that `object` is in.
+pub(crate) unsafe fn environment_of(object: *mut c_void) -> Result<*mut c_void, &'static str> {
+    unsafe {
+        environments()?
+            .find(|&env| objects_in(env).contains(&object))
+            .ok_or("the object is in no physics environment")
+    }
+}
+
+/// The objects of a physics environment. It changes the list whenever it adds or removes one.
+pub(crate) unsafe fn objects_in<'a>(env: *mut c_void) -> &'a [*mut c_void] {
+    unsafe {
+        let get: engine_fn!((*mut c_void, *mut c_int) -> *const *mut c_void) =
+            vfn(env, GET_OBJECT_LIST_SLOT);
+        let mut count = 0;
+        let list = get(env, &raw mut count);
+        if list.is_null() || count <= 0 {
+            return &[];
+        }
+        std::slice::from_raw_parts(list, count as usize)
+    }
+}
+
+/// Whether the environment still exists.
+pub(crate) unsafe fn environment_exists(env: *mut c_void) -> bool {
+    unsafe { environments().is_ok_and(|mut all| all.any(|e| e == env)) }
 }
 
 /// `fluidparams_t` (x64 layout).
@@ -62,6 +102,85 @@ pub(crate) unsafe fn add_fluid_callback_flag(object: *mut c_void) -> u16 {
     }
 }
 
+/// What vphysics really works with: `IVP_Template_Buoyancy`, up to the part it leaves alone.
+/// `CreateFluidController` ignores `fluidparams_t`'s torque, viscosity and aerodynamics and fills
+/// this in with constants, and takes the density from the object's surface material. The solver
+/// reads all of it again for each object in each step, and every controller has its own.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct FluidTemplate {
+    /// Nonzero: drag is a pressure along each face's normal, not a force against the motion.
+    pub aerodynamics: u32,
+    /// Written afresh for each object: the fluid's density times the object's buoyancy ratio.
+    pub density: f32,
+    pub damping: f32,
+    pub friction: f32,
+    /// How much of the flow along the surface turns the object.
+    pub torque: f32,
+    pub epsilon: f32,
+    pub ball_damping: f32,
+    /// How fast water that an object drags along comes to rest again, which slows the object.
+    pub viscosity: f32,
+    pub viscosity_input: f32,
+}
+
+impl FluidTemplate {
+    /// As `CreateFluidController` leaves it.
+    pub(crate) const fn fresh(density: f32, damping: f32) -> Self {
+        Self {
+            aerodynamics: 0,
+            density,
+            damping,
+            friction: 0.05,
+            torque: 0.01,
+            epsilon: 1e-10,
+            ball_damping: 0.01,
+            viscosity: 0.0,
+            viscosity_input: 0.1,
+        }
+    }
+}
+
+/// `IPhysicsFluidController::GetDensity`'s code is this long at most.
+const GET_DENSITY_LEN: usize = 32;
+
+/// Gives a new controller its density, torque, viscosity and aerodynamics. Its fields are found
+/// by what they hold (`FluidTemplate::fresh`), so another vphysics fails here instead of
+/// having something else overwritten.
+pub(crate) unsafe fn tune_fluid(
+    controller: *mut c_void,
+    fluid: &FluidSettings,
+) -> Result<(), &'static str> {
+    unsafe {
+        let get_density: usize = vfn(controller, GET_DENSITY_SLOT);
+        let code = decode_at(get_density as *const u8, GET_DENSITY_LEN);
+        let (attacher, density) = density_fields(&code)?;
+        let attacher = controller.byte_add(attacher).cast::<*mut u8>().read();
+        let density = attacher.add(density).cast::<f32>();
+        let fresh = FluidTemplate::fresh(density.read(), fluid.damping);
+        // The template is before the density, in the same object.
+        let last = (density as usize - attacher as usize)
+            .checked_sub(size_of::<FluidTemplate>())
+            .ok_or("the fluid's settings were not found")?;
+        let mut places = (0..=last)
+            .step_by(align_of::<FluidTemplate>())
+            .map(|at| attacher.add(at).cast::<FluidTemplate>())
+            .filter(|place| place.read() == fresh);
+        let (Some(template), None) = (places.next(), places.next()) else {
+            return Err("the fluid's settings were not found (different game build?)");
+        };
+        density.write(fluid.density);
+        template.write(FluidTemplate {
+            aerodynamics: u32::from(fluid.aerodynamics),
+            density: fluid.density,
+            torque: fluid.torque,
+            viscosity: fluid.viscosity,
+            ..fresh
+        });
+        Ok(())
+    }
+}
+
 pub(crate) unsafe fn destroy_fluid(env: *mut c_void, fluid: *mut c_void) {
     unsafe {
         let f: DestroyFluidFn = vfn(env, DESTROY_FLUID_SLOT);
@@ -69,11 +188,12 @@ pub(crate) unsafe fn destroy_fluid(env: *mut c_void, fluid: *mut c_void) {
     }
 }
 
-// The entity layout differs between game builds, so both platforms read it from the
-// `FluidEndTouch` match (`learn_fluid_layout`); until then, the constants are used.
-pub(crate) static EFLAGS_OFFSET: AtomicUsize = AtomicUsize::new(ENTITY_EFLAGS_OFFSET);
+// The entity layout differs between game builds: `find_fluid_end_touch` reads it.
+/// `CBaseEntity::m_iEFlags`.
+pub(crate) static EFLAGS_OFFSET: AtomicUsize = AtomicUsize::new(0);
 
-pub(crate) static EVENT_SLOT: AtomicUsize = AtomicUsize::new(ENTITY_EVENT_SLOT);
+/// `CBaseEntity::OnEntityEvent(event, data)`.
+pub(crate) static EVENT_SLOT: AtomicUsize = AtomicUsize::new(0);
 
 pub(crate) static FLUID_END_TOUCH_TRAMPOLINE: AtomicUsize = AtomicUsize::new(0);
 

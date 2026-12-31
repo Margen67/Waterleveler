@@ -2,7 +2,23 @@
 // Copyright (C) 2026 Margen67
 
 use crate::*;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+/// `CBaseEntity::m_pPev`'s offset, from `find_edict`.
+pub(crate) static EDICT: AtomicUsize = AtomicUsize::new(0);
+
+/// The index of a `CBaseEntity`, read as the engine's `ENTINDEX` does: from the edict that
+/// `m_pPev` points at.
+unsafe fn entity_index(this: *const u8) -> Option<i32> {
+    const EDICT_INDEX: usize = 6;
+    unsafe {
+        let pev = this
+            .add(EDICT.load(Ordering::Relaxed))
+            .cast::<*const u8>()
+            .read();
+        (!pev.is_null()).then(|| i32::from(pev.add(EDICT_INDEX).cast::<i16>().read()))
+    }
+}
 
 engine_abi_item! {
 /// The replacement for `CBaseEntity::SetWaterLevel`, in the engine's calling

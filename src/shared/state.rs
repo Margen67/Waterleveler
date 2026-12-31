@@ -34,6 +34,15 @@ pub(crate) struct Volume {
     /// The shape as it was made, kept from the first `move_to`: every move starts from it, so
     /// rounding does not add up.
     pub(crate) rest: Option<Arc<Hull>>,
+    /// The current as it was set, and as the volume is turned now (it turns with the volume,
+    /// as a fluid controller's does), in units/s.
+    pub(crate) current: [f32; 3],
+    pub(crate) flow: [f32; 3],
+}
+
+/// Whether a current is none at all.
+pub(crate) fn is_zero(v: [f32; 3]) -> bool {
+    v.iter().all(|c| *c == 0.0)
 }
 
 impl Volume {
@@ -57,6 +66,7 @@ impl Volume {
         };
         let (hull, min, max) = rest.transformed(m);
         (self.min, self.max, self.hull) = (min, max, Some(Arc::new(hull)));
+        self.flow = std::array::from_fn(|i| (0..3).map(|k| m[4 * i + k] * self.current[k]).sum());
     }
 }
 
@@ -131,11 +141,33 @@ impl VolumeList {
             (&mut self.list, &mut self.dormant)
         };
         let before = from.len();
-        let (moving, staying): (Vec<_>, Vec<_>) =
-            std::mem::take(from).into_iter().partition(|v| v.id == id);
-        *from = staying;
-        to.extend(moving);
+        to.extend(from.extract_if(.., |v| v.id == id));
         from.len() != before
+    }
+
+    /// The current at the first of `points` that is in a volume with one. Where volumes overlap,
+    /// each axis takes the strongest flow each way: two volumes with the same current are not twice
+    /// as strong, and opposite ones cancel out (what the engine's own current flags do).
+    pub(crate) fn flow_at(&self, points: &[[f32; 3]]) -> [f32; 3] {
+        let flow = |p: &[f32; 3]| {
+            let inside = self
+                .list
+                .iter()
+                .filter(|v| !is_zero(v.flow) && v.contains_point(*p));
+            let (mut up, mut down) = ([0f32; 3], [0f32; 3]);
+            for v in inside {
+                for i in 0..3 {
+                    up[i] = up[i].max(v.flow[i]);
+                    down[i] = down[i].min(v.flow[i]);
+                }
+            }
+            std::array::from_fn(|i| up[i] + down[i])
+        };
+        points
+            .iter()
+            .map(flow)
+            .find(|f| !is_zero(*f))
+            .unwrap_or_default()
     }
 
     /// True if `p` is inside any volume.
@@ -164,6 +196,28 @@ pub(crate) struct VolumesGuard {
     pub(crate) changed: bool,
 }
 
+impl VolumesGuard {
+    /// Sets the current of the volumes with this id, which the brushes do not depend on. Returns
+    /// whether there are any.
+    pub(crate) fn set_current(&mut self, id: u32, current: [f32; 3]) -> bool {
+        let list = &mut *self.guard;
+        let mut known = false;
+        for v in list.list.iter_mut().chain(&mut list.dormant) {
+            if v.id == id {
+                (v.current, v.flow, known) = (current, current, true);
+            }
+        }
+        self.note_currents();
+        known
+    }
+
+    /// Tells the movement hook whether it has anything to do.
+    fn note_currents(&self) {
+        let any = self.guard.iter().any(|v| !is_zero(v.flow));
+        crate::ANY_CURRENT.store(any, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
 impl std::ops::Deref for VolumesGuard {
     type Target = VolumeList;
 
@@ -181,6 +235,9 @@ impl std::ops::DerefMut for VolumesGuard {
 
 impl Drop for VolumesGuard {
     fn drop(&mut self) {
+        if self.changed {
+            self.note_currents();
+        }
         if self.changed && !self.guard.batching {
             crate::shared::engine_brushes::sync(&self.guard);
         }

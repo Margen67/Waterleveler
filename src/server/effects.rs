@@ -5,10 +5,10 @@
 //! Off until `SetMPEffects(true)`.
 //!
 //! - Underwater bullets make bubbles only when `maxClients == 1` and player 1 is fully
-//!   submerged. The check (`ShouldDrawUnderwaterBulletBubbles`) is inlined twice
-//!   (`CBaseEntity::FireBullets` and `HandleShotImpactingWater`), except on the Linux x86-64
-//!   branch, which calls it; each copy is patched to test the shooter instead, which the
-//!   detour on `FireBullets` remembers.
+//!   submerged. The check (`ShouldDrawUnderwaterBulletBubbles`) is inlined in
+//!   `CBaseEntity::FireBullets` and `HandleShotImpactingWater`, except on the Linux x86-64
+//!   branch, which calls it. Each copy is patched to act as with one player, and to get the
+//!   shooter, which the detour on `FireBullets` remembers, instead of player 1.
 //! - Temp entities skip the player whose command is running, because the client is expected
 //!   to predict them. It never predicts these bubbles, so prediction filtering is off while
 //!   they are sent (what `CDisablePredictionFiltering` does). The player's own water entry,
@@ -20,10 +20,10 @@ use detour::RawDetour;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// The entity whose `FireBullets` is running while the effects are on, else 0. The patched
-/// checks read it.
+/// checks get it as their player.
 pub(crate) static SHOOTER: AtomicUsize = AtomicUsize::new(0);
 
-/// The address of the engine's `te` pointer, or 0.
+/// The engine's `CTempEntsSystem` (`te`), or 0.
 pub(crate) static TE: AtomicUsize = AtomicUsize::new(0);
 
 pub(crate) static FIRE_BULLETS_TRAMPOLINE: AtomicUsize = AtomicUsize::new(0);
@@ -32,136 +32,101 @@ pub(crate) static FIRE_BULLETS_TRAMPOLINE: AtomicUsize = AtomicUsize::new(0);
 const TE_STATUS_PUSHED: usize = 0x18;
 
 struct Effects {
-    gates: Vec<CodePatch>,
+    gates: Gates,
     on: bool,
     _fire_bullets: RawDetour,
 }
 
 static EFFECTS: Mutex<Option<Effects>> = Mutex::new(None);
 
-/// Bytes of the engine's code and what to put there instead.
-#[derive(Debug)]
-pub(crate) struct CodePatch {
-    at: usize,
-    original: Vec<u8>,
-    patched: Vec<u8>,
+/// The patches for the bubble checks, and the function they call.
+pub(crate) struct Gates {
+    pub(crate) patches: Vec<CodePatch>,
+    _get_shooter: NearCode,
 }
 
-impl CodePatch {
-    /// # Safety
-    /// `at` must be readable for as many bytes as `patched` has.
-    unsafe fn new(at: *const u8, patched: Vec<u8>) -> Self {
-        let original = unsafe { std::slice::from_raw_parts(at, patched.len()) }.to_vec();
-        Self {
-            at: at as usize,
-            original,
-            patched,
-        }
-    }
+/// `cmp dword ptr [rax+maxClients], 1`: a few functions of the module have it.
+const SINGLEPLAYER_SIG: &str = "83 78 1C 01";
 
-    pub(crate) unsafe fn write(&self, on: bool) -> Result<(), &'static str> {
-        let bytes = if on { &self.patched } else { &self.original };
-        let p = self.at as *mut u8;
-        unsafe {
-            let Some(old) = (PLATFORM.make_writable)(p, bytes.len()) else {
-                return Err("could not make the server library writable");
-            };
-            std::ptr::copy_nonoverlapping(bytes.as_ptr(), p, bytes.len());
-            (PLATFORM.restore_protect)(p, bytes.len(), old);
-        }
-        Ok(())
-    }
-}
-
-/// `mov rax, [address]` (the 64-bit absolute form), padded with NOPs to `len` bytes.
-fn load_rax(address: usize, len: usize) -> Vec<u8> {
-    let mut code = vec![0x48, 0xA1];
-    code.extend_from_slice(&(address as u64).to_le_bytes());
-    code.resize(len, 0x90);
-    code
-}
-
-/// Windows: `maxClients == 1 && (player = UTIL_GetLocalPlayer())` becomes `player = shooter`.
-/// The `test rax, rax` and water level check that follow stay. `jcc` is the first byte of
-/// the `maxClients` jump.
-#[cfg(any(windows, test))]
-pub(crate) fn windows_gate_code(jcc: u8, shooter: usize) -> Vec<u8> {
-    // mov rax,[gpGlobals] (7), cmp (4), jne (2 or 6), xor edx,edx; xor ecx,ecx (4), call (5)
-    let jcc_len = if jcc == 0x75 { 2 } else { 6 };
-    load_rax(shooter, 7 + 4 + jcc_len + 4 + 5)
-}
-
-/// Linux: the `maxClients == 1` block is out of line, behind the `je` that ends the matched
-/// 20 bytes. Load the shooter instead and jump past the block's `UTIL_GetLocalPlayer(0, 0)`
-/// call (9 bytes) to its `test rax, rax`.
-#[cfg(target_os = "linux")]
-pub(crate) fn linux_gate_code(je_rel: i32, shooter: usize) -> Vec<u8> {
-    let mut code = load_rax(shooter, 15);
-    code.push(0xE9);
-    code.extend_from_slice(&je_rel.wrapping_add(9).to_le_bytes());
-    code
-}
-
-/// Linux x86-64 branch, the whole function: load the shooter, set up the frame its
-/// `pop rbp` expects, and fall into its `test rax, rax`.
-#[cfg(target_os = "linux")]
-pub(crate) fn linux_gate_fn_code(shooter: usize) -> Vec<u8> {
-    let mut code = load_rax(shooter, 10);
-    // push rbp; mov rbp, rsp
-    code.extend_from_slice(&[0x55, 0x48, 0x89, 0xE5]);
-    // up to the `test`: 24 bytes to the `push`, then push, xor, xor, mov (8), call (5)
-    code.resize(24 + 8 + 5, 0x90);
-    code
-}
-
-#[cfg(any(windows, test))]
-pub(crate) unsafe fn windows_gates(
+/// The checks in the server module at `base`, with their addresses. The call of
+/// `UTIL_GetLocalPlayer` is redirected to code that returns the shooter (`shooter` is the
+/// address of the variable), and the `maxClients` test before it always passes.
+pub(crate) unsafe fn find_gates(
     base: *const u8,
     shooter: usize,
-) -> Result<Vec<CodePatch>, &'static str> {
+) -> Result<(Gates, Vec<BubbleGate>), &'static str> {
     unsafe {
-        let gate = |sig| -> Result<CodePatch, &'static str> {
-            let at = scan_sig(base, sig)?;
-            Ok(CodePatch::new(at, windows_gate_code(*at.add(11), shooter)))
-        };
-        WATER_GATE_SIGS.into_iter().map(gate).collect()
-    }
-}
-
-#[cfg(target_os = "linux")]
-pub(crate) unsafe fn linux_gates(
-    base: *const u8,
-    shooter: usize,
-) -> Result<Vec<CodePatch>, &'static str> {
-    unsafe {
-        if let Ok(at) = scan_sig(base, linux_sigs::WATER_GATE_FN_SIG) {
-            return Ok(vec![CodePatch::new(at, linux_gate_fn_code(shooter))]);
-        }
-        let target_sig = parse_sig(linux_sigs::WATER_GATE_TARGET_SIG);
-        let mut gates = Vec::new();
-        for at in scan_sig_all(base, linux_sigs::WATER_GATE_SIG)? {
-            let je_rel = at.add(16).cast::<i32>().read_unaligned();
-            let target = at.wrapping_add(20).wrapping_offset(je_rel as isize);
-            // Other `maxClients == 1` checks look alike; only these two go on to test a
-            // player's water level. Compared byte by byte, stopping at the first mismatch.
-            if target_sig
+        let regions = executable_regions(base)?;
+        // How far code can be read from `at`, up to `len` bytes.
+        let readable = |at: usize, len: usize| {
+            regions
                 .iter()
-                .enumerate()
-                .all(|(i, b)| b.is_none_or(|b| *target.add(i) == b))
-            {
-                gates.push(CodePatch::new(at, linux_gate_code(je_rel, shooter)));
+                .map(|&(va, size)| (base as usize + va, base as usize + va + size))
+                .find(|&(start, end)| (start..end).contains(&at))
+                .map_or(0, |(_, end)| len.min(end - at))
+        };
+        let gates: Vec<BubbleGate> = scan_sig_all(base, SINGLEPLAYER_SIG)?
+            .into_iter()
+            .filter_map(|at| {
+                let check = decode_at(at, readable(at as usize, 10));
+                let (.., block) = equal_branch(&check)?;
+                bubble_gate(&check, &decode_at(block as *const u8, readable(block, 48)))
+            })
+            .collect();
+        // Two or more inlined copies, or one function that everything calls.
+        let whole = match gates[..] {
+            [] => false,
+            [only] => {
+                let start = function_start(base, only.jump as *const u8)?;
+                only.jump - start as usize <= 0x20
             }
-        }
-        if gates.len() != 2 {
+            [first, ..] => gates.iter().all(|g| g.water_level == first.water_level),
+        };
+        if !whole {
             return Err("the underwater bubble checks were not found (different game build?)");
         }
-        Ok(gates)
+        // mov rax, [shooter]; ret
+        let mut code = vec![0x48, 0xA1];
+        code.extend_from_slice(&(shooter as u64).to_le_bytes());
+        code.push(0xC3);
+        let get_shooter = near_code(base, &code)?;
+        let mut patches = Vec::with_capacity(2 * gates.len());
+        for gate in &gates {
+            patches.push(get_shooter.redirect(gate.call as *const u8)?);
+            patches.push(CodePatch::new(gate.jump as *const u8, always_equal(gate)));
+        }
+        let gates_found = Gates {
+            patches,
+            _get_shooter: get_shooter,
+        };
+        Ok((gates_found, gates))
     }
 }
 
-/// The `te` variable, from a match of `DISPATCH_EFFECT_SIG`.
-pub(crate) unsafe fn te_from(at: *const u8, sig: &str) -> Result<usize, &'static str> {
-    unsafe { last_global(&decode_match(at, sig)) }
+/// The gate's conditional jump, as if there were one player: `jne` becomes NOPs, `je` a `jmp` of the
+/// same length to the same place.
+pub(crate) fn always_equal(gate: &BubbleGate) -> Vec<u8> {
+    match (gate.taken, gate.jump_len) {
+        (false, len) => vec![0x90; len],
+        (true, 2) => vec![0xEB],
+        // `je rel32` is one byte longer than `jmp rel32`, whose offset counts from the same end.
+        (true, _) => vec![0x90, 0xE9],
+    }
+}
+
+/// `te`, from the interface that the engine and plugins get it by.
+unsafe fn temp_ents() -> Result<*mut u8, &'static str> {
+    const UNKNOWN: &str = "the temp entity system was not found (different game build?)";
+    unsafe {
+        let tools = interface!(SERVER, c"VSERVERTOOLS002")?;
+        let get: usize = vfn(tools, GET_TEMP_ENTS_SLOT);
+        if !returns_global(&decode_at(get as *const u8, 24)) {
+            return Err(UNKNOWN);
+        }
+        let get: engine_fn!((*mut c_void) -> *mut u8) = std::mem::transmute(get);
+        let te = get(tools);
+        (!te.is_null()).then_some(te).ok_or(UNKNOWN)
+    }
 }
 
 engine_abi_item! {
@@ -185,12 +150,7 @@ pub(crate) unsafe fn hook_fire_bullets(this: *mut c_void, info: *const c_void) {
 /// running gets the effect too.
 pub(crate) unsafe fn unsuppressed(send: impl FnOnce()) {
     unsafe {
-        let global = TE.load(Ordering::Relaxed) as *const *mut u8;
-        let te = if global.is_null() {
-            std::ptr::null_mut()
-        } else {
-            global.read()
-        };
+        let te = TE.load(Ordering::Relaxed) as *mut u8;
         if te.is_null() {
             send();
             return;
@@ -204,20 +164,22 @@ pub(crate) unsafe fn unsuppressed(send: impl FnOnce()) {
 
 unsafe fn install() -> Result<Effects, &'static str> {
     unsafe {
-        let base = os::server_base();
+        let base = os::module_base(os::SERVER);
         if base.is_null() {
             return Err("the server module is not loaded");
         }
         // Find everything before changing anything.
-        let shooter = SHOOTER.as_ptr() as usize;
-        #[cfg(any(windows, test))]
-        let gates = windows_gates(base, shooter)?;
-        #[cfg(not(any(windows, test)))]
-        let gates = linux_gates(base, shooter)?;
-        let fire = scan_sig(base, FIRE_BULLETS_SIG)?;
-        let dispatch = scan_sig(base, DISPATCH_EFFECT_SIG)?;
-        let te = os::resolve_global(te_from(dispatch, DISPATCH_EFFECT_SIG)?);
-        TE.store(te, Ordering::Relaxed);
+        let (gates, found) = find_gates(base, SHOOTER.as_ptr() as usize)?;
+        let fire = find_fire_bullets(base, FIRE_BULLETS_SIG)?;
+        // Where the check is inlined, `FireBullets` has a copy.
+        if found.len() > 1
+            && !found
+                .iter()
+                .any(|g| function_start(base, g.jump as *const u8) == Ok(fire))
+        {
+            return Err("FireBullets is not the expected function (different game build?)");
+        }
+        TE.store(temp_ents()? as usize, Ordering::Relaxed);
         let fire_bullets = install_detour(
             fire,
             hook_fire_bullets as *const (),
@@ -248,9 +210,10 @@ pub(crate) unsafe fn set_effects(on: bool) -> Result<(), &'static str> {
             return Ok(());
         };
         if e.on != on {
-            for (i, gate) in e.gates.iter().enumerate() {
+            let patches = &e.gates.patches;
+            for (i, gate) in patches.iter().enumerate() {
                 if let Err(why) = gate.write(on) {
-                    for done in &e.gates[..i] {
+                    for done in &patches[..i] {
                         let _ = done.write(!on);
                     }
                     return Err(why);

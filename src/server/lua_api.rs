@@ -69,6 +69,10 @@ pub(crate) unsafe fn l_set(l: State) -> i32 {
             return fail(l, "level must be an integer from 0 to 3");
         }
         let level = level as u8;
+        // The hook goes in with the first override.
+        if let Err(why) = hook_state::install() {
+            return fail(l, &format!("the engine's water level is not hooked: {why}"));
+        }
         if !override_set(idx, level) {
             return fail(l, "entity index out of range");
         }
@@ -108,7 +112,7 @@ pub(crate) fn l_clear_all(_l: State) {
     override_clear();
 }
 
-/// `waterleveler.IsHooked()`
+/// `waterleveler.IsHooked()`: whether an override has hooked `SetWaterLevel` yet
 #[gmod::lua_function]
 pub(crate) unsafe fn l_is_hooked(l: State) -> i32 {
     unsafe {
@@ -130,8 +134,9 @@ pub(crate) unsafe fn l_hook_hits(l: State) -> i32 {
 /// Makes `physobj` an engine fluid (buoyancy + drag for props inside it).
 /// The plane is in world space with the normal pointing out of the fluid;
 /// for a water volume that is (0, 0, 1) and the world Z of its top face.
-/// `options` is an optional table (it may also be the 6th argument): damping,
+/// `options` is an optional table (it may also be the 6th argument): density (kg/m³), damping,
 /// torque, viscosity, aerodynamics (boolean), contents ("water"/"slime"), currentx, currenty, currentz.
+/// Without a density it is the liquid's: 1000 for water, 2000 for slime.
 /// Defaults are those of a map's water brush (see `FluidSettings`).
 #[gmod::lua_function]
 pub(crate) unsafe fn l_attach_fluid(l: State) -> i32 {
@@ -202,6 +207,18 @@ unsafe fn attach_fluid(l: State) -> i32 {
                 Ok(c) => fluid.contents = c,
                 Err(msg) => return fail(l, msg),
             }
+            if fluid.contents == Contents::SLIME {
+                fluid.density = SLIME_DENSITY;
+            }
+            num(c"density", &mut fluid.density);
+        }
+        // Not a number fails this too.
+        if !DENSITIES.contains(&fluid.density) {
+            return fail(l, "density must be from 1 to 3000 kg/m\u{b3}");
+        }
+        // A negative one adds energy without limit.
+        if fluid.viscosity < 0.0 {
+            return fail(l, "viscosity must not be negative");
         }
         let finite = fluid.damping.is_finite()
             && fluid.torque.is_finite()
@@ -314,7 +331,7 @@ pub(crate) unsafe fn open_server(l: State) -> i32 {
         let base = l.get_top();
 
         // Global `waterleveler` table.
-        l.create_table(0, 29);
+        l.create_table(0, 30);
         let t = base + 1;
         set_fn(l, t, c"AddVolume", l_add_volume);
         set_fn(l, t, c"RemoveVolume", l_remove_volume);
@@ -331,6 +348,7 @@ pub(crate) unsafe fn open_server(l: State) -> i32 {
         set_fn(l, t, c"PointInVolume", l_point_in_volume);
         set_fn(l, t, c"HasBrushes", l_has_brushes);
         set_fn(l, t, c"MoveVolume", l_move_volume);
+        set_fn(l, t, c"SetVolumeCurrent", l_set_volume_current);
         set_fn(l, t, c"BubbleClips", l_bubble_clips);
         set_fn(l, t, c"SetMPEffects", l_set_mp_effects);
         set_fn(l, t, c"AttachFluid", l_attach_fluid);
@@ -358,28 +376,25 @@ pub(crate) unsafe fn open_server(l: State) -> i32 {
 
         hook_add(l, c"EntityRemoved", l_entity_removed);
 
-        // The engine hook that keeps an override in place.
-        let water_level = hook_state::install();
         // The server's volumes are brushes whenever the engine's data is found.
-        let brushes = engine_brushes::open();
+        let brushes = engine_brushes::open(c"EngineTraceServer003");
         engine_brushes::enable(brushes.is_ok());
         let extras = hook_state::install_extras();
         // Errors and warnings always print; the all-good status only with `developer` above 0.
         // It is always available from `waterleveler_status`.
-        let water_level = match water_level {
-            Ok(rva) => Report::success(format!(
-                "hooked CBaseEntity::SetWaterLevel at server module+{rva:#x}"
-            )),
-            Err(why) => Report::error(format!("engine hook inactive: {why}")),
+        let mut report = match brushes {
+            Ok(()) => Report::success("volumes are engine brushes"),
+            Err(why) => Report::error(format!("water volumes inactive: {why}")),
         };
-        let brushes = match brushes {
-            Ok(()) => Report::success(", volumes are engine brushes"),
-            Err(why) => Report::error(format!(", water volumes inactive: {why}")),
-        };
-        let mut report = water_level.join(&brushes);
         report = report.join(&match extras {
             Ok(extras) => extras,
             Err(why) => Report::warning(format!(" ({why})")),
+        });
+        let currents = interface!(SERVER, c"GameMovement001")
+            .and_then(|m| install_currents(os::module_base(os::SERVER), m));
+        report = report.join(&match currents {
+            Ok(()) => Report::success(", WaterMove"),
+            Err(why) => Report::warning(format!(" (currents do not carry players: {why})")),
         });
         let status = report.text;
         log(l, report.level, &format!("[waterleveler] {status}"));
@@ -398,6 +413,7 @@ pub(crate) unsafe fn close_server(l: State) -> i32 {
         hook_state::fluid_detach_all();
         // Remove the detour first so the engine never calls into unloaded code.
         hook_state::uninstall();
+        remove_currents();
         remove_effects();
         hook_state::uninstall_extras();
         override_clear();

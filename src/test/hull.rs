@@ -345,6 +345,101 @@ fn a_roof_is_two_pieces_with_one_surface_each() {
     }
 }
 
+/// Of any hull, anywhere: the piece under a face reaches nowhere outside the hull or the column
+/// below the face, and has every point that is in both.
+#[test]
+fn a_piece_is_the_hull_below_its_face() {
+    const HAIR: f64 = 0.1;
+    let out = |plane: &[f32; 4], p: [f64; 3]| {
+        (0..3).map(|k| f64::from(plane[k]) * p[k]).sum::<f64>() - f64::from(plane[3])
+    };
+    let mut rng = Rng(0xfeed);
+    let mut sampled = 0;
+    for case in 0..200 {
+        let at = rng.point(-32000.0, 32000.0);
+        let points: Vec<[f32; 3]> = (0..6 + case % 20)
+            .map(|_| {
+                let p = rng.point(-300.0, 300.0);
+                [0, 1, 2].map(|k| at[k] + p[k])
+            })
+            .collect();
+        let hull = Hull::from_points(&points).unwrap().0;
+        let pieces = hull.pieces();
+        for (corners, surface) in &pieces {
+            let face = hull.planes.iter().position(|p| p == surface).unwrap();
+            let top: Vec<[f64; 3]> = hull.faces[face].iter().map(|c| c.map(f64::from)).collect();
+            for c in corners.iter().map(|c| c.map(f64::from)) {
+                assert!(hull.planes.iter().all(|p| out(p, c) < HAIR), "case {case}");
+                // Left of every edge of the face, seen from above.
+                for (a, b) in top.iter().zip(top.iter().cycle().skip(1)) {
+                    let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+                    let left = dx * (c[1] - a[1]) - dy * (c[0] - a[0]);
+                    assert!(left > -HAIR * dx.hypot(dy), "case {case}");
+                }
+            }
+            // A point is in the corners' hull when no direction has all of them on its other side.
+            let within = |p: [f64; 3], rng: &mut Rng| {
+                hull.planes
+                    .iter()
+                    .map(|plane| [plane[0], plane[1], plane[2]])
+                    .chain(std::iter::repeat_with(|| rng.point(-1.0, 1.0)).take(50))
+                    .all(|d| {
+                        let along =
+                            |q: [f64; 3]| (0..3).map(|k| f64::from(d[k]) * q[k]).sum::<f64>();
+                        let far = corners.iter().map(|c| along(c.map(f64::from)));
+                        along(p) < far.fold(f64::NEG_INFINITY, f64::max) + HAIR
+                    })
+            };
+            for _ in 0..20 {
+                let weights: Vec<f64> = top.iter().map(|_| f64::from(rng.next())).collect();
+                let sum: f64 = weights.iter().sum();
+                let mut p = [0, 1, 2]
+                    .map(|k| top.iter().zip(&weights).map(|(c, w)| c[k] * w).sum::<f64>() / sum);
+                p[2] -= f64::from(rng.range(0.0, 600.0));
+                if hull.planes.iter().all(|plane| out(plane, p) < 0.0) {
+                    sampled += 1;
+                    assert!(within(p, &mut rng), "case {case}");
+                }
+            }
+        }
+        // Only slivers have no piece.
+        let up = hull.planes.iter().filter(|p| p[2] > 0.05).count();
+        assert!(pieces.len() >= up, "case {case}: {} of {up}", pieces.len());
+    }
+    assert!(sampled > 5_000, "{sampled}");
+}
+
+#[test]
+fn a_box_is_the_hull_of_its_corners() {
+    let key = |h: &Hull| {
+        let mut sides: Vec<_> = h
+            .planes
+            .iter()
+            .zip(&h.faces)
+            .map(|(plane, face)| {
+                // The same loop of corners, from the lowest one.
+                let start = (0..face.len())
+                    .min_by(|&a, &b| face[a].partial_cmp(&face[b]).unwrap())
+                    .unwrap();
+                let mut face = face.clone();
+                face.rotate_left(start);
+                (plane.map(|v| v + 0.0), face)
+            })
+            .collect();
+        sides.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        (sides, h.surface)
+    };
+    for (lo, hi) in [
+        ([0.0; 3], [10.0, 20.0, 30.0]),
+        ([-32768.0, -5.5, 32700.0], [-32700.0, 0.25, 32768.0]),
+    ] {
+        let made = Hull::from_box(lo, hi).unwrap();
+        assert_eq!(key(&made), key(&box_hull(lo, hi)));
+    }
+    assert!(Hull::from_box([0.0; 3], [10.0, 0.0, 10.0]).is_none());
+    assert!(Hull::from_box([0.0; 3], [10.0, f32::NAN, 10.0]).is_none());
+}
+
 fn dot3(pl: &[f32; 4], p: [f32; 3]) -> f32 {
     pl[0] * p[0] + pl[1] * p[1] + pl[2] * p[2]
 }
@@ -454,6 +549,8 @@ fn a_group_is_inside_wherever_any_of_its_hulls_is() {
         contents: Contents::WATER,
         hull: Some(Arc::new((*h).clone())),
         rest: None,
+        current: [0.0; 3],
+        flow: [0.0; 3],
     })
     .collect();
     let mut list = VolumeList::new();
@@ -646,7 +743,11 @@ fn group_faces_of_far_apart_hulls_are_each_hulls_own_faces() {
 #[test]
 fn a_moved_volume_starts_from_its_first_shape_every_time() {
     let mut list = VolumeList::new();
-    list.push(water(1, [0.0; 3], [64.0, 16.0, 8.0]));
+    list.push(Volume {
+        current: [10.0, 0.0, 3.0],
+        flow: [10.0, 0.0, 3.0],
+        ..water(1, [0.0; 3], [64.0, 16.0, 8.0])
+    });
     // A quarter turn about the z axis, then 100 along x.
     let turn = [
         0.0, -1.0, 0.0, 100.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0,
@@ -665,6 +766,7 @@ fn a_moved_volume_starts_from_its_first_shape_every_time() {
     );
     assert!(list.contains([92.0, 60.0, 4.0]));
     assert!(!list.contains([32.0, 8.0, 4.0]));
+    assert_eq!(list[0].flow, [0.0, 10.0, 3.0], "the current turns with it");
     let surface = list[0].hull.as_deref().unwrap().surface;
     assert!((surface[2] - 1.0).abs() < 1e-5 && (surface[3] - 8.0).abs() < 1e-3);
     // Back where it was.
@@ -674,4 +776,5 @@ fn a_moved_volume_starts_from_its_first_shape_every_time() {
     );
     assert!(list.contains([32.0, 8.0, 4.0]));
     assert!(!list.contains([92.0, 60.0, 4.0]));
+    assert_eq!(list[0].flow, [10.0, 0.0, 3.0]);
 }

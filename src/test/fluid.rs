@@ -4,6 +4,9 @@
 use super::*;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+const ENTITY_EVENT_SLOT: usize = 0x2e8 / 8;
+const ENTITY_EFLAGS_OFFSET: usize = 0x198;
+
 pub(crate) static END_TOUCH_ORIGINAL_CALLS: AtomicUsize = AtomicUsize::new(0);
 
 pub(crate) static UNTOUCH_EVENTS: AtomicUsize = AtomicUsize::new(0);
@@ -35,6 +38,8 @@ pub(crate) fn end_touch_with_a_destroyed_fluid_skips_the_splash_code() {
     FLUID_END_TOUCH_TRAMPOLINE.store(fake_end_touch as *const () as usize, Ordering::SeqCst);
     END_TOUCH_ORIGINAL_CALLS.store(0, Ordering::SeqCst);
     UNTOUCH_EVENTS.store(0, Ordering::SeqCst);
+    EFLAGS_OFFSET.store(ENTITY_EFLAGS_OFFSET, Ordering::SeqCst);
+    EVENT_SLOT.store(ENTITY_EVENT_SLOT, Ordering::SeqCst);
     // A fake entity (vtable + eflags) and a fake physics object that returns it.
     let mut entity_vtable = vec![0usize; ENTITY_EVENT_SLOT + 1];
     entity_vtable[ENTITY_EVENT_SLOT] = fake_on_entity_event as *const () as usize;
@@ -93,20 +98,6 @@ pub(crate) fn end_touch_with_a_destroyed_fluid_skips_the_splash_code() {
 }
 
 #[test]
-pub(crate) fn fluid_end_touch_signature_is_unique_in_server_dll() {
-    let Some(d) = server_dll() else {
-        eprintln!("SERVER_DLL_X64 not set; skipping");
-        return;
-    };
-    let pat = parse_sig(FLUID_END_TOUCH_SIG);
-    let pe = parse_pe(&d);
-    let (_, _, _, text_raw, text_size, _) =
-        pe.sections.iter().find(|s| s.0 == ".text").unwrap().clone();
-    let hits = find_all(&d[text_raw..text_raw + text_size], &pat);
-    assert_eq!(hits.len(), 1, "must match exactly once");
-}
-
-#[test]
 pub(crate) fn fluid_params_layout_matches_the_engine() {
     use std::mem::{offset_of, size_of};
     assert_eq!(offset_of!(FluidParams, surface_plane), 0x00);
@@ -115,31 +106,6 @@ pub(crate) fn fluid_params_layout_matches_the_engine() {
     assert_eq!(offset_of!(FluidParams, game_data), 0x28); // [params+0x28]
     assert_eq!(offset_of!(FluidParams, contents), 0x34); // [params+0x34]
     assert_eq!(size_of::<FluidParams>(), 0x38);
-}
-
-#[test]
-pub(crate) fn physenv_signature_is_unique_and_points_into_data() {
-    let Some(d) = server_dll() else {
-        eprintln!("SERVER_DLL_X64 not set; skipping");
-        return;
-    };
-    let pe = parse_pe(&d);
-    let img = map_image(&d, &pe);
-    unsafe {
-        let at = scan_sig(img.as_ptr(), PHYSENV_SIG).expect("signature must match exactly once");
-        let global = physenv_global_from(at).expect("a load of physenv");
-        let grva = global as usize - img.as_ptr() as usize;
-        let sec = pe
-            .sections
-            .iter()
-            .find(|s| s.1 <= grva && grva < s.1 + s.2)
-            .expect("physenv global outside every section");
-        assert!(
-            sec.0 == ".data" || sec.0 == ".bss",
-            "physenv is in {}",
-            sec.0
-        );
-    }
 }
 
 pub(crate) type FluidCall = (&'static str, usize, usize, [f32; 4], f32, i32);
@@ -187,9 +153,9 @@ pub(crate) fn fluid_defaults_match_a_map_water_brush() {
     let d = FluidSettings::default();
     assert_eq!(
         (d.torque, d.viscosity, d.aerodynamics, d.current),
-        (0.0, 0.0, false, [0.0; 3])
+        (0.01, 0.0, false, [0.0; 3])
     );
-    assert_eq!(d.damping, 0.01);
+    assert_eq!((d.density, d.damping), (1000.0, 0.01));
     assert_eq!(d.contents, Contents::WATER);
 }
 
@@ -246,4 +212,78 @@ pub(crate) fn fluid_calls_use_vtable_slots_11_and_12() {
         assert_eq!(calls[1].2, 0x7777);
         drop(calls);
     }
+}
+
+/// A controller as vphysics makes it: its density getter, and the settings the solver reads.
+#[repr(C)]
+struct FakeAttacher {
+    unrelated: [f32; 6],
+    template: FluidTemplate,
+    more: [f32; 3],
+    density: f32,
+}
+
+#[test]
+pub(crate) fn a_new_fluid_gets_its_own_settings() {
+    let _g = TEST_LOCK.lock_unpoisoned();
+    unsafe {
+        // mov rax, [rcx+8]; movss xmm0, [rax+density]; ret
+        let mut code = vec![0x48, 0x8B, 0x41, 8, 0xF3, 0x0F, 0x10, 0x80];
+        code.extend_from_slice(&(std::mem::offset_of!(FakeAttacher, density) as u32).to_le_bytes());
+        code.push(0xC3);
+        code.resize(64, 0xCC);
+        let mut vtable = [0usize; 16];
+        vtable[GET_DENSITY_SLOT] = code.as_ptr() as usize;
+        let make = || FakeAttacher {
+            unrelated: [0.0; 6],
+            template: FluidTemplate::fresh(700.0, 0.25),
+            more: [700.0; 3],
+            density: 700.0,
+        };
+        let settings = |density: f32| FluidSettings {
+            density,
+            damping: 0.25,
+            torque: 2.0,
+            viscosity: 3.0,
+            aerodynamics: true,
+            ..FluidSettings::default()
+        };
+        let (mut a, mut b) = (make(), make());
+        for (attacher, density) in [(&mut a, 1000.0), (&mut b, 2500.0)] {
+            let controller = [
+                vtable.as_ptr() as usize,
+                std::ptr::from_mut(attacher) as usize,
+            ];
+            tune_fluid(controller.as_ptr().cast_mut().cast(), &settings(density)).unwrap();
+        }
+        for (attacher, density) in [(&a, 1000.0), (&b, 2500.0)] {
+            let t = attacher.template;
+            assert_eq!((attacher.density, t.density), (density, density));
+            assert_eq!(
+                (t.damping, t.torque, t.viscosity, t.aerodynamics),
+                (0.25, 2.0, 3.0, 1)
+            );
+            assert_eq!(attacher.unrelated, [0.0; 6]);
+            assert_eq!(attacher.more, [700.0; 3]);
+        }
+        // Another layout is left alone.
+        let mut other = make();
+        other.template.torque = 0.5;
+        let controller = [
+            vtable.as_ptr() as usize,
+            std::ptr::from_mut(&mut other) as usize,
+        ];
+        assert!(tune_fluid(controller.as_ptr().cast_mut().cast(), &settings(1000.0)).is_err());
+        assert_eq!((other.density, other.template.density), (700.0, 700.0));
+    }
+}
+
+#[test]
+pub(crate) fn densities_are_bounded() {
+    for bad in [0.0, -1.0, 3000.1, f32::NAN, f32::INFINITY] {
+        assert!(!DENSITIES.contains(&bad), "{bad}");
+    }
+    assert!([1.0, WATER_DENSITY, SLIME_DENSITY, 3000.0]
+        .iter()
+        .all(|d| DENSITIES.contains(d)));
 }

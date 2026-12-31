@@ -13,6 +13,7 @@ mod effects;
 mod fluid;
 mod hull;
 mod linux;
+mod movement;
 mod signatures;
 mod windows;
 
@@ -28,6 +29,8 @@ pub(crate) const fn vol(id: u32, min: [f32; 3], max: [f32; 3], contents: Content
         contents,
         hull: None,
         rest: None,
+        current: [0.0; 3],
+        flow: [0.0; 3],
     }
 }
 

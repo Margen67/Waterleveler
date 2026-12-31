@@ -4,18 +4,44 @@ How waterleveler works inside, what was verified, and the limits. The [README](.
 
 ## How it works
 
-`CBaseEntity::SetWaterLevel(int)` is detoured (Windows x64 and Linux x64 servers). It is the
-engine's single writer of `m_nWaterLevel` (18 call sites), so when an entity has an override
-the engine itself uses it, and networking and `GM:OnEntityWaterLevelChanged` stay consistent.
-The function is found at load time by a signature (must match exactly once) in `server.dll`
-(`server_srv.so` on Linux, with its own). `waterleveler.Set` also writes the level once, with
-`Entity:SetSaveValue("m_nWaterLevel", level)`. If the signature does not match, overrides do
-not stick and `HookStatus()` says why.
+`CBaseEntity::SetWaterLevel(int)` is detoured (Windows x64 and Linux x64 servers) when the first
+override is set; until then nothing is patched for it and `IsHooked()` is false. If it cannot be
+found, `waterleveler.Set` returns nil and why. It is the engine's single writer of
+`m_nWaterLevel` (18 call sites), so when an entity has an override the engine itself uses it, and
+networking and `GM:OnEntityWaterLevelChanged` stay consistent. `waterleveler.Set` also writes the
+level once, with `Entity:SetSaveValue("m_nWaterLevel", level)`. The detour knows the entity by its
+edict (`m_pPev`, whose offset is read from the code that uses it: `+0x30` on Windows, `+0x40` on
+Linux) and the index at `+6` in that. Before, Linux read the index from the wrong place, so an
+override was undone at the engine's next update there.
 
-Facts taken from the 64-bit Windows `server.dll` of the default branch (the Linux server's layout is noted in `src/shared/linux.rs` and `src/server/linux.rs`; the dev branch's `CBaseEntity` is 8 bytes bigger before these fields, so the offsets of `m_iEFlags` and the `OnEntityEvent` slot are read out of the signature match instead of assumed): `m_nWaterLevel` is a
-`FIELD_CHARACTER` datamap field at `this+0x2ab` (SAVE|KEY, map key
-`waterlevel`); the entity index is `*(i16*)(*(void**)(this+0x30)+6)`
-(`m_pPev->m_EdictIndex`, the same thing `Entity:EntIndex` reads).
+### How the engine is found
+
+Loading the server module takes about 2.3 ms on Linux and 3 ms on Windows.
+
+One signature serves dev and x86-64 on both systems wherever the compilers allow it, and what can be
+reached through the game's own interfaces has none. A signature is a short run of bytes; where that
+is not enough, the instructions after it are decoded and checked (`shared/decode.rs`), and a
+function's start comes from the module's unwind tables (`function_start`), never from counting bytes
+back. Anything missing or found twice turns off only what needs it, and `HookStatus()` says so.
+
+| What | How |
+|---|---|
+| Entity index, `SetWaterLevel`, `FluidEndTouch`, bubble checks | One signature each for every build, then decoded |
+| `UTIL_BubbleTrail`, `FireBullets` | One per system |
+| Underwater flecks | One on Windows, two on Linux: the check is compiled differently per branch |
+| Collision data | `IEngineTrace::GetPointContents`, followed to `CM_PointContents` and its global |
+| `te` (temp entities) | `VSERVERTOOLS002` |
+| Physics environments | `VPhysics031` (`GetActiveEnvironmentByIndex`: slot 7, or 11 on the x86-64 branch); the one that has the object is used, as a listen server has two |
+| `CGameMovement::WaterMove` | The vtable of `GameMovement001`, by what the function does |
+
+Differences between the branches that remain: the Linux x86-64 modules reach globals through the
+GOT, their bubble check is a function of its own instead of two copies, the fleck check branches
+the other way round, and the fields of `CBaseEntity` are in other places (all offsets are read from
+the code).
+
+What is changed in the game: detours on `UTIL_BubbleTrail` and `FluidEndTouch`, on `SetWaterLevel`
+with the first override and on `FireBullets` with `SetMPEffects(true)`; the vtable entry of
+`WaterMove` (server and client); and, in the client, one jump (flecks off) or one call (enhanced).
 
 ## Water volumes
 
@@ -34,6 +60,7 @@ waterleveler.BrushCount()             -- volume brushes in it now
 waterleveler.MoveVolume(id, rows)     -- the volume's first shape through a matrix: the top three rows (12 numbers) of a VMatrix
 waterleveler.BeginBatch()             -- hold back the brush rebuild ...
 waterleveler.EndBatch()               -- ... and do it once
+waterleveler.SetVolumeCurrent(id, x, y, z)  -- the current (units/s) that players in it drift with
 waterleveler.BubbleClips()            -- server: bullet bubble trails clipped to a volume
 waterleveler.AttachFluid(physobj, nx, ny, nz, dist [, damping] [, options])  -- experimental buoyancy; options.contents = "water"|"slime"
 waterleveler.DetachFluid(id)
@@ -55,7 +82,7 @@ no brushes of its own (`SetBrushes`, told by the server's reset message).
 
 Limits (read these):
 - **No real water surface.** Rendering water needs map data compiled into the BSP; a brush
-  added at run time has no faces. `autorun/client/waterleveler_volumes.lua` draws a
+  added at run time has no faces. [RENDERING.md](RENDERING.md) looks into what it would take. `autorun/client/waterleveler_volumes.lua` draws a
   translucent mesh instead.
 - **Player prediction.** The client predicts with its own collision data. Without the client
   module a player on a dedicated server sees prediction corrections (stutter).
@@ -66,11 +93,7 @@ Limits (read these):
   server.dll's world setup and vphysics.dll). `waterleveler.AttachFluid(physobj, nx, ny, nz,
   dist [, damping] [, options])` does the same for a PhysObj you created (plane in world space,
   normal out of the fluid); `options` is an optional table (also accepted as the 6th argument)
-  with `damping` (default 0.01), `torque`, `viscosity`, `aerodynamics` (boolean) and the flow
-  `currentx`, `currenty`, `currentz` (units/s). The defaults are what a map's water brush has:
-  the engine reads only the plane, current, damping and contents from the map, so torque,
-  viscosity and aerodynamics are 0. The fluid object's physics material (its density sets how
-  high props float) follows the liquid. `waterleveler.DetachFluid(id)` removes it; **detach
+  described under Fluid settings. `waterleveler.DetachFluid(id)` removes it; **detach
   before the entity is removed**. The Water Volume tool builds one per volume.
 - **Bullet bubble trails.** `UTIL_BubbleTrail` clips a trail by water depth only, never
   sideways, and sends one temp entity with `count` bubbles for the whole remaining segment. A
@@ -80,6 +103,58 @@ Limits (read these):
   16 units, the surfaces found by bisection) and only its first stretch through water is
   kept, with `count` scaled to match. This covers any water: the map's, brush entities' and
   volumes. A trail with no water found is left alone.
+
+### Fluid settings
+
+`density` (kg/m³), `damping`, `torque`, `viscosity`, `aerodynamics` and `currentx`/`y`/`z` belong to
+one fluid: they are written into the values its own vphysics controller and buoyancy solver use, so
+two volumes with different settings do not touch each other, and no shared physics material is
+changed. The offsets are read from vphysics' code when the first fluid is made. The defaults are
+what a map's water has: density 1000 (slime 2000), damping 0.01, torque 0.01 (what vphysics itself
+starts with), viscosity 0, aerodynamics off.
+
+What each did to the same wooden crate in one second (spun and pushed under water, dev branch):
+
+| Setting | Slid (units) | Spin left (degrees/s) |
+|---|---|---|
+| defaults | 86.2 | 87.4 |
+| damping 1 | 55.3 | 11.2 |
+| torque 10 | 85.9 | 121.7 |
+| viscosity 10 | 85.9 | 86.0 |
+| aerodynamics | 90.5 | 128.3 |
+
+Density: at 1000 the crate's middle rests 22.6 units under the surface, at 1600 3.3 above it, at 500 it
+sinks.
+
+Limits (`WLWater.FluidLimits`; the server clamps what it receives, and refuses a density that is no
+number): density 1 to 3000, damping ±10, torque and viscosity 0 to 10, currents ±1000 on each axis.
+vphysics becomes unstable when a fluid is 25 to 50 times as dense as an object, and its lightest
+material is 150 kg/m³, so 3000 is at most 20 times.
+
+vphysics takes a current as metres per second (39 units), not units: a current of 40 moved a prop 823
+units in 1.5 seconds, and a player 60. That is how it always was for props here, and it was left alone.
+
+### Currents and players
+
+The volume's current also carries swimming players (`shared/movement.rs`), on the server and in the
+prediction of a client that has the module. The engine's own currents (`CONTENTS_CURRENT_*`) are
+six fixed directions at fixed speeds, so `CGameMovement::WaterMove` is wrapped instead: swimming,
+friction and sinking work relative to the moving water, and the player drifts with exactly the
+current.
+
+- Only a swimming player (water level 2 or 3) is carried; wading players are not.
+- The player keeps the speed on leaving the water, as after a `trigger_push`.
+- In overlapping volumes the strongest in each direction counts, per axis: equal currents do not add
+  up, and opposite ones cancel.
+- The current turns with a volume's parent.
+- Buoyancy off means no current for players either. Swimming does not depend on it.
+
+## Duplicating and saving
+
+The duplicator, Advanced Duplicator style tools that use the `duplicator` library, and saves keep
+volumes with every setting (`WLWater.Describe`, entity class `wl_fluid`). A parented volume is
+stored on its parent. Pasted turned, the shape and the current turn with it. What is loaded is
+checked like a new volume, and each refused one prints why.
 
 ## Parented volumes
 
@@ -104,7 +179,7 @@ Scripts (all loaded automatically as part of the addon), one file per realm so e
 `autorun/client/waterleveler_volumes.lua` (materials and drawing), plus
 `autorun/client/waterleveler.lua` (the client module loader and the spawnmenu option), all under `addons/waterleveler/lua/`.
 Tool: **Water Volume** under Tools > Construction (size per axis, vertical offset up to the
-biggest size, buoyancy and material; an outline previews the volume where you
+biggest size, buoyancy, density and material; an outline previews the volume where you
 are looking).
 A volume whose material is empty is not drawn at all (no mesh); it still works for the engine, unless it has a solid color or an outline. "Draw as a solid color" (`waterleveler_solid`, with `waterleveler_color_r/g/b/a`) draws the volume as one translucent color instead of the material, and "Draw an outline" (`waterleveler_outline`, `waterleveler_outline_r/g/b/a`) draws its edges; both are per volume, and the colors default to blue for water and green for slime (picking the liquid in the tool resets them). The tool's collapsed Debug section (client-only) draws every volume as a solid color and/or outlined (`waterleveler_debug_fill`; `waterleveler_debug_outline`: 0 disabled, 1 always visible, 2 fades behind geometry, 3 hidden when blocked), in fixed colors (blue water, green slime) that ignore the colors above. Volumes are drawn with the material on both sides.
 
@@ -112,14 +187,14 @@ The "Underwater screen warp" option (`waterleveler_underwater_warp`, a client se
 
 The "Fleck particles" option (`waterleveler_underwater_flecks`, a client setting) is about the floating specks while you are underwater. They are `fleck_cement` particles that `C_BasePlayer::CreateWaterEffects` spawns while the water level is 3, in a cube around you and only kept below the water surface, so beside a wall of water they appear outside it.
 - **Enabled** (1, default): the game's own.
-- **Enhanced** (2): none outside the water. The function is detoured to know when it is spawning, and `CParticleEffect::AddParticle` (the target of its own call, found after the particle size is loaded) returns null for a point whose contents are not water (`EngineTraceClient003`).
-- **Disabled** (0): the function's `GetWaterLevel() < 3` check, found by signature (`FLECK_SIGS`, `linux_sigs::FLECK_SIGS`), is patched so that it always returns early: Windows and the Linux x86-64 branch have a `jae`/`jg` over the early return that becomes two NOPs, the Linux dev branch has a `jbe rel32` to it that becomes `nop; jmp rel32`.
+- **Enhanced** (2): none outside the water. The function's own call of `CParticleEffect::AddParticle` (found after the particle size is loaded) is sent to code that returns null for a point whose contents are not water (`EngineTraceClient003`); the game already handles that. Nothing else that makes particles passes through it.
+- **Disabled** (0): the function's `GetWaterLevel() < 3` check, found by signature (`FLECK_SIG`), is patched so that it always returns early: Windows and the Linux x86-64 branch have a `jae`/`jg` over the early return that becomes two NOPs, the Linux dev branch has a `jbe rel32` to it that becomes `nop; jmp rel32`.
 
-The bytes are put back and the detours removed when the module unloads. If something is not found the option does nothing and a warning is printed.
+The bytes are put back when the module unloads. If something is not found the option does nothing and a warning is printed.
 
 Material icons in the spawnmenu (the stock one and Extended Spawnmenu's) have a right-click option "Use in water volume" (below "Copy to clipboard") that sets `waterleveler_material` and switches to the tool.
 
-Every numeric `waterleveler_*` convar has limits (sizes 1-32768, offset +-32768, damping/torque/viscosity 0-10, current +-1000), and the server clamps what it receives. The muffled underwater explosion sound needs the blast to be more than 128 units below the surface (the client looks up to 512).
+Every numeric `waterleveler_*` convar has limits (sizes 1-32768, offset +-32768, fluid settings as under Fluid settings), and the server clamps what it receives. The muffled underwater explosion sound needs the blast to be more than 128 units below the surface (the client looks up to 512).
 
 Debugging commands (the volumes themselves come from the Water Volume tool):
 `waterleveler_status` (server: hook status, counters, your water level),
@@ -147,7 +222,11 @@ clipping in all water (the map's too) and the "Fleck particles" option.
 
 Verified on dedicated servers (dev branch on Linux and Windows, 64-bit, 4 player
 slots, no players): with `SetMPEffects(true)` a submerged entity's bullets make bubble trails, and with it off, or from a
-dry shooter, they make none.
+dry shooter, they make none. Also there, with a bot and props on `gm_construct` and, after a map
+change, `gm_flatgrass`: water level overrides; density, each fluid setting, and invalid values;
+currents in every direction for swimming, wading and prop-touching players, overlapping volumes and
+a turned parent; duplicating and saving through JSON, also turned; 256 volumes at once; removing a
+fluid with a prop in it; moving and removing a parent; map cleanup; and a clean exit (Linux).
 
 On a dedicated server, a client that does **not** have the client module installed sees
 prediction errors and is missing the effects its own water queries make. Binary modules cannot
@@ -165,12 +244,11 @@ Not verified:
 - Since the explosion, trace and contents hooks were removed: the water explosion from
   barrels, RPGs, grenades and SLAMs, left to the engine now.
 - Parented volumes, and more than 27-35 volumes at once (the fix for that limit).
-- `torque`, `viscosity`, `aerodynamics` and slime physics. They are passed to vphysics
-  unchanged; Valve has not documented what the first two do. `damping` and currents are
-  verified.
-- Linux: the signatures have one alternative per build of the 64-bit game (dev and x86-64
-  branch). The x86-64 branch's modules reach globals through the GOT, and its game client
-  loads `client_client.so`, `server_client.so` and `lua_shared_client.so`.
+- In a game client: that prediction matches the server for a player in a current (offline, the hook
+  was run against stand-ins for the game's function), the new controls of the tool, and the enhanced
+  flecks since they need only one patched call.
+- The x86-64 branches in a running game: they are checked only against their files.
+- Linux: the x86-64 branch's game client loads `client_client.so`, `server_client.so` and `lua_shared_client.so`.
 - Game updates: everything is found by signature, so an update that changes a function
   disables only what needs it (`HookStatus()` says which).
 
@@ -190,7 +268,7 @@ the game only shows in singleplayer, or never shows to the player who caused the
   `ShouldDrawUnderwaterBulletBubbles`; each copy is patched to test the shooter, which a detour
   on `FireBullets` remembers. They are temp entities sent while the player's command runs, which
   the engine hides from that player, so `UTIL_BubbleTrail` raises `te`'s `m_nStatusPushed`
-  (+0x18, `te` read from `DispatchEffect`) while sending during `FireBullets`.
+  (+0x18, `te` from `VSERVERTOOLS002`) while sending during `FireBullets`.
 - **Your own water entry and exit, and melee splashes**
   (`autorun/client/waterleveler_splashes.lua`). The server sends these to everyone but you;
   your client has no code that predicts them, so the script does, in `FinishMove`:
@@ -207,7 +285,7 @@ the game only shows in singleplayer, or never shows to the player who caused the
 engine derives the water type from the point contents, so slime volumes get slime-coloured splashes and
 ripples and a different swim sound value, players can wade in them, only more slowly, and underwater explosions do not
 use the water explosion effect (the engine only does that for water). The Water Volume tool has a Liquid
-dropdown, and the liquid also picks the fluid object's physics material (`water` or `slime`).
+dropdown; choosing one sets the density slider to that liquid's, and nothing else.
 
 - Groups: `Hull::group_faces` removes the parts of a face that lie inside another hull of the group (sequential cut by that hull's planes, 0.01 slack); flush faces that overlap keep the earlier hull's. The outline skips edges between coplanar faces (the pieces' seams). The client treats every face with the surface's normal as a water surface. Unverified in-game.
 - The drawn bottom of a hull starts `WLWater.ContactDepth` above its lowest point, like a box's: `HullFaces(id, cutZ)` / `GroupFaces(hulls, cutZ)` cut each hull there first (`Hull::trimmed`: the points above plus where the edges cross the cut, so the hull gets a real bottom face). Faces of a group are cut by the other hulls' planes exactly (no slack gap between pieces); only faces lying on a plane (within 0.01) count as inside it.
@@ -241,18 +319,30 @@ underwater fleck patch (`waterleveler_underwater_flecks`) stays.
   chunk-relative and sends the chunk; the client reads it. Pending: occupancy gating
   (`PropUpdateChunk`), client view-chunk placement and shift drawing, `AnyInBox` for the same
   chunk only, ocean replacement, docs. All new Lua must be a no-op without Infinite Map.
+- **Water rendering** like the map's: see [RENDERING.md](RENDERING.md) for a first step to try.
 - **Set aside:** the envmap on the fake water flashed on a pistol shot (not rechecked with the
   default cubemap).
 
 ## Collision brushes
 
+Time to add and remove volumes, on `gm_construct` (5002 leaves), before and after the rebuild was
+made to write out only the leaves that change and to keep a hull's brush sides:
+
+| Volumes | Before | After |
+|---|---|---|
+| 1 box | 0.15 ms | 0.008 ms |
+| 32 boxes | 0.31 ms | 0.04 ms |
+| 256 boxes | 1.4 ms | 0.24 ms |
+| 32 hulls of 64 points | 21 ms | 0.06 ms (8 ms the first time) |
+
 - `brush_sides` (`shared/brush.rs`) gives a hull's planes with the bevels box traces need;
   `add_brushes` (`shared/collision.rs`) puts brushes in and takes them out. The data is found
-  by signature in `engine.dll`, `engine_srv.so` (dev) and `engine.so` (x86-64).
+  through `EngineTraceServer003` / `EngineTraceClient003`.
 - A box whose bottom is level with the floor splashes only sometimes, since the hit lands on
   its boundary, so `WLWater.ContactDepth` is still needed.
-- The leaf-brush list is indexed by `u16`: it is written out afresh, once for each distinct set
-  of brushes, and only the newest volumes are left out if it does not fit.
+- The leaf-brush list is indexed by `u16`: the leaves a volume touches get their list after the map's
+  own, once for each distinct set of brushes. If that does not fit, all of it is written afresh, and
+  then only the newest volumes are left out.
 
 ### Collision data in the Windows x64 `engine.dll`
 
