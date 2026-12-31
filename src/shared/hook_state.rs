@@ -83,6 +83,26 @@ pub(crate) unsafe fn install_extras() -> Result<Report, &'static str> {
 pub(crate) static BUBBLE: Mutex<Option<detour::RawDetour>> = Mutex::new(None);
 pub(crate) static FLUID_END_TOUCH: Mutex<Option<detour::RawDetour>> = Mutex::new(None);
 
+static NEGATIVE_DENSITY: Mutex<Option<CodePatch>> = Mutex::new(None);
+
+/// Patches vphysics the first time a fluid needs it, until the module is unloaded. A game without
+/// negative densities keeps the code it had.
+unsafe fn allow_negative_density() -> Result<(), &'static str> {
+    let mut slot = NEGATIVE_DENSITY.lock_unpoisoned();
+    if slot.is_none() {
+        let base = unsafe { os::module_base(os::VPHYSICS) };
+        if base.is_null() {
+            return Err("the physics engine is not loaded");
+        }
+        let patch = unsafe { find_density_patch(base) }
+            .map_err(|_| "a negative density does not work with this version of the game")?;
+        unsafe { patch.write(true) }?;
+        *slot = Some(patch);
+    }
+    drop(slot);
+    Ok(())
+}
+
 /// A fluid this module created.
 pub(crate) struct Fluid {
     id: u32,
@@ -105,6 +125,9 @@ pub(crate) unsafe fn fluid_attach(
             return Err("null physics object");
         }
         let env = environment_of(object as *mut _)?;
+        if fluid.density < 0.0 {
+            allow_negative_density()?;
+        }
         let params = FluidParams {
             surface_plane: plane,
             current_velocity: fluid.current,
@@ -171,6 +194,10 @@ pub(crate) fn fluid_count() -> usize {
 }
 
 pub(crate) fn uninstall_extras() {
+    let patch = NEGATIVE_DENSITY.lock_unpoisoned().take();
+    if let Some(patch) = patch {
+        let _ = unsafe { patch.write(false) };
+    }
     drop(FLUID_END_TOUCH.lock_unpoisoned().take());
     forget_dead_fluids();
     drop(BUBBLE.lock_unpoisoned().take());

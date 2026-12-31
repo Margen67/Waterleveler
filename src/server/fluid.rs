@@ -195,10 +195,13 @@ pub(crate) unsafe fn tune_fluid(
             return Err("the fluid's settings were not found (different game build?)");
         };
         density.write(fluid.density);
+        // The solver multiplies these by the density: with a negative one they would push along.
+        let sign = fluid.density.signum();
         template.write(FluidTemplate {
             aerodynamics: u32::from(fluid.aerodynamics),
             density: fluid.density,
-            friction: fluid.friction,
+            damping: fluid.damping * sign,
+            friction: fluid.friction * sign,
             torque: fluid.torque,
             ball_damping: fluid.ball_damping,
             viscosity: fluid.viscosity,

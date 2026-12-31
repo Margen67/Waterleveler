@@ -143,6 +143,37 @@ pub(crate) fn density_fields(code: &[Instruction]) -> Result<(usize, usize), &'s
         .ok_or(UNKNOWN)
 }
 
+/// The address of the 6-byte `jae` in `if (0 >= this->density) return 0;`, with which vphysics'
+/// buoyancy solver starts. `code` is from where the zero is made; after the jump the solver clears
+/// its sums, which no other function that compares a field with zero does.
+#[cfg(any(feature = "server", test))]
+pub(crate) fn density_check(code: &[Instruction]) -> Option<usize> {
+    let (zero, code) = code.split_first()?;
+    let zeroed = matches!(zero.code(), Code::Xorps_xmm_xmmm128 | Code::Pxor_mm_mmm64)
+        && zero.op0_register() == zero.op1_register();
+    let compare = code
+        .iter()
+        .position(|i| i.code() == Code::Comiss_xmm_xmmm32)?;
+    let (before, code) = code.split_at(compare);
+    let (compare, code) = code.split_first()?;
+    let this = compare.memory_base();
+    let known = zeroed
+        && before.iter().all(|i| i.op0_register() != Register::XMM0)
+        && compare.op0_register() == Register::XMM0
+        && compare.op1_kind() == OpKind::Memory
+        && compare.memory_index() == Register::None;
+    let jump = code
+        .iter()
+        .position(|i| i.flow_control() != FlowControl::Next)?;
+    let cleared = code[jump + 1..]
+        .iter()
+        .take_while(|i| i.flow_control() == FlowControl::Next)
+        .filter(|i| i.op0_kind() == OpKind::Memory && i.memory_base() == this)
+        .count();
+    let jump = &code[jump];
+    (known && jump.code() == Code::Jae_rel32_64 && cleared > 4).then_some(jump.ip() as usize)
+}
+
 /// The displacement of a memory operand, if it is an offset into an entity or its vtable
 /// rather than a stack slot or a small field.
 fn entity_offset(i: &Instruction) -> Option<usize> {

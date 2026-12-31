@@ -264,19 +264,20 @@ pub(crate) fn a_new_fluid_gets_its_own_settings() {
             ..FluidSettings::default()
         };
         let (mut a, mut b) = (make(), make());
-        for (attacher, density) in [(&mut a, 1000.0), (&mut b, 2500.0)] {
+        for (attacher, density) in [(&mut a, 1000.0), (&mut b, -2500.0)] {
             let controller = [
                 vtable.as_ptr() as usize,
                 std::ptr::from_mut(attacher) as usize,
             ];
             tune_fluid(controller.as_ptr().cast_mut().cast(), &settings(density)).unwrap();
         }
-        for (attacher, density) in [(&a, 1000.0), (&b, 2500.0)] {
+        // The solver multiplies the drag by the density, so it takes the density's sign.
+        for (attacher, density, sign) in [(&a, 1000.0, 1.0), (&b, -2500.0, -1.0)] {
             let t = attacher.template;
             assert_eq!((attacher.density, t.density), (density, density));
             assert_eq!(
                 (t.damping, t.friction, t.torque, t.aerodynamics),
-                (0.25, -0.5, -2.0, 1)
+                (0.25 * sign, -0.5 * sign, -2.0, 1)
             );
             assert_eq!(
                 (t.viscosity, t.viscosity_input, t.ball_damping, t.epsilon),
@@ -301,10 +302,19 @@ pub(crate) fn a_new_fluid_gets_its_own_settings() {
 pub(crate) fn settings_that_break_vphysics_are_refused() {
     let d = FluidSettings::default();
     let density = |density| FluidSettings { density, ..d }.check().is_ok();
-    assert!([0.0, 0.5, 1.0, WATER_DENSITY, SLIME_DENSITY, 3000.0]
-        .into_iter()
-        .all(density));
-    assert!(![-1.0, 3000.1, f32::NAN, f32::INFINITY]
+    assert!([
+        -3000.0,
+        -0.5,
+        0.0,
+        0.5,
+        1.0,
+        WATER_DENSITY,
+        SLIME_DENSITY,
+        3000.0
+    ]
+    .into_iter()
+    .all(density));
+    assert!(![-3000.1, 3000.1, f32::NAN, f32::INFINITY]
         .into_iter()
         .any(density));
     let viscous = |(viscosity, viscosity_input)| {
@@ -344,4 +354,54 @@ pub(crate) fn settings_that_break_vphysics_are_refused() {
         .is_ok()
     };
     assert!(rest(-10.0) && rest(10.0) && !rest(f32::NAN) && !rest(f32::NEG_INFINITY));
+}
+
+/// The solver's start on Windows (dev branch).
+const SOLVER: &str = "0F 57 C0 49 8B E9 0F 2F 41 2C 4D 8B F0 48 8B FA 48 8B D9 0F 83 2A 02 00 00 \
+    48 89 74 24 60 33 F6 48 89 71 6C 48 89 B1 80 00 00 00 89 B1 88 00 00 00 48 89 B1 90 00 00 00 \
+    89 B1 98 00 00 00";
+
+#[test]
+pub(crate) fn only_a_field_compared_with_zero_is_the_density_check() {
+    let check = |sig: &str| {
+        let code: Vec<u8> = parse_sig(sig).into_iter().flatten().collect();
+        density_check(&decode_bytes(&code, 0x1000))
+    };
+    assert_eq!(check(SOLVER), Some(0x1013));
+    // `movaps xmm0, xmm1` before the comparison, another jump, and a function that clears nothing.
+    assert_eq!(check(&SOLVER.replace("49 8B E9", "0F 28 C1")), None);
+    assert_eq!(check(&SOLVER.replace("0F 83", "0F 82")), None);
+    assert_eq!(check(&SOLVER[..75]), None);
+}
+
+#[test]
+pub(crate) fn the_density_patch_changes_one_byte_of_every_vphysics() {
+    for name in ["VPHYSICS_DLL_X64", "VPHYSICS_SO_X64", "VPHYSICS_SO_X86_64"] {
+        let Some(d) = std::env::var(name)
+            .ok()
+            .and_then(|path| std::fs::read(path).ok())
+        else {
+            eprintln!("{name} not set; skipping");
+            continue;
+        };
+        unsafe {
+            let (base, size) = if name.contains("DLL") {
+                let pe = parse_pe(&d);
+                (map_image_exec(&d, &pe), pe.size_of_image)
+            } else {
+                map_elf_sized(&d)
+            };
+            let code = std::slice::from_raw_parts(base, size);
+            let before = code.to_vec();
+            let patch = find_density_patch(base).expect(name);
+            patch.write(true).unwrap();
+            let changed: Vec<_> = (0..size).filter(|&i| code[i] != before[i]).collect();
+            let [at] = changed[..] else {
+                panic!("{name}: {changed:x?}");
+            };
+            assert_eq!((code[at - 1], before[at], code[at]), (0x0F, 0x83, 0x84));
+            patch.write(false).unwrap();
+            assert!(code == before, "{name}");
+        }
+    }
 }

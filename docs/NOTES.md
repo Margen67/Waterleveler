@@ -128,7 +128,8 @@ on the dev branch; Linux and Windows gave the same numbers:
 
 Ball spin damping only acts on real spheres (`sent_ball`): 0, 0.01, 1 and -0.1 left a spin of 271, 214,
 0 and 2696. Density: at 1000 the crate's middle rests 22.6 units under the surface, at 1600 about 1 to 3
-above it, at 500 it sinks. Density 0 is a volume without physics for props: no buoyancy, drag or current.
+above it, at 500 it sinks. Density 0 is a volume without physics for props: no buoyancy, drag or current. Below 0 the volume
+pushes props down.
 
 #### The template
 
@@ -160,7 +161,7 @@ density out of range, or a viscosity input below 0 without a viscosity at least 
 
 | Setting | Limits | Why |
 |---|---|---|
-| density | 0 to 3000 | Unstable when a fluid is 25 to 50 times as dense as an object; the lightest material is 150 |
+| density | ±3000 | Unstable when a fluid is 25 to 50 times as dense as an object; the lightest material is 150 |
 | damping, friction, torque | ±10 | Always finite, singly and together. Negative damping or friction speeds props up to the engine's caps, and so can 5 or more on thin, light props; they can then leave through walls |
 | viscosity | -0.1 to 10 | Below 0 the dragged water grows exponentially |
 | viscosity input | ±10 | Below 0 it needs a viscosity at least as large, or it grows the same way |
@@ -183,11 +184,32 @@ This is evidence, not proof: below 0 the growth never stops while a prop stays a
 longer than an hour. One run gave NaN from a fault of vphysics' own, a near-zero division
 in `IVP_Contact_Point::friction_force_local_constraint_2d`, which has nothing to do with fluids.
 
-**Negative density** cannot be set. The solver returns before doing anything when the density is not above
-0 (`comiss xmm0, [density]; jae` in `compute_forces`), so it would be the same as 0. With that jump
-removed in a test process, -1 to -3000 pushed objects down and stayed finite for 60 seconds. Damping and
-friction then change sign too: positive ones add energy. It would need a patch to code all fluids share,
-found for Linux dev and both Windows branches, not yet for Linux x86-64.
+#### Negative density
+
+The solver starts with `if (density <= 0) return 0;` (`xorps xmm0, xmm0; comiss xmm0, [this+density]; jae`).
+The first fluid with a density below 0 changes that `jae` to `je`, one byte, until the module is unloaded
+(`find_density_patch`): 0 and NaN still return there, only negative values are let through. 0 would be
+safe anyway: nothing divides by the density, and ±1e-45 to ±0.001 act like 0.
+
+| Build | The `comiss` in the file | Density in the solver |
+|---|---|---|
+| Linux, dev | `0x125236` | `+0x2C` |
+| Linux, x86-64 | `0x1348D1` | `+0x28` |
+| Windows, dev | `0xACB3B` | `+0x2C` |
+| Windows, x86-64 | `0xB6D79` | `+0x28` |
+
+Similar code that compares a computed value with a field at `+0x2C` is something else, so `density_check` also
+wants the zero before the comparison and the cleared sums after it.
+
+- Damping and friction are multiplied by the density, so `tune_fluid` gives them the density's sign:
+  positive ones slow props down whatever the density.
+- Speed a wooden crate gained in 0.15 seconds, live, without drag (Linux and Windows the same): 42 at
+  density 1000, -96 at 0, -160 at -500, -221 at -1000, -438 at -3000.
+- Ordinary fluids are bit-identical with the patch on all four builds. In the real Linux library, 16
+  random runs of 10 minutes at each of -1, -100, -1000 and -3000 were fine; with drag at ±10
+  props reach the speed caps and can leave through walls, as they do at positive densities.
+- All fluids share the code: once patched, an object that another addon gave a negative buoyancy ratio
+  is pushed down by ordinary water too, instead of being left alone.
 
 vphysics takes a current as metres per second (39 units), not units: a current of 40 moved a prop 823
 units in 1.5 seconds, and a player 60. That is how it always was for props here, and it was left alone.
@@ -267,7 +289,7 @@ Debugging commands (the volumes themselves come from the Water Volume tool):
 Verified by `cargo test` (the tests that need a game binary take its path in `SERVER_DLL_X64`,
 `CLIENT_DLL_X64`, `ENGINE_DLL_X64`; on Linux, per build, `SERVER_SO_X64` / `CLIENT_SO_X64` /
 `ENGINE_SO_X64` for the dev branch and `SERVER_SO_X86_64` / `CLIENT_SO_X86_64` /
-`ENGINE_SO_X86_64` for x86-64): the signatures match exactly once; the detour and trampoline
+`ENGINE_SO_X86_64` for x86-64; `VPHYSICS_DLL_X64`, `VPHYSICS_SO_X64` and `VPHYSICS_SO_X86_64`): the signatures match exactly once; the detour and trampoline
 run the **real `SetWaterLevel` machine code**, and uninstall restores the bytes; the volume
 store and hull maths, including moving; and each engine's own point-contents code finds an
 added box.

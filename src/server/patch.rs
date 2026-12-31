@@ -17,6 +17,15 @@ const SET_WATER_LEVEL_SIG: &str = "74 ?? 48 8B ?? 48 8D ?? ?? ?? 00 00 FF 90 ?? 
 /// one; `fluid_layout` tells them apart.
 const CLEAR_TOUCHING_FLUID_SIG: &str = "81 ?? ?? ?? 00 00 FF FF F7 FF";
 
+/// The start of vphysics' buoyancy solver on every build, from where it makes a zero to where it
+/// compares it with the fluid's density. `density_check` reads the rest.
+const DENSITY_CHECK_SIG: &str = "0F EF C0 0F 2F 47 ?? 0F 83 \
+    | 0F 57 C0 48 89 E5 41 56 41 55 41 54 53 48 89 FB 0F 2F 47 ?? 0F 83 \
+    | 0F 57 C0 ?? 8B ?? 0F 2F 41 ?? | 0F 57 C0 33 C0 0F 2F 41 ??";
+
+/// How far `density_check` reads.
+const DENSITY_CHECK_LEN: usize = 128;
+
 /// How far `fluid_layout` reads.
 const END_TOUCH_TAIL: usize = 64;
 
@@ -73,6 +82,20 @@ pub(crate) unsafe fn find_fluid_end_touch(
                 .filter_map(|at| Some((at, fluid_layout(&decode_at(at, END_TOUCH_TAIL))?))),
         )?;
         Ok((function_start(base, at)?, flags, event))
+    }
+}
+
+/// Lets a fluid have a negative density. vphysics' solver returns at once `if (density <= 0)`; with
+/// this only if it is 0 (or no number): `jae` becomes `je`, one byte. All fluids share the code.
+pub(crate) unsafe fn find_density_patch(base: *const u8) -> Result<CodePatch, &'static str> {
+    unsafe {
+        let matches = scan_sig_all(base, DENSITY_CHECK_SIG)?;
+        let jump = only(
+            matches
+                .into_iter()
+                .filter_map(|at| density_check(&decode_at(at, DENSITY_CHECK_LEN))),
+        )?;
+        Ok(CodePatch::new((jump as *const u8).add(1), vec![0x84]))
     }
 }
 

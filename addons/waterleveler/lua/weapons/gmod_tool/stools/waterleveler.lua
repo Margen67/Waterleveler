@@ -459,6 +459,7 @@ if CLIENT then
         end
 
         fluidSlider("Density (kg/m³)", "density", fluidLimits.density, 1);
+        showWhen(panel:ControlHelp("Denser water floats props higher. 0 leaves them alone, and less pushes them down."), buoyant);
         fluidSlider("Damping (drag)", "damping", fluidLimits.damping, 3);
         fluidSlider("Friction (skin drag)", "friction", fluidLimits.friction, 3);
         fluidSlider("Torque factor", "torque", fluidLimits.torque, 3);

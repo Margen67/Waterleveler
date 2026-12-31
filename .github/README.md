@@ -116,7 +116,7 @@ A shape that is not convex is a group of hulls under one id: `AddHullGroup({poin
 
 | Option                             | Default | Limits   | Notes                          |
 |------------------------------------|---------|----------|--------------------------------|
-| `density`                          | 1000, slime 2000 | 0-3000 | kg/m³; denser floats props higher, 0 leaves them alone |
+| `density`                          | 1000, slime 2000 | +-3000 | kg/m³; denser floats props higher, 0 leaves them alone, negative pushes them down |
 | `damping`                          | 0.01    | +-10     | Slows props; negative speeds them up |
 | `friction`                         | 0.05    | +-10     | Drag along the surface; negative speeds props up |
 | `torque`                           | 0.01    | +-10     | Keeps props spinning; negative slows the spin |

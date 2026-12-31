@@ -52,9 +52,9 @@ pub(crate) const SLIME_DENSITY: f32 = 2000.0;
 /// The densities a fluid may have. vphysics' buoyancy becomes unstable (objects are thrown out)
 /// when the fluid is about 25 times as dense as the object or more; the game's lightest
 /// materials are 150 kg/m³, so 3000 is safe for all of them. At 0 vphysics leaves the objects in
-/// the fluid alone: no buoyancy, drag or current. It does the same below 0, where a negative
-/// density would do nothing it says, so that is refused.
-const DENSITIES: std::ops::RangeInclusive<f32> = 0.0..=3000.0;
+/// the fluid alone: no buoyancy, drag or current. Below 0 the fluid pushes them down
+/// (`find_density_patch`).
+const DENSITIES: std::ops::RangeInclusive<f32> = -3000.0..=3000.0;
 
 /// An object drags some of the fluid along: `viscosity_input` is how fast that fluid takes on the
 /// object's motion, `viscosity` how fast it comes to rest again. With a negative viscosity it
@@ -68,7 +68,7 @@ impl FluidSettings {
     pub(crate) fn check(&self) -> Result<(), &'static str> {
         // Not a number fails the ranges too.
         if !DENSITIES.contains(&self.density) {
-            return Err("density must be from 0 to 3000 kg/m\u{b3}");
+            return Err("density must be from -3000 to 3000 kg/m\u{b3}");
         }
         if !VISCOSITIES.contains(&self.viscosity) {
             return Err("viscosity must be from -0.1 to 10");
