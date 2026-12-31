@@ -11,6 +11,7 @@ local refire = {
 };
 
 local reach = 75;
+local up = Vector(0, 0, 1);
 local levelBefore = 0;
 local nextSwing = 0;
 local function effect(name, pos, normal, scale, slime)
@@ -28,13 +29,14 @@ end
 
 -- CBasePlayer::Splash: a ripple when slow, a splash when fast.
 local function bodySplash(ply, mv)
-    if (levelBefore == 0) == (ply:WaterLevel() == 0) then return; end
+    local wasDry, dry = levelBefore == 0, ply:WaterLevel() == 0;
+    if wasDry == dry then return; end
     local pos = mv:GetOrigin();
     local slime = bit.band(util.PointContents(pos), CONTENTS_SLIME) ~= 0;
     if mv:GetVelocity():Length() < 300 then
-        effect("waterripple", pos, vector_up, math.Rand(10, 12), slime);
+        effect("waterripple", pos, up, math.Rand(10, 12), slime);
     else
-        effect("watersplash", pos, vector_up, math.Rand(6, 8), slime);
+        effect("watersplash", pos, up, math.Rand(6, 8), slime);
     end
 end
 
