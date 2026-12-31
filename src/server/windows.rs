@@ -121,8 +121,15 @@ pub(crate) const WATER_GATE_SIGS: [&str; 2] = [
 ];
 
 /// `CBaseEntity::FireBullets`' prologue.
-pub(crate) const FIRE_BULLETS_SIG: &str = "48 89 4C 24 08 55 53 56 57 41 54 41 56 41 57 \
-    48 8D AC 24 ?? ?? ?? ?? 48 81 EC ?? ?? ?? ?? 0F 10 02 45 33 E4 48 8B F1";
+pub(crate) const FIRE_BULLETS_SIG: &str = concat!(
+    "48 89 4C 24 08 55 53 56 57 41 54 41 56 41 57 \
+    48 8D AC 24 ?? ?? ?? ?? 48 81 EC ?? ?? ?? ?? 0F 10 02 45 33 E4 48 8B F1",
+    " | ",
+    // x86-64 branch: with a stack cookie
+    "40 55 53 56 57 41 54 41 56 41 57 48 8D AC 24 ?? ?? ?? ?? 48 81 EC ?? ?? ?? ?? \
+    44 0F 29 94 24 ?? ?? ?? ?? 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 85 ?? ?? ?? ?? \
+    0F 10 02 45 33 E4 48 8B F1",
+);
 
 /// `DispatchEffect`, through its `te->DispatchEffect` call; the last global it loads is `te`.
 pub(crate) const DISPATCH_EFFECT_SIG: &str = "48 89 5C 24 08 57 48 83 EC 70 48 8B D9 48 8B FA \

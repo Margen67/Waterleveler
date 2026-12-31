@@ -4,17 +4,12 @@
 use super::signatures::detours_round_trip;
 use super::*;
 
-/// A real 64-bit Linux build the tests can run against, and what is known about it. The files
-/// come from the environment (a build whose variables are unset is skipped).
+/// A real 64-bit Linux build the tests can run against. The files come from the environment (a
+/// build whose variables are unset is skipped). No addresses: they change with every update.
 pub(crate) struct Build {
     pub(crate) name: &'static str,
     server_env: &'static str,
     client_env: &'static str,
-    /// RVA of `CBaseEntity::SetWaterLevel`.
-    pub(crate) set_water_level: usize,
-    pub(crate) eflags: usize,
-    /// RVAs of the variables' loads: the variable itself, or its GOT slot (x86-64 branch).
-    pub(crate) physenv: usize,
 }
 
 pub(crate) const BUILDS: [Build; 3] = [
@@ -22,17 +17,11 @@ pub(crate) const BUILDS: [Build; 3] = [
         name: "dev branch",
         server_env: "SERVER_SO_X64",
         client_env: "CLIENT_SO_X64",
-        set_water_level: 0x00bd_b670,
-        eflags: 0x1c0,
-        physenv: 0x01a0_da30,
     },
     Build {
         name: "x86-64 branch",
         server_env: "SERVER_SO_X86_64",
         client_env: "CLIENT_SO_X86_64",
-        set_water_level: 0x0092_1590,
-        eflags: 0x1b8,
-        physenv: 0x01ba_9b40,
     },
     // The x86-64 branch's `server_client.so`, the one the game client loads (the client
     // library is the same).
@@ -40,9 +29,6 @@ pub(crate) const BUILDS: [Build; 3] = [
         name: "x86-64 branch, client's server",
         server_env: "SERVER_SO_X86_64_CLIENT",
         client_env: "CLIENT_SO_X86_64",
-        set_water_level: 0x0092_8f40,
-        eflags: 0x1b8,
-        physenv: 0x01c1_4a20,
     },
 ];
 
@@ -104,6 +90,21 @@ pub(crate) fn linux_signatures_are_unique_in_server_so() {
     }
 }
 
+/// Whether `rva` is in a writable segment (the file's or its zeroed tail): where the engine's
+/// variables and GOT slots are.
+pub(crate) fn elf_is_data(d: &[u8], rva: usize) -> bool {
+    let rd = |o: usize, n: usize| {
+        let mut b = [0u8; 8];
+        b[..n].copy_from_slice(&d[o..o + n]);
+        usize::try_from(u64::from_le_bytes(b)).unwrap()
+    };
+    let (phoff, phentsize, phnum) = (rd(0x20, 8), rd(0x36, 2), rd(0x38, 2));
+    (0..phnum).map(|i| phoff + i * phentsize).any(|ph| {
+        let va = rd(ph + 0x10, 8);
+        rd(ph, 4) == 1 && rd(ph + 4, 4) & 2 != 0 && (va..va + rd(ph + 0x28, 8)).contains(&rva)
+    })
+}
+
 /// Maps the `PT_LOAD` segments of a 64-bit ELF into one anonymous region at their virtual
 /// addresses (no relocations, nothing is executed) and returns its base.
 pub(crate) unsafe fn map_elf(d: &[u8]) -> *mut u8 {
@@ -153,9 +154,7 @@ unsafe fn patches_install(build: &Build, d: &[u8]) {
         extern "C" {
             fn mprotect(addr: *mut c_void, len: usize, prot: i32) -> i32;
         }
-        let rva_of = |at: *mut u8| at as usize - base as usize;
         let text = scan_sig(base, l::SIG).expect("SetWaterLevel");
-        assert_eq!(rva_of(text), build.set_water_level, "{}", build.name);
         let page = (text as usize & !4095) as *mut c_void;
         assert_eq!(mprotect(page, 4096, 5), 0, "r-x");
 
@@ -188,7 +187,7 @@ unsafe fn patches_install(build: &Build, d: &[u8]) {
         // the Linux signature is passed explicitly)
         let env = scan_sig(base, l::PHYSENV_SIG).expect("physenv user");
         let physenv = only_global(&decode_match(env, l::PHYSENV_SIG)).unwrap();
-        assert_eq!(physenv - base as usize, build.physenv);
+        assert!(elf_is_data(d, physenv - base as usize), "{}", build.name);
         // the other hooked prologues can be detoured and restored
         for sig in [l::BUBBLE_TRAIL_SIG, l::FLUID_END_TOUCH_SIG] {
             let at = scan_sig(base, sig).expect("matches once");

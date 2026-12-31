@@ -130,9 +130,12 @@ pub(crate) fn decoded_linux_lookups_match_the_counted_offsets() {
                 Ok(legacy_rip(env, 3))
             );
             let end_touch = scan_sig(base, linux_sigs::FLUID_END_TOUCH_SIG).unwrap();
+            // The `and dword ptr [reg+disp32], ~EFL_TOUCHING_FLUID` itself, found by its immediate.
+            let body = std::slice::from_raw_parts(end_touch, 256);
+            let mask = find_sig(body, "FF FF F7 FF")[0];
             assert_eq!(
                 fluid_layout_via_load(&decode_match(end_touch, linux_sigs::FLUID_END_TOUCH_SIG)),
-                Ok((build.eflags, 0x2f0 / 8)),
+                Ok((legacy_u32(end_touch, mask - 4), 0x2f0 / 8)),
                 "{}",
                 build.name
             );

@@ -5,8 +5,9 @@
 //! Off until `SetMPEffects(true)`.
 //!
 //! - Underwater bullets make bubbles only when `maxClients == 1` and player 1 is fully
-//!   submerged. The check is inlined twice (`CBaseEntity::FireBullets` and
-//!   `HandleShotImpactingWater`); both are patched to test the shooter instead, which the
+//!   submerged. The check (`ShouldDrawUnderwaterBulletBubbles`) is inlined twice
+//!   (`CBaseEntity::FireBullets` and `HandleShotImpactingWater`), except on the Linux x86-64
+//!   branch, which calls it; each copy is patched to test the shooter instead, which the
 //!   detour on `FireBullets` remembers.
 //! - Temp entities skip the player whose command is running, because the client is expected
 //!   to predict them. It never predicts these bubbles, so prediction filtering is off while
@@ -31,7 +32,7 @@ pub(crate) static FIRE_BULLETS_TRAMPOLINE: AtomicUsize = AtomicUsize::new(0);
 const TE_STATUS_PUSHED: usize = 0x18;
 
 struct Effects {
-    gates: [CodePatch; 2],
+    gates: Vec<CodePatch>,
     on: bool,
     _fire_bullets: RawDetour,
 }
@@ -101,17 +102,29 @@ pub(crate) fn linux_gate_code(je_rel: i32, shooter: usize) -> Vec<u8> {
     code
 }
 
+/// Linux x86-64 branch, the whole function: load the shooter, set up the frame its
+/// `pop rbp` expects, and fall into its `test rax, rax`.
+#[cfg(target_os = "linux")]
+pub(crate) fn linux_gate_fn_code(shooter: usize) -> Vec<u8> {
+    let mut code = load_rax(shooter, 10);
+    // push rbp; mov rbp, rsp
+    code.extend_from_slice(&[0x55, 0x48, 0x89, 0xE5]);
+    // up to the `test`: 24 bytes to the `push`, then push, xor, xor, mov (8), call (5)
+    code.resize(24 + 8 + 5, 0x90);
+    code
+}
+
 #[cfg(any(windows, test))]
 pub(crate) unsafe fn windows_gates(
     base: *const u8,
     shooter: usize,
-) -> Result<[CodePatch; 2], &'static str> {
+) -> Result<Vec<CodePatch>, &'static str> {
     unsafe {
         let gate = |sig| -> Result<CodePatch, &'static str> {
             let at = scan_sig(base, sig)?;
             Ok(CodePatch::new(at, windows_gate_code(*at.add(11), shooter)))
         };
-        Ok([gate(WATER_GATE_SIGS[0])?, gate(WATER_GATE_SIGS[1])?])
+        WATER_GATE_SIGS.into_iter().map(gate).collect()
     }
 }
 
@@ -119,8 +132,11 @@ pub(crate) unsafe fn windows_gates(
 pub(crate) unsafe fn linux_gates(
     base: *const u8,
     shooter: usize,
-) -> Result<[CodePatch; 2], &'static str> {
+) -> Result<Vec<CodePatch>, &'static str> {
     unsafe {
+        if let Ok(at) = scan_sig(base, linux_sigs::WATER_GATE_FN_SIG) {
+            return Ok(vec![CodePatch::new(at, linux_gate_fn_code(shooter))]);
+        }
         let target_sig = parse_sig(linux_sigs::WATER_GATE_TARGET_SIG);
         let mut gates = Vec::new();
         for at in scan_sig_all(base, linux_sigs::WATER_GATE_SIG)? {
@@ -136,8 +152,10 @@ pub(crate) unsafe fn linux_gates(
                 gates.push(CodePatch::new(at, linux_gate_code(je_rel, shooter)));
             }
         }
-        <[CodePatch; 2]>::try_from(gates)
-            .map_err(|_| "the underwater bubble checks were not found (different game build?)")
+        if gates.len() != 2 {
+            return Err("the underwater bubble checks were not found (different game build?)");
+        }
+        Ok(gates)
     }
 }
 
@@ -230,10 +248,13 @@ pub(crate) unsafe fn set_effects(on: bool) -> Result<(), &'static str> {
             return Ok(());
         };
         if e.on != on {
-            e.gates[0].write(on)?;
-            if let Err(why) = e.gates[1].write(on) {
-                let _ = e.gates[0].write(!on);
-                return Err(why);
+            for (i, gate) in e.gates.iter().enumerate() {
+                if let Err(why) = gate.write(on) {
+                    for done in &e.gates[..i] {
+                        let _ = done.write(!on);
+                    }
+                    return Err(why);
+                }
             }
             e.on = on;
         }

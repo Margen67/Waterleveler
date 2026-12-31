@@ -245,11 +245,7 @@ fn the_engine_finds_an_added_brush() {
 /// headnode's brushes (`CM_HeadnodeContents`) finds an added one.
 #[test]
 fn the_linux_engines_find_an_added_brush() {
-    // The variable, its file, and what the signature names: the data (dev) or its GOT slot.
-    for (env, slot) in [
-        ("ENGINE_SO_X64", 0x0038_ddc0),
-        ("ENGINE_SO_X86_64", 0x004f_3db8),
-    ] {
+    for env in ["ENGINE_SO_X64", "ENGINE_SO_X86_64"] {
         let Some(d) = std::env::var(env)
             .ok()
             .and_then(|path| std::fs::read(path).ok())
@@ -266,7 +262,9 @@ fn the_linux_engines_find_an_added_brush() {
         unsafe {
             let base = map_elf(&d);
             let at = base.add(found[0]);
-            assert_eq!(linux_collision_slot(at), Ok(base as usize + slot), "{env}");
+            // The data itself (dev) or its GOT slot.
+            let slot = linux_collision_slot(at).expect(env);
+            assert!(elf_is_data(&d, slot - base as usize), "{env}");
             let contents: extern "sysv64" fn(*const CollisionData, i32) -> i32 =
                 std::mem::transmute(base.add(walk[0]));
 

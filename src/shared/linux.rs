@@ -53,20 +53,39 @@ pub(crate) mod linux_sigs {
         " | ",
         "55 48 89 E5 41 57 41 56 41 89 D6 41 55 41 54 49 89 F4 53 48 89 FB 48 83 EC 68 F3 0F 10 47 08 F3 0F 10 0D ?? ?? ?? ?? F3 0F 58 C8 E8 ?? ?? ?? ?? F3 0F 10 0D ?? ?? ?? ?? 4C 89 E7 0F 28 D0 F3 41 0F 10 44 24 08 F3 0F 5C 53 08",
     );
-    // The multiplayer effects (dev branch only so far); see `server/effects.rs`.
-    /// `lea rax,[&gpGlobals]; mov rax,[rax]; cmp [rax+maxClients],1; je block`. Several
-    /// places match; the two wanted have `WATER_GATE_TARGET_SIG` behind the `je`.
+    // The multiplayer effects; see `server/effects.rs`.
+    /// x86-64 branch: `CBaseEntity::ShouldDrawUnderwaterBulletBubbles`, which this build does not
+    /// inline, up to its water level test.
+    pub(crate) const WATER_GATE_FN_SIG: &str =
+        "48 8B 05 ?? ?? ?? ?? 48 8B 00 83 78 1C 01 74 ?? 31 C0 C3 0F 1F 44 00 00 55 31 F6 31 FF \
+        48 89 E5 E8 ?? ?? ?? ?? 48 85 C0 74 ?? 80 B8 ?? ?? 00 00 03";
+    /// Dev branch, where it is inlined: `lea rax,[&gpGlobals]; mov rax,[rax];
+    /// cmp [rax+maxClients],1; je block`. Several places match; the two wanted have
+    /// `WATER_GATE_TARGET_SIG` behind the `je`.
     pub(crate) const WATER_GATE_SIG: &str =
         "48 8D 05 ?? ?? ?? ?? 48 8B 00 83 78 1C 01 0F 84 ?? ?? ?? ??";
     /// `UTIL_GetLocalPlayer(0, 0)` and its water level test.
     pub(crate) const WATER_GATE_TARGET_SIG: &str =
         "31 F6 31 FF E8 ?? ?? ?? ?? 48 85 C0 0F 84 ?? ?? ?? ?? 80 B8 ?? ?? 00 00 03";
-    pub(crate) const FIRE_BULLETS_SIG: &str = "55 66 0F EF C0 48 89 E5 41 57 49 89 FF 41 56 41 55 \
-        41 54 53 48 81 EC ?? ?? ?? ?? 48 8B 06 48 89 85 ?? ?? ?? ?? 48 8B 46 08";
-    pub(crate) const DISPATCH_EFFECT_SIG: &str = "55 48 89 E5 41 56 41 55 4C 8D 35 ?? ?? ?? ?? \
+    pub(crate) const FIRE_BULLETS_SIG: &str = concat!(
+        "55 66 0F EF C0 48 89 E5 41 57 49 89 FF 41 56 41 55 \
+        41 54 53 48 81 EC ?? ?? ?? ?? 48 8B 06 48 89 85 ?? ?? ?? ?? 48 8B 46 08",
+        " | ",
+        "55 48 89 E5 41 57 41 56 49 89 FE 41 55 41 54 53 48 81 EC ?? ?? ?? ?? 48 8B 06 \
+        48 89 85 ?? ?? ?? ?? 48 8B 46 08 48 89 85 ?? ?? ?? ?? 48 8B 46 10 48 89 85 ?? ?? ?? ?? \
+        48 8B 46 18 48 89 85 ?? ?? ?? ?? 48 8B 46 20",
+    );
+    pub(crate) const DISPATCH_EFFECT_SIG: &str = concat!(
+        "55 48 89 E5 41 56 41 55 4C 8D 35 ?? ?? ?? ?? \
         49 89 FD 41 54 4C 8D 65 A0 53 4C 89 E7 48 89 F3 48 83 EC 40 E8 ?? ?? ?? ?? 48 89 DE \
         4C 89 E7 4C 89 75 A0 E8 ?? ?? ?? ?? 48 8D 05 ?? ?? ?? ?? 49 89 D8 4C 89 E9 48 89 DA \
-        4C 89 E6 66 0F EF C0 48 8B 38 48 8B 07 FF 90 38 01 00 00";
+        4C 89 E6 66 0F EF C0 48 8B 38 48 8B 07 FF 90 38 01 00 00",
+        " | ",
+        "55 48 89 E5 41 55 49 89 FD 41 54 49 89 F4 53 48 8D 5D A0 48 89 DF 48 83 EC 48 \
+        E8 ?? ?? ?? ?? 48 8D 05 ?? ?? ?? ?? 4C 89 E6 48 89 DF 48 89 45 A0 E8 ?? ?? ?? ?? \
+        48 8B 05 ?? ?? ?? ?? 4D 89 E0 4C 89 E9 4C 89 E2 48 89 DE 0F 57 C0 48 8B 38 48 8B 07 \
+        FF 90 38 01 00 00",
+    );
     pub(crate) const PHYSENV_SIG: &str = concat!(
         "48 8B 3D ?? ?? ?? ?? 48 8D 95 ?? ?? ?? ?? 4C 89 E6 48 8B 07 FF 50 60",
         " | ",

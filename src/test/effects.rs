@@ -30,8 +30,36 @@ pub(crate) fn linux_gate_code_jumps_past_the_call() {
     );
 }
 
+/// The patched x86-64 function, run for real: the shooter's water level decides.
+#[cfg(target_os = "linux")]
+#[test]
+pub(crate) fn linux_gate_function_tests_the_shooter() {
+    let Some(d) = BUILDS[1].server() else {
+        eprintln!("SERVER_SO_X86_64 not set; skipping");
+        return;
+    };
+    unsafe {
+        let base = map_elf(&d);
+        let shooter: Box<AtomicUsize> = Box::default();
+        let gates = linux_gates(base, shooter.as_ptr() as usize).expect("the check");
+        assert_eq!(gates.len(), 1);
+        gates[0].write(true).unwrap();
+        let at = scan_sig_all(base, "48 A1 ?? ?? ?? ?? ?? ?? ?? ?? 55 48 89 E5 90 90").unwrap();
+        assert_eq!(at.len(), 1);
+        let bubbles: extern "sysv64" fn() -> bool = std::mem::transmute(at[0]);
+        assert!(!bubbles(), "nobody is shooting");
+        // `cmp byte ptr [rax+disp32], 3`, after `test rax, rax; je`
+        let level = at[0].add(37 + 5 + 2).cast::<u32>().read_unaligned() as usize;
+        let mut entity = vec![0u8; level + 1];
+        shooter.store(entity.as_ptr() as usize, Ordering::SeqCst);
+        assert!(!bubbles(), "a dry shooter");
+        entity.as_mut_ptr().add(level).write_volatile(3);
+        assert!(bubbles(), "a submerged shooter");
+    }
+}
+
 /// The patch goes in and comes out, and the hooked functions can be detoured and restored.
-unsafe fn patches_round_trip(gates: &[CodePatch; 2], hook: *mut u8) {
+unsafe fn patches_round_trip(gates: &[CodePatch], hook: *mut u8) {
     unsafe {
         for gate in gates {
             gate.write(true).unwrap();
@@ -66,19 +94,21 @@ pub(crate) fn effect_patches_fit_server_dll() {
 
 #[cfg(target_os = "linux")]
 #[test]
-pub(crate) fn effect_patches_fit_the_dev_server_so() {
+pub(crate) fn effect_patches_fit_every_server_so() {
     use linux_sigs as l;
-    let Some(d) = BUILDS[0].server() else {
-        eprintln!("SERVER_SO_X64 not set; skipping");
-        return;
-    };
-    unsafe {
-        let base = map_elf(&d);
-        let gates = linux_gates(base, 0x1234).expect("both checks");
-        let fire = scan_sig(base, l::FIRE_BULLETS_SIG).expect("FireBullets");
-        let dispatch = scan_sig(base, l::DISPATCH_EFFECT_SIG).expect("DispatchEffect");
-        assert!(te_from(dispatch, l::DISPATCH_EFFECT_SIG).unwrap() > base as usize);
-        patches_round_trip(&gates, fire);
+    for build in &BUILDS {
+        let Some(d) = build.server() else {
+            eprintln!("{}: file not set; skipping", build.name);
+            continue;
+        };
+        unsafe {
+            let base = map_elf(&d);
+            let gates = linux_gates(base, 0x1234).expect(build.name);
+            let fire = scan_sig(base, l::FIRE_BULLETS_SIG).expect(build.name);
+            let dispatch = scan_sig(base, l::DISPATCH_EFFECT_SIG).expect(build.name);
+            assert!(te_from(dispatch, l::DISPATCH_EFFECT_SIG).unwrap() > base as usize);
+            patches_round_trip(&gates, fire);
+        }
     }
 }
 
