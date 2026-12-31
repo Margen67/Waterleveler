@@ -234,7 +234,6 @@ explosions are gone; the underwater fleck patch (`waterleveler_underwater_flecks
   `SetWaterLevel` address of an older dev `server_srv.so`, and fails on a newer one.
 - **FluidEndTouch patch**: probably unneeded if the object is destroyed before `DetachFluid`
   (the controller is then still alive in the callback), in the same tick. Untested.
-- `master` fails cargo-outdated (`region` 4.1.1); the user declined updating it there.
 - **Infinite Map support** (gmod-infinite-map by meetric1). Volumes should draw only in their
   own chunk (currently every chunk) and replace the addon's fake water (a global plane at
   z < -5000) if possible. Done: Rust `SetVolumeActive`; the server stores volumes
