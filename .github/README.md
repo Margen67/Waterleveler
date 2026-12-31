@@ -14,7 +14,7 @@ supported.
 |------------------|----------------------------------------------------------------------------|
 | Swimming         | Players and NPCs swim, wade and drown; water level and its hooks work      |
 | Splashes         | Bullets, grenades, props and players splash and make ripples               |
-| Buoyancy         | Props float; density, damping, torque and viscosity are set per volume     |
+| Buoyancy         | Props float; density, drag, torque and viscosity are set per volume        |
 | Currents         | Carry props and swimming players, in any direction                         |
 | Explosions       | Underwater explosions use the water effect, with the muffled sound         |
 | Bubble trails    | Bullets leave bubbles, kept inside the water (map water too)               |
@@ -57,7 +57,7 @@ Tools tab > Construction > **Water Volume**.
 | Shape          | Box, triangle, diamond, slope, or the groups L, staircase, U and ring |
 | Size, Offset, Pitch, Yaw, Roll | Size per axis (or all at once), an offset per axis, and the shape turned on every axis |
 | Liquid         | Water or slime                                                        |
-| Buoyancy and currents | Props float and currents carry props and players; density (set by the liquid you choose), damping, torque, viscosity, aerodynamics and the current on each axis. Off hides them and keeps their values |
+| Buoyancy and currents | Props float and currents carry props and players; density (set by the liquid you choose), damping, friction, torque, viscosity, viscosity input, ball spin damping, aerodynamics and the current on each axis. Off hides them and keeps their values |
 | Material       | A text box and a `...` button that opens a window: a list of materials (a preview and the name) for all games or one chosen in its dropdown, by default the ones that suit the liquid, or every material with `Show all`. A click shows the material in the tool at once, a double-click keeps it, closing the window any other way puts the old one back. Starts with `Solid color` (one translucent color), a few usual materials and `Nothing` |
 | Outline        | Draw the volume's edges in a color                                    |
 
@@ -116,10 +116,13 @@ A shape that is not convex is a group of hulls under one id: `AddHullGroup({poin
 
 | Option                             | Default | Limits   | Notes                          |
 |------------------------------------|---------|----------|--------------------------------|
-| `density`                          | 1000, slime 2000 | 1-3000 | kg/m³; denser floats props higher |
+| `density`                          | 1000, slime 2000 | 0-3000 | kg/m³; denser floats props higher, 0 leaves them alone |
 | `damping`                          | 0.01    | +-10     | Slows props; negative speeds them up |
-| `torque`                           | 0.01    | 0-10     | Keeps props spinning           |
-| `viscosity`                        | 0       | 0-10     | A weak drag                    |
+| `friction`                         | 0.05    | +-10     | Drag along the surface; negative speeds props up |
+| `torque`                           | 0.01    | +-10     | Keeps props spinning; negative slows the spin |
+| `viscosity`                        | 0       | -0.1-10  | How fast water dragged along by a prop stops |
+| `viscosityinput`                   | 0.1     | +-10     | How fast a prop drags water along; below 0 it needs a `viscosity` at least as large |
+| `balldamping`                      | 0.01    | +-1      | Slows the spin of balls; negative speeds it up |
 | `aerodynamics`                     | false   |          | Uses the prop's own drag shape |
 | `currentx`, `currenty`, `currentz` | 0       | +-1000   | Flow; a player drifts at this many units per second, props go faster |
 

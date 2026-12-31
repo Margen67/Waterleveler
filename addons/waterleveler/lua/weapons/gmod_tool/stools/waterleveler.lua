@@ -25,8 +25,11 @@ TOOL.ClientConVar = {
     fluid = "1",
     fluid_density = "1000", -- kg/m³: the liquid's (reset when the liquid changes)
     fluid_damping = "0.01",
+    fluid_friction = "0.05",
     fluid_torque = "0.01",
     fluid_viscosity = "0",
+    fluid_viscosityinput = "0.1",
+    fluid_balldamping = "0.01",
     fluid_aero = "0",
     fluid_current_x = "0",
     fluid_current_y = "0",
@@ -70,8 +73,11 @@ if CLIENT then
         fluid = {0, 1},
         fluid_density = fluidLimits.density,
         fluid_damping = fluidLimits.damping,
+        fluid_friction = fluidLimits.friction,
         fluid_torque = fluidLimits.torque,
         fluid_viscosity = fluidLimits.viscosity,
+        fluid_viscosityinput = fluidLimits.viscosityinput,
+        fluid_balldamping = fluidLimits.balldamping,
         fluid_aero = {0, 1},
         fluid_current_x = fluidLimits.currentx,
         fluid_current_y = fluidLimits.currenty,
@@ -218,8 +224,11 @@ local function create(tool, trace, parent)
         fluidOptions = WLWater.CleanFluid({
             density = tool:GetClientInfo("fluid_density"), -- "" (the liquid's) from an older client
             damping = tool:GetClientNumber("fluid_damping", 0.01),
+            friction = tool:GetClientNumber("fluid_friction", 0.05),
             torque = tool:GetClientNumber("fluid_torque", 0.01),
             viscosity = tool:GetClientNumber("fluid_viscosity"),
+            viscosityinput = tool:GetClientNumber("fluid_viscosityinput", 0.1),
+            balldamping = tool:GetClientNumber("fluid_balldamping", 0.01),
             aerodynamics = tool:GetClientNumber("fluid_aero") ~= 0,
             currentx = tool:GetClientNumber("fluid_current_x"),
             currenty = tool:GetClientNumber("fluid_current_y"),
@@ -451,8 +460,12 @@ if CLIENT then
 
         fluidSlider("Density (kg/m³)", "density", fluidLimits.density, 1);
         fluidSlider("Damping (drag)", "damping", fluidLimits.damping, 3);
+        fluidSlider("Friction (skin drag)", "friction", fluidLimits.friction, 3);
         fluidSlider("Torque factor", "torque", fluidLimits.torque, 3);
         fluidSlider("Viscosity factor", "viscosity", fluidLimits.viscosity, 3);
+        fluidSlider("Viscosity input", "viscosityinput", fluidLimits.viscosityinput, 3);
+        showWhen(panel:ControlHelp("Water that props drag along. An input below 0 needs a viscosity factor at least as large."), buoyant);
+        fluidSlider("Ball spin damping", "balldamping", fluidLimits.balldamping, 3);
         showWhen(panel:CheckBox("Aerodynamic drag", "waterleveler_fluid_aero"), buoyant);
         fluidSlider("Current (X)", "current_x", fluidLimits.currentx, 0);
         fluidSlider("Current (Y)", "current_y", fluidLimits.currenty, 0);

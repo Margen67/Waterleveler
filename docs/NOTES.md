@@ -106,30 +106,88 @@ Limits (read these):
 
 ### Fluid settings
 
-`density` (kg/m³), `damping`, `torque`, `viscosity`, `aerodynamics` and `currentx`/`y`/`z` belong to
-one fluid: they are written into the values its own vphysics controller and buoyancy solver use, so
-two volumes with different settings do not touch each other, and no shared physics material is
-changed. The offsets are read from vphysics' code when the first fluid is made. The defaults are
-what a map's water has: density 1000 (slime 2000), damping 0.01, torque 0.01 (what vphysics itself
-starts with), viscosity 0, aerodynamics off.
+`density` (kg/m³), `damping`, `friction`, `torque`, `viscosity`, `viscosityinput`, `balldamping`,
+`aerodynamics` and `currentx`/`y`/`z` belong to one fluid: they are written into the values its own
+vphysics controller and buoyancy solver use, so two volumes with different settings do not touch each
+other, and no shared physics material is changed. The offsets are read from vphysics' code when a
+fluid is made. The defaults are what a map's water has: density 1000 (slime 2000), and the rest as in
+the table below.
 
-What each did to the same wooden crate in one second (spun and pushed under water, dev branch):
+What each did to the same wooden crate (density 700) in one second, spun and pushed under water. Live
+on the dev branch; Linux and Windows gave the same numbers:
 
-| Setting | Slid (units) | Spin left (degrees/s) |
+| Setting | Moved (units) | Spin left (degrees/s) |
 |---|---|---|
-| defaults | 86.2 | 87.4 |
-| damping 1 | 55.3 | 11.2 |
-| torque 10 | 85.9 | 121.7 |
-| viscosity 10 | 85.9 | 86.0 |
-| aerodynamics | 90.5 | 128.3 |
+| defaults | 89.8 | 88.9 |
+| damping -0.05 | 93.4 | 105 |
+| friction 0 / 1 / -0.05 | 98.6 / 40.6 / 110.5 | 131 / 9.4 / 211 |
+| torque -10 / 10 | 89.9 / 89.5 | 65 / 121 |
+| viscosity -0.1 / 10 | 89.8 / 89.5 | 88.9 / 87.7 |
+| viscosity input 10 | 97.4 | 114.7 |
+| viscosity input -5, viscosity 5 | 56.6 | 80.7 |
 
-Density: at 1000 the crate's middle rests 22.6 units under the surface, at 1600 3.3 above it, at 500 it
-sinks.
+Ball spin damping only acts on real spheres (`sent_ball`): 0, 0.01, 1 and -0.1 left a spin of 271, 214,
+0 and 2696. Density: at 1000 the crate's middle rests 22.6 units under the surface, at 1600 about 1 to 3
+above it, at 500 it sinks. Density 0 is a volume without physics for props: no buoyancy, drag or current.
 
-Limits (`WLWater.FluidLimits`; the server clamps what it receives, and refuses a density that is no
-number): density 1 to 3000, damping ±10, torque and viscosity 0 to 10, currents ±1000 on each axis.
-vphysics becomes unstable when a fluid is 25 to 50 times as dense as an object, and its lightest
-material is 150 kg/m³, so 3000 is at most 20 times.
+#### The template
+
+`IVP_Template_Buoyancy`, 0x4C bytes at `CBuoyancyAttacher`+0x30 (the attacher is at the controller's
++8). Read from the code of the symbolized Linux build and checked by running the real libraries of all
+four builds (Linux and Windows, dev and x86-64), which have the same layout and defaults.
+
+| Offset | Field | Default | What it does |
+|---|---|---|---|
+| `0x00` | aerodynamics (32-bit bool) | 0 | Drag along a face's normal instead of against the motion |
+| `0x04` | density, kg/m³ | the material's | Rewritten for each object: density × its buoyancy ratio. The fluid's own is at attacher+0x90 |
+| `0x08` | damping | 0.01 | Pressure drag on faces that meet the flow; × density, quadratic in speed |
+| `0x0C` | friction | 0.05 | Drag along the whole wet surface; × density, quadratic, independent of damping |
+| `0x10` | torque | 0.01 | Scales the turning force of the drag |
+| `0x14` | epsilon | 1e-10 | A tolerance (smallest area, volume, speed²). Not a setting: 0.1 already distorts |
+| `0x18` | ball rotation damping | 0.01 | Slows the spin of real spheres, whatever the density; unstable from about 5 |
+| `0x1C` | viscosity | 0 | How fast, per second, the water an object drags along stops |
+| `0x20` | viscosity input | 0.1 | How fast, per second, that water takes on the object's motion |
+| `0x24` to `0x48` | extrapolation settings | 0; ints 10, 15, 1, 1; floats 1, 1, 1, 0.01; int 1 | Dead: only functions that nothing calls read them |
+
+- The dead ones: NaN, -1, the largest float and 0 in each left a box and a ball bit-identical on all four
+  builds. Their names are only partly known (`0x30` picks a mode, `0x34` a flag, `0x48` steps ahead).
+- `damping`, `friction` and `torque` depend on the density; the other three do not.
+
+#### Limits
+
+`WLWater.FluidLimits` and `FluidSettings::check`. The server clamps what it receives, and refuses a
+density out of range, or a viscosity input below 0 without a viscosity at least as large.
+
+| Setting | Limits | Why |
+|---|---|---|
+| density | 0 to 3000 | Unstable when a fluid is 25 to 50 times as dense as an object; the lightest material is 150 |
+| damping, friction, torque | ±10 | Always finite, singly and together. Negative damping or friction speeds props up to the engine's caps, and so can 5 or more on thin, light props; they can then leave through walls |
+| viscosity | -0.1 to 10 | Below 0 the dragged water grows exponentially |
+| viscosity input | ±10 | Below 0 it needs a viscosity at least as large, or it grows the same way |
+| ball spin damping | ±1 | Below 0 it spins balls up |
+| currents | ±1000 | |
+
+How long negative viscosity lasts, in the real Linux library without a game (an overflow becomes NaN, and
+NaN can crash the server):
+
+| Viscosity | Input | Result |
+|---|---|---|
+| -10, -1 | 0.1 | Overflow after about 4 s, 30 to 66 s |
+| -0.3 | 0.1 | Overflow after about 110 s |
+| -0.2 | 0.1 | In 10 minutes 6 of 60 runs crashed and 5 gave NaN |
+| -0.1 | 0.1 and 10 | 80 of 80 fine for an hour, always awake |
+| 0 | -0.5, -0.02 | 11 of 60 crashed, 1 of 60 crashed |
+| at least the input's size | below 0 | 180 of 180 fine for 10 minutes, 80 of 80 for an hour |
+
+This is evidence, not proof: below 0 the growth never stops while a prop stays awake, it only takes much
+longer than an hour. One run gave NaN from a fault of vphysics' own, a near-zero division
+in `IVP_Contact_Point::friction_force_local_constraint_2d`, which has nothing to do with fluids.
+
+**Negative density** cannot be set. The solver returns before doing anything when the density is not above
+0 (`comiss xmm0, [density]; jae` in `compute_forces`), so it would be the same as 0. With that jump
+removed in a test process, -1 to -3000 pushed objects down and stayed finite for 60 seconds. Damping and
+friction then change sign too: positive ones add energy. It would need a patch to code all fluids share,
+found for Linux dev and both Windows branches, not yet for Linux x86-64.
 
 vphysics takes a current as metres per second (39 units), not units: a current of 40 moved a prop 823
 units in 1.5 seconds, and a player 60. That is how it always was for props here, and it was left alone.
@@ -325,15 +383,45 @@ underwater fleck patch (`waterleveler_underwater_flecks`) stays.
 
 ## Collision brushes
 
-Time to add and remove volumes, on `gm_construct` (5002 leaves), before and after the rebuild was
-made to write out only the leaves that change and to keep a hull's brush sides:
+Time to add and remove volumes, on `gm_construct` (5002 leaves). First: before the rebuild wrote out only
+the leaves that change and kept a hull's sides. Second: before boxes were made into sides directly.
 
-| Volumes | Before | After |
+| Volumes | First | Second | Now |
+|---|---|---|---|
+| 1 box | 0.15 ms | 0.009 ms | 0.008 ms |
+| 32 boxes | 0.31 ms | 0.040 ms | 0.012 ms |
+| 256 boxes | 1.4 ms | 0.28 ms | 0.038 ms |
+| 256 boxes, one of them moving | | 0.28 ms | 0.041 ms |
+| 32 boxes, all moving and turned | | 0.094 ms | 0.090 ms |
+| 32 hulls of 64 points | 21 ms | 0.063 ms | 0.031 ms |
+| the same, one of them moving | | 0.36 ms | 0.30 ms |
+
+Making a hull from points, once per volume (the new code gave the same planes, faces and sides as the old
+for 4000 random sets of points):
+
+| Points | Before | Now |
 |---|---|---|
-| 1 box | 0.15 ms | 0.008 ms |
-| 32 boxes | 0.31 ms | 0.04 ms |
-| 256 boxes | 1.4 ms | 0.24 ms |
-| 32 hulls of 64 points | 21 ms | 0.06 ms (8 ms the first time) |
+| 8 | 0.004 ms | 0.004 ms |
+| 32 | 0.29 ms | 0.17 ms |
+| 64 | 3.1 ms | 1.2 ms |
+| 128 | 24 ms | 6.7 ms |
+
+Attaching and removing a fluid, live: 2.7 to 0.68 µs on Linux and 7.0 to 0.82 µs on Windows, since the
+function that lists the physics environments is looked up once; the environments themselves are always
+asked for. With 600 more props it is 0.1 µs slower.
+
+Measured and left alone:
+
+- Reading the density getter and template layout again for each fluid: part of those 0.7 µs.
+- Finding a player's current in one pass instead of one per height: 0.27 instead of 0.84 µs for a miss
+  among 256 volumes, but 1.84 instead of 0.65 where they overlap. With 4 volumes it is 0.015 µs.
+- An index for currents: at most 0.84 µs per move, and nothing when no volume has a current.
+- Moving a volume: 0.45 µs for a box. Volumes whose parent stands still are already skipped in Lua.
+  Shifting a hull's sides when it only moves would save up to 0.26 ms per tick for a 64-point hull,
+  and nothing when it turns.
+
+There are no older benchmark notes in the repository. The commits before the volumes were engine brushes
+sped up trace hooks that no longer exist; `f03b53a` (signature scans 15 to 25 times faster) still holds.
 
 - `brush_sides` (`shared/brush.rs`) gives a hull's planes with the bevels box traces need;
   `add_brushes` (`shared/collision.rs`) puts brushes in and takes them out. The data is found

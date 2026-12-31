@@ -63,13 +63,17 @@ function WLWater.DefaultMaterial(liquid)
 end
 
 --- The limits of the fluid options (`waterleveler.AttachFluid`). Density is in kg/m³: with more
---- than 3000, vphysics throws the lightest props (150 kg/m³) out of the fluid. Torque and
---- viscosity below 0 only add energy. The current is per axis.
+--- than 3000, vphysics throws the lightest props (150 kg/m³) out of the fluid, and below 0 it
+--- ignores the fluid. With less viscosity than this its numbers overflow in time, which crashes the
+--- game. The current is per axis.
 WLWater.FluidLimits = {
-    density = {1, 3000},
+    density = {0, 3000},
     damping = {-10, 10},
-    torque = {0, 10},
-    viscosity = {0, 10},
+    friction = {-10, 10},
+    torque = {-10, 10},
+    viscosity = {-0.1, 10},
+    viscosityinput = {-10, 10},
+    balldamping = {-1, 1},
     currentx = {-1000, 1000},
     currenty = {-1000, 1000},
     currentz = {-1000, 1000},

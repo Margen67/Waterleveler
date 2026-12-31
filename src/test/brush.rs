@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Margen67
 #![allow(clippy::suboptimal_flops)]
 use super::*;
-use crate::shared::brush::{brush_sides, BrushSide};
+use crate::shared::brush::{box_sides, brush_sides, BrushSide};
 
 fn hull(points: &[[f32; 3]]) -> Hull {
     Hull::from_points(points).unwrap().0
@@ -117,4 +117,16 @@ fn a_brush_matches_the_hull_for_boxes_of_any_size() {
             }
         }
     }
+}
+
+#[test]
+fn a_box_has_the_sides_of_its_hull() {
+    for (lo, hi) in [
+        ([0.0; 3], [8.0, 16.0, 32.0]),
+        ([-5.5; 3], [-1.0, 0.0, 2.25]),
+    ] {
+        let hull = Hull::from_box(lo, hi).unwrap();
+        assert_eq!(box_sides(lo, hi).unwrap()[..], brush_sides(&hull));
+    }
+    assert!(box_sides([0.0; 3], [8.0, 0.0, 8.0]).is_none());
 }

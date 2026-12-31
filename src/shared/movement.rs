@@ -210,12 +210,15 @@ pub(crate) unsafe extern "C" fn hook_water_move(this: *mut u8) {
     unsafe {
         let original: unsafe extern "C" fn(*mut u8) =
             std::mem::transmute(WATER_MOVE.load(Ordering::Relaxed));
+        if !ANY_CURRENT.load(Ordering::Relaxed) {
+            return original(this);
+        }
         let field = |at: usize| this.add(at).cast::<*mut u8>().read();
         let (player, mv) = (field(PLAYER), field(MOVE));
-        let current = if ANY_CURRENT.load(Ordering::Relaxed) && !player.is_null() && !mv.is_null() {
-            current_at(mv.add(ORIGIN).cast::<[f32; 3]>().read_unaligned())
-        } else {
+        let current = if player.is_null() || mv.is_null() {
             None
+        } else {
+            current_at(mv.add(ORIGIN).cast::<[f32; 3]>().read_unaligned())
         };
         let Some(current) = current else {
             return original(this);

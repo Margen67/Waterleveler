@@ -2,9 +2,9 @@
 // Copyright (C) 2026 Margen67
 // Adds a brush to the engine's loaded collision BSP (the layout is in docs/NOTES.md).
 
-use super::{Contents, Hull};
+use super::{brush::BrushSide, Volume};
 use std::borrow::Cow;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{hash_map::Entry, BTreeMap, HashMap};
 
 /// How much of `IEngineTrace::GetPointContents` and `CM_PointContents` is read.
 pub(crate) const POINT_CONTENTS_LEN: usize = 0x60;
@@ -306,15 +306,15 @@ fn lay_out(
         let Ok(count) = u16::try_from(run.len()) else {
             return Ok(None);
         };
-        let first = if let Some(&first) = runs.get(&run) {
-            first
-        } else {
-            let Ok(first) = u16::try_from(list.len()) else {
-                return Ok(None);
-            };
-            list.extend_from_slice(&run);
-            runs.insert(run, first);
-            first
+        let first = match runs.entry(run) {
+            Entry::Occupied(known) => *known.get(),
+            Entry::Vacant(new) => {
+                let Ok(first) = u16::try_from(list.len()) else {
+                    return Ok(None);
+                };
+                list.extend_from_slice(new.key());
+                *new.insert(first)
+            }
         };
         places.push((index, first, count));
     }
@@ -345,29 +345,25 @@ fn fit(
     Ok((fitting, laid))
 }
 
-/// Adds each hull to the world as a brush of its contents. Leaf contents are left alone: point
+/// Adds each volume to the world as a brush of its contents. Leaf contents are left alone: point
 /// queries start from them, so setting water there would fill the whole leaf.
 ///
 /// # Safety
 /// `data` must be the engine's loaded collision data, and nothing else may be changing it.
 pub(crate) unsafe fn add_brushes(
     data: *mut CollisionData,
-    wanted: &[(&Hull, Contents)],
+    wanted: &[Volume],
 ) -> Result<AddedBrushes, &'static str> {
     let d = unsafe { &*data };
     // The new brushes of each leaf that gets any.
     let mut in_leaf = BTreeMap::<usize, Vec<u16>>::new();
-    let mut shapes = Vec::with_capacity(wanted.len());
+    let mut shapes = Vec::<(Cow<'_, [BrushSide]>, i32)>::with_capacity(wanted.len());
     let first_brush = d.brushes.count as usize;
-    for &(hull, contents) in wanted {
-        let (mut lo, mut hi) = ([f32::INFINITY; 3], [f32::NEG_INFINITY; 3]);
-        for corner in hull.faces.iter().flatten() {
-            for k in 0..3 {
-                lo[k] = lo[k].min(corner[k]);
-                hi[k] = hi[k].max(corner[k]);
-            }
-        }
-        let touched = unsafe { leafs_in(d, lo, hi) }?;
+    for volume in wanted {
+        let Some(sides) = volume.sides() else {
+            continue;
+        };
+        let touched = unsafe { leafs_in(d, volume.min, volume.max) }?;
         if touched.is_empty() {
             continue;
         }
@@ -376,7 +372,7 @@ pub(crate) unsafe fn add_brushes(
         for leaf in touched {
             in_leaf.entry(leaf).or_default().push(brush);
         }
-        shapes.push((hull.sides(), contents));
+        shapes.push((sides, volume.contents.bits()));
     }
 
     let old_leafs = unsafe { d.leafs.as_slice() };
@@ -388,7 +384,7 @@ pub(crate) unsafe fn add_brushes(
 
     let mut planes: Vec<Plane> = shapes
         .iter()
-        .flat_map(|&(shape, _)| shape)
+        .flat_map(|(shape, _)| shape.iter())
         .map(|side| {
             let [x, y, z, dist] = side.plane;
             let normal = [x, y, z];
@@ -404,13 +400,13 @@ pub(crate) unsafe fn add_brushes(
     let mut sides = unsafe { d.sides.as_slice() }.to_vec();
     let mut brushes = unsafe { d.brushes.as_slice() }.to_vec();
     let mut plane = 0;
-    for &(shape, contents) in &shapes {
+    for (shape, contents) in &shapes {
         brushes.push(Brush {
-            contents: contents.bits(),
+            contents: *contents,
             sides: shape.len() as i32,
             first_side: sides.len() as i32,
         });
-        for side in shape {
+        for side in &**shape {
             sides.push(Side {
                 // SAFETY: `planes` has one plane for each side of each shape, in order.
                 plane: unsafe { first_plane.add(plane) },

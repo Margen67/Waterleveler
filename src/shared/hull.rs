@@ -37,6 +37,11 @@ pub(crate) struct Hull {
     sides: OnceLock<Vec<BrushSide>>,
 }
 
+/// Whether the box from `lo` to `hi` has a volume.
+pub(crate) fn has_volume(lo: [f32; 3], hi: [f32; 3]) -> bool {
+    (0..3).all(|k| f64::from(hi[k]) - f64::from(lo[k]) > ON_PLANE)
+}
+
 fn sub(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
     [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
 }
@@ -263,6 +268,9 @@ impl Hull {
             return Err("hull points must be finite");
         }
         let pts: Vec<[f64; 3]> = points.iter().map(|p| p.map(f64::from)).collect();
+        // The points in the order they are tried against a plane. One that ruled a plane out moves
+        // forward, as it is likely to rule out the next one too.
+        let mut tried = pts.clone();
         let mut planes: Vec<([f64; 3], f64)> = Vec::new();
         for i in 0..pts.len() {
             for j in i + 1..pts.len() {
@@ -276,15 +284,14 @@ impl Hull {
                     let unit = cross.map(|c| c / len);
                     let offset = dot(unit, pts[i]);
                     let (mut above, mut below) = (false, false);
-                    for point in &pts {
+                    let beyond = tried.iter().position(|point| {
                         let side = dot(unit, *point) - offset;
                         above |= side > ON_PLANE;
                         below |= side < -ON_PLANE;
-                        if above && below {
-                            break;
-                        }
-                    }
-                    if above && below {
+                        above && below
+                    });
+                    if let Some(at) = beyond {
+                        tried.swap(at, at / 2);
                         continue; // points on both sides: not a face
                     }
                     if !above && !below {
@@ -342,7 +349,7 @@ impl Hull {
 
     /// The box from `lo` to `hi` as a hull; `None` if it has no volume.
     pub(crate) fn from_box(lo: [f32; 3], hi: [f32; 3]) -> Option<Self> {
-        if !(0..3).all(|k| f64::from(hi[k]) - f64::from(lo[k]) > ON_PLANE) {
+        if !has_volume(lo, hi) {
             return None;
         }
         let (mut planes, mut faces) = (Vec::with_capacity(6), Vec::with_capacity(6));

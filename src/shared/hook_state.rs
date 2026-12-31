@@ -136,31 +136,33 @@ pub(crate) unsafe fn fluid_attach(
     }
 }
 
-pub(crate) unsafe fn fluid_detach(id: u32) -> bool {
+/// Takes a fluid out of the list with `take`, then destroys it: the engine may call back into
+/// this module meanwhile, so the list is not locked by then.
+unsafe fn detach(take: impl FnOnce(&mut Vec<Fluid>) -> Option<Fluid>) -> bool {
     unsafe {
-        let taken = {
-            let mut list = FLUIDS.lock_unpoisoned();
-            list.iter().position(|f| f.id == id).map(|i| list.remove(i))
-        };
-        let Some(fluid) = taken else {
-            return false;
-        };
+        let taken = take(&mut FLUIDS.lock_unpoisoned());
         // An environment takes its fluids with it: after a map change there is nothing left.
-        if !environment_exists(fluid.env as *mut _) {
+        let Some(fluid) = taken.filter(|f| environment_exists(f.env as *mut _)) else {
             return false;
-        }
+        };
         destroy_fluid(fluid.env as *mut _, fluid.controller as *mut _);
         fluid_died(fluid.controller, fluid.contents);
         true
     }
 }
 
-pub(crate) unsafe fn fluid_detach_all() {
+pub(crate) unsafe fn fluid_detach(id: u32) -> bool {
     unsafe {
-        let ids: Vec<u32> = FLUIDS.lock_unpoisoned().iter().map(|f| f.id).collect();
-        for id in ids {
-            fluid_detach(id);
-        }
+        detach(|list| {
+            let at = list.iter().position(|f| f.id == id)?;
+            Some(list.swap_remove(at))
+        })
+    }
+}
+
+pub(crate) unsafe fn fluid_detach_all() {
+    for _ in 0..fluid_count() {
+        unsafe { detach(Vec::pop) };
     }
 }
 

@@ -135,7 +135,8 @@ pub(crate) unsafe fn l_hook_hits(l: State) -> i32 {
 /// The plane is in world space with the normal pointing out of the fluid;
 /// for a water volume that is (0, 0, 1) and the world Z of its top face.
 /// `options` is an optional table (it may also be the 6th argument): density (kg/m³), damping,
-/// torque, viscosity, aerodynamics (boolean), contents ("water"/"slime"), currentx, currenty, currentz.
+/// friction, torque, viscosity, viscosityinput, balldamping, aerodynamics (boolean), contents
+/// ("water"/"slime"), currentx, currenty, currentz.
 /// Without a density it is the liquid's: 1000 for water, 2000 for slime.
 /// Defaults are those of a map's water brush (see `FluidSettings`).
 #[gmod::lua_function]
@@ -192,8 +193,11 @@ unsafe fn attach_fluid(l: State) -> i32 {
                 l.set_top(-2);
             };
             num(c"damping", &mut fluid.damping);
+            num(c"friction", &mut fluid.friction);
             num(c"torque", &mut fluid.torque);
             num(c"viscosity", &mut fluid.viscosity);
+            num(c"viscosityinput", &mut fluid.viscosity_input);
+            num(c"balldamping", &mut fluid.ball_damping);
             num(c"currentx", &mut fluid.current[0]);
             num(c"currenty", &mut fluid.current[1]);
             num(c"currentz", &mut fluid.current[2]);
@@ -212,22 +216,10 @@ unsafe fn attach_fluid(l: State) -> i32 {
             }
             num(c"density", &mut fluid.density);
         }
-        // Not a number fails this too.
-        if !DENSITIES.contains(&fluid.density) {
-            return fail(l, "density must be from 1 to 3000 kg/m\u{b3}");
-        }
-        // A negative one adds energy without limit.
-        if fluid.viscosity < 0.0 {
-            return fail(l, "viscosity must not be negative");
-        }
-        let finite = fluid.damping.is_finite()
-            && fluid.torque.is_finite()
-            && fluid.viscosity.is_finite()
-            && fluid.current.iter().all(|c| c.is_finite());
-        if !finite {
-            return fail(l, "fluid settings must be finite numbers");
-        }
-        match hook_state::fluid_attach(obj as usize, v, &fluid) {
+        match fluid
+            .check()
+            .and_then(|()| hook_state::fluid_attach(obj as usize, v, &fluid))
+        {
             Ok(id) => {
                 l.push_number(f64::from(id));
                 1

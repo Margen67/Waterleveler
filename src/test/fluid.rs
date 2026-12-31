@@ -152,10 +152,22 @@ pub(crate) unsafe extern "win64" fn fake_set_flags(_: *mut c_void, f: u16) {
 pub(crate) fn fluid_defaults_match_a_map_water_brush() {
     let d = FluidSettings::default();
     assert_eq!(
-        (d.torque, d.viscosity, d.aerodynamics, d.current),
-        (0.01, 0.0, false, [0.0; 3])
+        (d.density, d.damping, d.aerodynamics, d.current),
+        (1000.0, 0.01, false, [0.0; 3])
     );
-    assert_eq!((d.density, d.damping), (1000.0, 0.01));
+    // The rest is what vphysics itself starts with.
+    let fresh = FluidTemplate::fresh(1000.0, 0.01);
+    assert_eq!(
+        [d.friction, d.torque, d.viscosity, d.viscosity_input],
+        [
+            fresh.friction,
+            fresh.torque,
+            fresh.viscosity,
+            fresh.viscosity_input
+        ]
+    );
+    assert_eq!(d.ball_damping, fresh.ball_damping);
+    assert_eq!(d.check(), Ok(()));
     assert_eq!(d.contents, Contents::WATER);
 }
 
@@ -243,8 +255,11 @@ pub(crate) fn a_new_fluid_gets_its_own_settings() {
         let settings = |density: f32| FluidSettings {
             density,
             damping: 0.25,
-            torque: 2.0,
+            friction: -0.5,
+            torque: -2.0,
             viscosity: 3.0,
+            viscosity_input: -1.0,
+            ball_damping: -0.25,
             aerodynamics: true,
             ..FluidSettings::default()
         };
@@ -260,8 +275,12 @@ pub(crate) fn a_new_fluid_gets_its_own_settings() {
             let t = attacher.template;
             assert_eq!((attacher.density, t.density), (density, density));
             assert_eq!(
-                (t.damping, t.torque, t.viscosity, t.aerodynamics),
-                (0.25, 2.0, 3.0, 1)
+                (t.damping, t.friction, t.torque, t.aerodynamics),
+                (0.25, -0.5, -2.0, 1)
+            );
+            assert_eq!(
+                (t.viscosity, t.viscosity_input, t.ball_damping, t.epsilon),
+                (3.0, -1.0, -0.25, 1e-10)
             );
             assert_eq!(attacher.unrelated, [0.0; 6]);
             assert_eq!(attacher.more, [700.0; 3]);
@@ -279,11 +298,50 @@ pub(crate) fn a_new_fluid_gets_its_own_settings() {
 }
 
 #[test]
-pub(crate) fn densities_are_bounded() {
-    for bad in [0.0, -1.0, 3000.1, f32::NAN, f32::INFINITY] {
-        assert!(!DENSITIES.contains(&bad), "{bad}");
-    }
-    assert!([1.0, WATER_DENSITY, SLIME_DENSITY, 3000.0]
-        .iter()
-        .all(|d| DENSITIES.contains(d)));
+pub(crate) fn settings_that_break_vphysics_are_refused() {
+    let d = FluidSettings::default();
+    let density = |density| FluidSettings { density, ..d }.check().is_ok();
+    assert!([0.0, 0.5, 1.0, WATER_DENSITY, SLIME_DENSITY, 3000.0]
+        .into_iter()
+        .all(density));
+    assert!(![-1.0, 3000.1, f32::NAN, f32::INFINITY]
+        .into_iter()
+        .any(density));
+    let viscous = |(viscosity, viscosity_input)| {
+        FluidSettings {
+            viscosity,
+            viscosity_input,
+            ..d
+        }
+        .check()
+        .is_ok()
+    };
+    assert!([(-0.1, 10.0), (0.0, 0.0), (0.5, -0.5), (10.0, -10.0)]
+        .into_iter()
+        .all(viscous));
+    assert!(![
+        (-0.11, 0.1),
+        (10.1, 0.1),
+        (0.0, -0.01),
+        (0.5, -0.6),
+        (0.0, 10.1),
+        (f32::NAN, 0.1),
+        (0.0, f32::NAN),
+    ]
+    .into_iter()
+    .any(viscous));
+    // The others may be negative, and only have to be numbers.
+    let rest = |n| {
+        FluidSettings {
+            damping: n,
+            friction: n,
+            torque: n,
+            ball_damping: n,
+            current: [n; 3],
+            ..d
+        }
+        .check()
+        .is_ok()
+    };
+    assert!(rest(-10.0) && rest(10.0) && !rest(f32::NAN) && !rest(f32::NEG_INFINITY));
 }

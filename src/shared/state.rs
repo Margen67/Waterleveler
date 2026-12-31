@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 Margen67
 
+use crate::shared::brush::{box_sides, BrushSide};
 use crate::{Hull, LockExt};
+use std::borrow::Cow;
 use std::ffi::c_int;
 use std::sync::{Arc, Mutex};
 
@@ -50,6 +52,14 @@ impl Volume {
     pub(crate) fn contains_point(&self, p: [f32; 3]) -> bool {
         (0..3).all(|i| p[i] >= self.min[i] && p[i] <= self.max[i])
             && self.hull.as_deref().is_none_or(|h| h.contains_point(p))
+    }
+
+    /// The sides of the volume's collision brush; `None` for a box without a volume.
+    pub(crate) fn sides(&self) -> Option<Cow<'_, [BrushSide]>> {
+        self.hull.as_deref().map_or_else(
+            || box_sides(self.min, self.max).map(|sides| Cow::Owned(sides.into())),
+            |hull| Some(Cow::Borrowed(hull.sides())),
+        )
     }
 
     /// Puts the volume where `m` (a rotation and translation, see `Hull::transformed`) takes

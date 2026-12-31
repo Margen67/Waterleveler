@@ -60,11 +60,8 @@ const fn empty() -> CollisionData {
     unsafe { std::mem::zeroed() }
 }
 
-fn water_box(lo: [f32; 3], hi: [f32; 3]) -> Hull {
-    let points: Vec<[f32; 3]> = (0..8u8)
-        .map(|i| [0, 1, 2].map(|k| if (i >> k) & 1 == 0 { lo[k] } else { hi[k] }))
-        .collect();
-    Hull::from_points(&points).unwrap().0
+const fn water_box(min: [f32; 3], max: [f32; 3]) -> Volume {
+    water(1, min, max)
 }
 
 fn lists(data: &CollisionData) -> Vec<Vec<u16>> {
@@ -92,8 +89,8 @@ fn a_brush_goes_in_the_leaves_it_touches_and_comes_out_again() {
         (-32.0, [vec![], vec![0, 1], vec![1]]),
         (8.0, [vec![], vec![0, 1], vec![]]),
     ] {
-        let hull = water_box([lo_x, -32.0, 0.0], [32.0, 32.0, 64.0]);
-        let added = unsafe { add_brushes(&raw mut data, &[(&hull, Contents::WATER)]) }.unwrap();
+        let water = [water_box([lo_x, -32.0, 0.0], [32.0, 32.0, 64.0])];
+        let added = unsafe { add_brushes(&raw mut data, &water) }.unwrap();
         assert_eq!(lists(&data), expected);
         assert_eq!(added.count(), 1);
         assert_eq!((data.brushes.count, data.sides.count), (2, 7));
@@ -118,9 +115,12 @@ fn several_brushes_go_in_together_and_one_outside_the_map_is_left_out() {
         add_brushes(
             &raw mut data,
             &[
-                (&front, Contents::WATER),
-                (&outside, Contents::WATER),
-                (&above, Contents::SLIME),
+                front,
+                outside,
+                Volume {
+                    contents: Contents::SLIME,
+                    ..above
+                },
             ],
         )
     }
@@ -144,8 +144,9 @@ fn leaves_with_the_same_brushes_share_them() {
     fill(&mut data);
     data.leafs = array(vec![leaf(1, 0, 0), leaf(0, 0, 1), leaf(0, 1, 1)]);
     data.leaf_brushes = array(vec![0, 0]);
-    let across = water_box([-32.0, -32.0, 0.0], [32.0, 32.0, 64.0]);
-    let added = unsafe { add_brushes(&raw mut data, &[(&across, Contents::WATER)]) }.unwrap();
+    let mut across = water_box([-32.0, -32.0, 0.0], [32.0, 32.0, 64.0]);
+    across.hull = Hull::from_box(across.min, across.max).map(Arc::new);
+    let added = unsafe { add_brushes(&raw mut data, &[across]) }.unwrap();
     assert_eq!(lists(&data), [vec![], vec![0, 1], vec![0, 1]]);
     assert_eq!(
         data.leaf_brushes.count,
@@ -167,11 +168,7 @@ fn brushes_that_do_not_fit_are_left_out() {
     let front = water_box([8.0, -32.0, 0.0], [32.0, 32.0, 64.0]);
     let back = water_box([-32.0, -32.0, 0.0], [-8.0, 32.0, 64.0]);
     // The third brush makes leaf 1's run so long that leaf 2's would start past the last index.
-    let wanted = [
-        (&front, Contents::WATER),
-        (&back, Contents::WATER),
-        (&front, Contents::WATER),
-    ];
+    let wanted = [front.clone(), back, front];
     let added = unsafe { add_brushes(&raw mut data, &wanted) }.unwrap();
     assert_eq!(added.count(), 2);
     assert_eq!(lists(&data)[2], [2]);
@@ -188,8 +185,8 @@ fn brushes_that_do_not_fit_are_left_out() {
 fn a_brush_is_not_removed_from_another_map() {
     let mut data = empty();
     fill(&mut data);
-    let hull = water_box([8.0, 0.0, 0.0], [32.0, 32.0, 64.0]);
-    let added = unsafe { add_brushes(&raw mut data, &[(&hull, Contents::WATER)]) }.unwrap();
+    let water = [water_box([8.0, 0.0, 0.0], [32.0, 32.0, 64.0])];
+    let added = unsafe { add_brushes(&raw mut data, &water) }.unwrap();
     fill(&mut data);
     let brushes = data.brushes.data;
     assert!(!unsafe { added.remove() });
@@ -222,8 +219,8 @@ fn the_engine_finds_an_added_brush() {
         let inside = [[-16.0, 0.0, 32.0], [16.0, 0.0, 32.0], [31.0, 31.0, 63.0]];
         let outside = [[48.0, 0.0, 32.0], [-48.0, 0.0, 32.0], [16.0, 0.0, 65.0]];
 
-        let hull = water_box([-32.0, -32.0, 0.0], [32.0, 32.0, 64.0]);
-        let added = add_brushes(data, &[(&hull, Contents::WATER)]).unwrap();
+        let water = [water_box([-32.0, -32.0, 0.0], [32.0, 32.0, 64.0])];
+        let added = add_brushes(data, &water).unwrap();
         for p in inside {
             assert_eq!(ask(p), Contents::WATER.bits(), "{p:?}");
         }
@@ -284,8 +281,8 @@ fn the_linux_engines_find_an_added_brush() {
                 std::mem::transmute(at);
             let ask = |p: [f32; 3]| point_contents(&raw const p, 0);
             let (inside, outside) = ([16.0, 0.0, 32.0], [48.0, 0.0, 32.0]);
-            let hull = water_box([8.0, -32.0, 0.0], [32.0, 32.0, 64.0]);
-            let added = add_brushes(data, &[(&hull, Contents::WATER)]).unwrap();
+            let water = [water_box([8.0, -32.0, 0.0], [32.0, 32.0, 64.0])];
+            let added = add_brushes(data, &water).unwrap();
             assert_eq!(ask(inside), Contents::WATER.bits(), "{env}");
             assert_eq!(ask(outside), 0, "{env}");
             assert!(added.remove());

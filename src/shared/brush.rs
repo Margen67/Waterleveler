@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 Margen67
 // A hull as the sides of a collision brush, the way vbsp's `AddBrushBevels` builds them.
-use super::Hull;
+use super::hull::{has_volume, Hull};
 
 /// One side of a collision brush.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -10,6 +10,21 @@ pub(crate) struct BrushSide {
     pub(crate) plane: [f32; 4],
     /// Added only so box traces are right: not a face of the hull.
     pub(crate) bevel: bool,
+}
+
+/// What `brush_sides` gives for the box from `lo` to `hi`; `None` if it has no volume.
+pub(crate) fn box_sides(lo: [f32; 3], hi: [f32; 3]) -> Option<[BrushSide; 6]> {
+    has_volume(lo, hi).then(|| {
+        std::array::from_fn(|i| {
+            let (axis, sign) = (i / 2, if i % 2 == 0 { -1.0 } else { 1.0 });
+            let mut plane = [0.0, 0.0, 0.0, sign * [lo, hi][i % 2][axis]];
+            plane[axis] = sign;
+            BrushSide {
+                plane,
+                bevel: false,
+            }
+        })
+    })
 }
 
 /// The sides of the brush for `hull`. The engine traces a box by moving each plane out by how
@@ -55,6 +70,8 @@ pub(crate) fn brush_sides(hull: &Hull) -> Vec<BrushSide> {
             });
         }
     }
+    // The corner that ruled the last plane out: it often rules out the next one too.
+    let mut last = 0;
     for face in &hull.faces {
         for (a, b) in face.iter().zip(face.iter().cycle().skip(1)) {
             let edge = [0, 1, 2].map(|k| b[k] - a[k]);
@@ -79,12 +96,21 @@ pub(crate) fn brush_sides(hull: &Hull) -> Vec<BrushSide> {
                         normal[2].mul_add(p[2], normal[1].mul_add(p[1], normal[0] * p[0]))
                     };
                     let dist = along(a);
+                    // It is a side of the brush only if the whole hull is behind it.
+                    let beyond = |c: &[f32; 3]| along(c) - dist > 0.1;
+                    if beyond(&corners[last]) {
+                        continue;
+                    }
                     let known = sides.iter().any(|s| {
                         (s.plane[3] - dist).abs() < 0.01
                             && (0..3).all(|k| (s.plane[k] - normal[k]).abs() < 1e-4)
                     });
-                    // It is a side of the brush only if the whole hull is behind it.
-                    if !known && corners.iter().all(|c| along(c) - dist <= 0.1) {
+                    if known {
+                        continue;
+                    }
+                    if let Some(at) = corners.iter().position(beyond) {
+                        last = at;
+                    } else {
                         sides.push(BrushSide {
                             plane: [normal[0], normal[1], normal[2], dist],
                             bevel: true,

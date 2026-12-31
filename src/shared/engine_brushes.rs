@@ -108,30 +108,15 @@ pub(crate) fn sync(list: &VolumeList) {
         if !ENABLED.load(Ordering::Relaxed) || list.is_empty() || !map_loaded {
             return;
         }
-        // A box volume has no hull of its own.
-        let boxes: Vec<Option<Hull>> = list
-            .iter()
-            .map(|v| {
-                v.hull
-                    .is_none()
-                    .then(|| Hull::from_box(v.min, v.max))
-                    .flatten()
-            })
-            .collect();
-        let wanted: Vec<(&Hull, Contents)> = list
-            .iter()
-            .zip(&boxes)
-            .filter_map(|(v, made)| Some((v.hull.as_deref().or(made.as_ref())?, v.contents)))
-            .collect();
         let problem = &mut *PROBLEM.lock_unpoisoned();
         problem.clear();
-        match add_brushes(engine.data, &wanted) {
+        match add_brushes(engine.data, list) {
             Ok(added) => {
-                if added.count() < wanted.len() {
+                if added.count() < list.len() {
                     *problem = format!(
                         "{} of {} volumes are not in the engine (outside the map, or no room)",
-                        wanted.len() - added.count(),
-                        wanted.len()
+                        list.len() - added.count(),
+                        list.len()
                     );
                 }
                 engine.current = Some(added);

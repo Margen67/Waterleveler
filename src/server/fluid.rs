@@ -2,15 +2,22 @@
 // Copyright (C) 2026 Margen67
 
 use crate::*;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{
+    atomic::{AtomicUsize, Ordering},
+    OnceLock,
+};
 
-/// The physics environments that exist now: the server's, and in a game that also runs a client
-/// the one it predicts with.
-unsafe fn environments() -> Result<impl Iterator<Item = *mut c_void>, &'static str> {
+/// `IPhysics::GetActiveEnvironmentByIndex`, and the `IPhysics` to call it on.
+type GetEnvironment = (usize, engine_fn!((*mut c_void, c_int) -> *mut c_void));
+
+/// vphysics stays loaded and has one `IPhysics`, so this is found once. The environments come and
+/// go with the map, so they are always asked for.
+static GET_ENVIRONMENT: OnceLock<GetEnvironment> = OnceLock::new();
+
+unsafe fn find_get_environment() -> Result<GetEnvironment, &'static str> {
     unsafe {
         let physics = interface!(VPHYSICS, c"VPhysics031")?;
-        // `IPhysics::GetActiveEnvironmentByIndex`: slot 7, or 11 on the x86-64 branch, whose
-        // interfaces begin with four more functions.
+        // Slot 7, or 11 on the x86-64 branch, whose interfaces begin with four more functions.
         let get = only(
             [7, 11]
                 .map(|slot| vfn::<_, *const u8>(physics, slot))
@@ -19,11 +26,23 @@ unsafe fn environments() -> Result<impl Iterator<Item = *mut c_void>, &'static s
         )
         .map_err(|_| "the physics engine is not the expected one (different game build?)")?;
         let get: engine_fn!((*mut c_void, c_int) -> *mut c_void) = std::mem::transmute(get);
-        Ok((0..).map_while(move |i| {
-            let env = get(physics, i);
-            (!env.is_null()).then_some(env)
-        }))
+        Ok((physics as usize, get))
     }
+}
+
+/// The physics environments that exist now: the server's, and in a game that also runs a client
+/// the one it predicts with.
+unsafe fn environments() -> Result<impl Iterator<Item = *mut c_void>, &'static str> {
+    let &(physics, get) = if let Some(known) = GET_ENVIRONMENT.get() {
+        known
+    } else {
+        let found = unsafe { find_get_environment() }?;
+        GET_ENVIRONMENT.get_or_init(|| found)
+    };
+    Ok((0..).map_while(move |i| {
+        let env = unsafe { get(physics as *mut c_void, i) };
+        (!env.is_null()).then_some(env)
+    }))
 }
 
 /// The physics environment that `object` is in.
@@ -102,7 +121,8 @@ pub(crate) unsafe fn add_fluid_callback_flag(object: *mut c_void) -> u16 {
     }
 }
 
-/// What vphysics really works with: `IVP_Template_Buoyancy`, up to the part it leaves alone.
+/// What vphysics really works with: `IVP_Template_Buoyancy`, but for its last 40 bytes, the
+/// settings of an interpolation that no code uses (docs/NOTES.md has all of it).
 /// `CreateFluidController` ignores `fluidparams_t`'s torque, viscosity and aerodynamics and fills
 /// this in with constants, and takes the density from the object's surface material. The solver
 /// reads all of it again for each object in each step, and every controller has its own.
@@ -113,14 +133,19 @@ pub(crate) struct FluidTemplate {
     pub aerodynamics: u32,
     /// Written afresh for each object: the fluid's density times the object's buoyancy ratio.
     pub density: f32,
+    /// Drag on the faces that meet the flow, with the density and the square of the speed.
     pub damping: f32,
+    /// The same on every wet face, by its whole area.
     pub friction: f32,
-    /// How much of the flow along the surface turns the object.
+    /// The part of the drag's turning force that is applied.
     pub torque: f32,
+    /// Areas, volumes and squared speeds up to this count as none.
     pub epsilon: f32,
+    /// Slows the spin of objects that are true spheres; nothing else.
     pub ball_damping: f32,
-    /// How fast water that an object drags along comes to rest again, which slows the object.
+    /// How fast the fluid that an object drags along comes to rest again, per second.
     pub viscosity: f32,
+    /// How fast that fluid takes on the object's motion, per second.
     pub viscosity_input: f32,
 }
 
@@ -144,7 +169,7 @@ impl FluidTemplate {
 /// `IPhysicsFluidController::GetDensity`'s code is this long at most.
 const GET_DENSITY_LEN: usize = 32;
 
-/// Gives a new controller its density, torque, viscosity and aerodynamics. Its fields are found
+/// Gives a new controller the settings vphysics does not take from us. Its fields are found
 /// by what they hold (`FluidTemplate::fresh`), so another vphysics fails here instead of
 /// having something else overwritten.
 pub(crate) unsafe fn tune_fluid(
@@ -173,8 +198,11 @@ pub(crate) unsafe fn tune_fluid(
         template.write(FluidTemplate {
             aerodynamics: u32::from(fluid.aerodynamics),
             density: fluid.density,
+            friction: fluid.friction,
             torque: fluid.torque,
+            ball_damping: fluid.ball_damping,
             viscosity: fluid.viscosity,
+            viscosity_input: fluid.viscosity_input,
             ..fresh
         });
         Ok(())

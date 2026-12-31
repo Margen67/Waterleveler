@@ -625,8 +625,10 @@ local function prepare(opts)
     opts = opts or {};
     opts.liquid = WLWater.IsSlime(opts.liquid) and "slime" or "water";
     local limit = WLWater.FluidLimits.density;
-    local density = opts.fluidOptions and opts.fluidOptions.density;
+    local fluid = opts.fluidOptions or {};
+    local density, viscosity, input = fluid.density, fluid.viscosity, fluid.viscosityinput;
     if density ~= nil and not (isnumber(density) and density >= limit[1] and density <= limit[2]) then return nil, ("density must be a number from %d to %d"):format(limit[1], limit[2]); end
+    if isnumber(input) and input < 0 and (isnumber(viscosity) and viscosity or 0) < -input then return nil, "a viscosity input below 0 needs a viscosity at least as large"; end
     return opts;
 end
 
@@ -643,7 +645,8 @@ end
 ---   outline       false (true: the box's edges are drawn)
 ---   outlineColor  the liquid's colour, opaque (a Color)
 ---   fluidOptions  {} (the options of waterleveler.AttachFluid: density 1000, or 2000 for slime,
----                 damping 0.01, torque 0.01, viscosity 0, aerodynamics false, no current;
+---                 damping 0.01, friction 0.05, torque 0.01, viscosity 0, viscosityinput 0.1,
+---                 balldamping 0.01, aerodynamics false, no current;
 ---                 `contents` follows liquid). The current also carries players who swim.
 ---   parent        nil (an entity: the volume moves and turns with it, and goes when it does)
 --- mins and maxs may be any two opposite corners.
