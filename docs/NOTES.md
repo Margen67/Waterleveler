@@ -142,7 +142,12 @@ added box.
 Verified in a live game (Windows x64 and Linux x64, singleplayer, listen server and dedicated
 server, default, dev and x86-64 branches where each exists, `gm_construct`), with the brush
 volumes: swimming, bullet and shotgun splashes, explosion muffling, several volumes, hulls and
-groups, slime, buoyancy, smooth multiplayer, and no crash could be provoked.
+groups, slime, buoyancy, smooth multiplayer, and no crash could be provoked. Also bubble trail
+clipping in all water (the map's too) and the "Fleck particles" option.
+
+Verified on a Linux dedicated server (dev branch, 4 player slots, no players): with
+`SetMPEffects(true)` a submerged entity's bullets make bubble trails, and with it off, or from a
+dry shooter, they make none.
 
 On a dedicated server, a client that does **not** have the client module installed sees
 prediction errors and is missing the effects its own water queries make. Binary modules cannot
@@ -181,8 +186,9 @@ the game only shows in singleplayer, or never shows to the player who caused the
 - **Underwater bubbles** (`server/effects.rs`, `waterlevelercore.SetMPEffects`; nothing is
   touched until it is first turned on). The game makes them only when `maxClients == 1` and
   player 1 is at water level 3. The check is inlined twice (`FireBullets`,
-  `HandleShotImpactingWater`); both are patched to test the shooter, which a detour on
-  `FireBullets` remembers. They are temp entities sent while the player's command runs, which
+  `HandleShotImpactingWater`), except on the Linux x86-64 branch, where both call
+  `ShouldDrawUnderwaterBulletBubbles`; each copy is patched to test the shooter, which a detour
+  on `FireBullets` remembers. They are temp entities sent while the player's command runs, which
   the engine hides from that player, so `UTIL_BubbleTrail` raises `te`'s `m_nStatusPushed`
   (+0x18, `te` read from `DispatchEffect`) while sending during `FireBullets`.
 - **Your own water entry and exit, and melee splashes**
@@ -218,20 +224,15 @@ dropdown, and the liquid also picks the fluid object's physics material (`water`
 
 ## Status
 
-The hook-based volumes (up to `master`) are confirmed on Windows and Linux. On the branch
-`collision-brush` the volumes are brushes and the engine hooks for contents, traces and
-explosions are gone; the underwater fleck patch (`waterleveler_underwater_flecks`) stays.
+The volumes are brushes, and the engine hooks for contents, traces and explosions are gone; the
+underwater fleck patch (`waterleveler_underwater_flecks`) stays.
 
 ## Open work
 
-- **Multiplayer effects** (written, not tried in game): see Multiplayer effects. Try crowbar,
+- **Multiplayer effects** (not tried with players): see Multiplayer effects. Try crowbar,
   stunstick, slow and fast water entry and exit, and underwater shots on a server with two
-  clients. The bubble patch has signatures for Windows and the Linux dev branch, not the Linux
-  x86-64 branch (needs its `server.so`; there it reports not found and does nothing).
-- **Fleck and bubble water tests** (not tried in game): the enhanced flecks, and bubble
-  trails on map water. Try the x86-64 branches, whose `AddParticle` call was not checked.
-- **Old Linux test address:** `linux_patches_install_on_the_mapped_server_so` expects the
-  `SetWaterLevel` address of an older dev `server_srv.so`, and fails on a newer one.
+  clients. The signatures match on every build (dev and x86-64 branches, Windows and Linux), but
+  the x86-64 branches were only checked by the tests, not in a running game.
 - **FluidEndTouch patch**: probably unneeded if the object is destroyed before `DetachFluid`
   (the controller is then still alive in the callback), in the same tick. Untested.
 - **Infinite Map support** (gmod-infinite-map by meetric1). Volumes should draw only in their
