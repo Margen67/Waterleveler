@@ -173,7 +173,7 @@ pub(crate) fn linux_fleck_patches_go_in_and_out() {
                 map_elf(&d),
                 linux_sigs::FLECK_SIG,
                 &[0x55, 0x48, 0x83, 0xC7, 0x10],
-            )
+            );
         };
     }
 }

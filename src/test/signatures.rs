@@ -21,8 +21,8 @@ pub(crate) unsafe fn fleck_patches_round_trip(base: *const u8, sig: &str, add_pa
         assert_eq!(ADD_PARTICLE.load(Ordering::SeqCst), add as usize);
         off.write(true).unwrap();
         // A conditional jump became a fall through or an unconditional jump, two bytes in both.
-        let changed: Vec<usize> = (0..code.len()).filter(|&i| code[i] != before[i]).collect();
-        assert_eq!(changed.len(), 2);
+        let changed = (0..code.len()).filter(|&i| code[i] != before[i]).count();
+        assert_eq!(changed, 2);
         off.write(false).unwrap();
         enhanced.write(true).unwrap();
         // The call goes to `jmp [rip+0]` with our function's address, and nothing else changes.
