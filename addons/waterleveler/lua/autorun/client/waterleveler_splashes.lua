@@ -14,6 +14,11 @@ local reach = 75;
 local up = Vector(0, 0, 1);
 local levelBefore = 0;
 local nextSwing = 0;
+---@param name string
+---@param pos Vector
+---@param normal Vector
+---@param scale number
+---@param slime boolean
 local function effect(name, pos, normal, scale, slime)
     local data = EffectData();
     data:SetOrigin(pos);
