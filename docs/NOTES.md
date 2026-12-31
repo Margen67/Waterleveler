@@ -145,8 +145,8 @@ volumes: swimming, bullet and shotgun splashes, explosion muffling, several volu
 groups, slime, buoyancy, smooth multiplayer, and no crash could be provoked. Also bubble trail
 clipping in all water (the map's too) and the "Fleck particles" option.
 
-Verified on a Linux dedicated server (dev branch, 4 player slots, no players): with
-`SetMPEffects(true)` a submerged entity's bullets make bubble trails, and with it off, or from a
+Verified on dedicated servers (Linux dev branch and Windows default branch, 64-bit, 4 player
+slots, no players): with `SetMPEffects(true)` a submerged entity's bullets make bubble trails, and with it off, or from a
 dry shooter, they make none.
 
 On a dedicated server, a client that does **not** have the client module installed sees
@@ -231,8 +231,8 @@ underwater fleck patch (`waterleveler_underwater_flecks`) stays.
 
 - **Multiplayer effects** (not tried with players): see Multiplayer effects. Try crowbar,
   stunstick, slow and fast water entry and exit, and underwater shots on a server with two
-  clients. The signatures match on every build (dev and x86-64 branches, Windows and Linux), but
-  the x86-64 branches were only checked by the tests, not in a running game.
+  clients. The signatures match on every build tested (dev and x86-64 branches on Windows and
+  Linux, default branch on Windows), but the x86-64 branches were only checked by the tests, not in a running game.
 - **FluidEndTouch patch**: probably unneeded if the object is destroyed before `DetachFluid`
   (the controller is then still alive in the callback), in the same tick. Untested.
 - **Infinite Map support** (gmod-infinite-map by meetric1). Volumes should draw only in their
