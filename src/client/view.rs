@@ -225,20 +225,14 @@ pub(crate) fn water_for(
     volumes: &VolumeList,
     eye: [f32; 3],
 ) -> Option<(&Volume, f32, [f32; 3], bool)> {
-    let all = || volumes.iter().chain(&volumes.dormant);
+    let lists = || [&volumes.list, &volumes.dormant].into_iter();
     let height = |v: &Volume| {
         v.hull
             .as_ref()
             .map_or(Some(v.max[2]), |hull| hull.flat_height())
     };
     // All the pieces of a volume have to be equally high.
-    let level = |v: &&Volume| {
-        let h = height(v)?;
-        volumes
-            .with_id(v.id)
-            .all(|o| height(o).is_some_and(|o| (o - h).abs() < 0.1))
-            .then_some(h)
-    };
+    let level = |o: &Volume, h: f32| height(o).is_some_and(|o| (o - h).abs() < 0.1);
     let closest = |v: &Volume, h: f32| {
         [
             eye[0].clamp(v.min[0], v.max[0]),
@@ -246,18 +240,27 @@ pub(crate) fn water_for(
             eye[2].clamp(v.min[2].min(h), h),
         ]
     };
-    if let Some(v) = all().find(|v| v.contains_point(eye)) {
-        let h = v.materials.and_then(|_| level(&v))?;
-        return Some((v, h, closest(v, h), true));
+    if let Some(v) = lists().flatten().find(|v| v.contains_point(eye)) {
+        let h = v.materials.and_then(|_| height(v))?;
+        let is_level = volumes.with_id(v.id).all(|o| level(o, h));
+        return is_level.then(|| (v, h, closest(v, h), true));
     }
     let mut best = None;
     let mut least = f32::INFINITY;
-    for v in all().filter(|v| v.materials.is_some()) {
-        let Some(h) = height(v) else { continue };
+    for (i, v, list) in
+        lists().flat_map(|list| list.iter().enumerate().map(move |(i, v)| (i, v, list)))
+    {
+        let Some(h) = v.materials.and_then(|_| height(v)) else {
+            continue;
+        };
         let point = closest(v, h);
         let away = distance(eye, point);
-        // Whether it is level takes a look at every volume: only asked of one that is closer.
-        if away < least && level(&v).is_some() {
+        // The pieces of a volume are side by side in the list.
+        let same = |o: &&Volume| o.id == v.id;
+        if away < least
+            && list[i + 1..].iter().take_while(same).all(|o| level(o, h))
+            && list[..i].iter().rev().take_while(same).all(|o| level(o, h))
+        {
             (best, least) = (Some((v, h, point, false)), away);
         }
     }

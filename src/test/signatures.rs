@@ -350,6 +350,18 @@ pub(crate) fn a_view_gets_the_right_water() {
     assert_eq!(seen([110.0, 50.0, 10.0]), Some((1, 50.0, false)));
     assert_eq!(seen([450.0, 50.0, 20.0]), None);
     assert_eq!(seen([650.0, 50.0, 20.0]), None);
+    // Pieces are compared with the one that is closest, on both sides of it in the list.
+    volumes.extend(
+        [50.08f32, 50.0, 49.92].map(|top| pool(5, (top - 50.0).mul_add(1300.0, 2500.0), top, true)),
+    );
+    assert_eq!(
+        seen_in(&volumes, [2550.0, 50.0, 90.0]),
+        Some((5, 50.0, false))
+    );
+    assert_eq!(
+        seen_in(&volumes, [2400.0, 50.0, 90.0]),
+        Some((5, 50.0, false))
+    );
     // The tool's preview is switched off for everything else.
     volumes.set_active(1, false);
     assert_eq!(seen_in(&volumes, [50.0, 50.0, 20.0]), Some((1, 50.0, true)));

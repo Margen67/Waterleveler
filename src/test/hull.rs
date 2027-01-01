@@ -565,7 +565,7 @@ fn a_group_is_inside_wherever_any_of_its_hulls_is() {
     assert!(list.contains([15.0, 5.0, 5.0]));
     // The notch of the L.
     assert!(!list.contains([15.0, 15.0, 5.0]));
-    assert!(list.remove(1));
+    assert_eq!(list.remove(1), Some(true));
     assert!(!list.contains([5.0, 15.0, 5.0]));
 }
 
@@ -756,8 +756,8 @@ fn a_moved_volume_starts_from_its_first_shape_every_time() {
     let turn = [
         0.0, -1.0, 0.0, 100.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0,
     ];
-    list.move_to(1, &turn);
-    list.move_to(1, &turn);
+    list.edit(1, |v| v.move_to(&turn));
+    list.edit(1, |v| v.move_to(&turn));
     assert!(
         near(list[0].min, [84.0, 0.0, 0.0], 1e-3),
         "{:?}",
@@ -774,10 +774,8 @@ fn a_moved_volume_starts_from_its_first_shape_every_time() {
     let surface = list[0].hull.as_deref().unwrap().surface;
     assert!((surface[2] - 1.0).abs() < 1e-5 && (surface[3] - 8.0).abs() < 1e-3);
     // Back where it was.
-    list.move_to(
-        1,
-        &[1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0],
-    );
+    let back = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0];
+    list.edit(1, |v| v.move_to(&back));
     assert!(list.contains([32.0, 8.0, 4.0]));
     assert!(!list.contains([92.0, 60.0, 4.0]));
     assert_eq!(list[0].flow, [10.0, 0.0, 3.0]);

@@ -102,6 +102,20 @@ impl<T> Array<T> {
         }
     }
 
+    /// A copy with room for `more`.
+    ///
+    /// # Safety
+    /// As for `as_slice`.
+    unsafe fn copy(self, more: usize) -> Vec<T>
+    where
+        T: Copy,
+    {
+        let values = unsafe { self.as_slice() };
+        let mut copy = Vec::with_capacity(values.len() + more);
+        copy.extend_from_slice(values);
+        copy
+    }
+
     /// The engine's view of `values`, which must outlive it.
     const fn of(values: &mut [T]) -> Self {
         Self {
@@ -416,8 +430,8 @@ pub(crate) unsafe fn add_brushes(
         })
         .collect();
     let first_plane = planes.as_mut_ptr();
-    let mut sides = unsafe { d.sides.as_slice() }.to_vec();
-    let mut brushes = unsafe { d.brushes.as_slice() }.to_vec();
+    let mut sides = unsafe { d.sides.copy(planes.len()) };
+    let mut brushes = unsafe { d.brushes.copy(count) };
     let mut plane = 0;
     for (shape, contents) in &shapes {
         brushes.push(Brush {

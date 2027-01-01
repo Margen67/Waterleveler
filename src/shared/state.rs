@@ -142,12 +142,16 @@ impl VolumeList {
         self.dormant.clear();
     }
 
-    /// Removes every volume with the id. Returns whether there were any.
-    pub(crate) fn remove(&mut self, id: u32) -> bool {
-        let before = self.list.len() + self.dormant.len();
-        self.list.retain(|v| v.id != id);
-        self.dormant.retain(|v| v.id != id);
-        self.list.len() + self.dormant.len() != before
+    /// Removes every volume with the id. Returns whether they were active, if there were any.
+    pub(crate) fn remove(&mut self, id: u32) -> Option<bool> {
+        let active = self.edit(id, |_| {})?;
+        let list = if active {
+            &mut self.list
+        } else {
+            &mut self.dormant
+        };
+        list.retain(|v| v.id != id);
+        Some(active)
     }
 
     /// Every volume with the id, active or not.
@@ -158,16 +162,16 @@ impl VolumeList {
             .filter(move |v| v.id == id)
     }
 
-    /// Moves every volume with the id (see `Volume::move_to`). Returns whether there are any.
-    pub(crate) fn move_to(&mut self, id: u32, m: &[f32; 12]) -> bool {
-        let mut known = false;
-        for v in self.list.iter_mut().chain(&mut self.dormant) {
-            if v.id == id {
-                v.move_to(m);
-                known = true;
-            }
-        }
-        known
+    /// Runs `edit` on every volume with the id. Returns whether they are active, if there are any.
+    /// They were added at once and are switched at once, so they are side by side in one list.
+    pub(crate) fn edit(&mut self, id: u32, mut edit: impl FnMut(&mut Volume)) -> Option<bool> {
+        let lists = [(true, &mut self.list), (false, &mut self.dormant)];
+        lists.into_iter().find_map(|(active, list)| {
+            let first = list.iter().position(|v| v.id == id)?;
+            let same = list[first..].iter_mut().take_while(|v| v.id == id);
+            same.for_each(&mut edit);
+            Some(active)
+        })
     }
 
     /// Switches the volumes with this id on or off: an off volume is in no query (nor in the
@@ -244,20 +248,21 @@ impl VolumesGuard {
         self.guard.batching = false;
     }
 
-    /// `VolumeList::move_to`. A current stays one however it is turned, so unlike the other
-    /// changes this does not look for them.
+    /// Moves the volumes with this id (see `Volume::move_to`). A current stays one however it is
+    /// turned, so unlike the other changes this does not look for them. Returns whether there are
+    /// any, as the others do.
     pub(crate) fn move_to(&mut self, id: u32, m: &[f32; 12]) -> bool {
-        let known = self.guard.move_to(id, m);
+        let active = self.guard.edit(id, |v| v.move_to(m));
         // No brush is made from one that is switched off.
-        self.guard.stale |= self.guard.list.iter().any(|v| v.id == id);
-        known
+        self.guard.stale |= active == Some(true);
+        active.is_some()
     }
 
-    /// `VolumeList::remove`. Without such a volume nothing is rebuilt.
+    /// `VolumeList::remove`. Nothing is rebuilt for one that was switched off.
     pub(crate) fn remove(&mut self, id: u32) -> bool {
-        let known = self.guard.remove(id);
-        self.changed |= known;
-        known
+        let active = self.guard.remove(id);
+        self.changed |= active == Some(true);
+        active.is_some()
     }
 
     /// `VolumeList::set_active`. Nothing is rebuilt for a volume that already was so.
@@ -267,32 +272,18 @@ impl VolumesGuard {
         moved
     }
 
-    /// Sets the current of the volumes with this id, which the brushes do not depend on. Returns
-    /// whether there are any.
+    /// Sets the current of the volumes with this id, which the brushes do not depend on.
     pub(crate) fn set_current(&mut self, id: u32, current: [f32; 3]) -> bool {
-        let list = &mut *self.guard;
-        let mut known = false;
-        for v in list.list.iter_mut().chain(&mut list.dormant) {
-            if v.id == id {
-                (v.current, v.flow, known) = (current, current, true);
-            }
-        }
+        let set = |v: &mut Volume| (v.current, v.flow) = (current, current);
+        let known = self.guard.edit(id, set).is_some();
         self.note_currents();
         known
     }
 
     /// Sets the materials of the volumes with this id, which the brushes do not depend on.
-    /// Returns whether there are any.
     #[cfg(feature = "client")]
     pub(crate) fn set_materials(&mut self, id: u32, materials: Option<[usize; 2]>) -> bool {
-        let list = &mut *self.guard;
-        let mut known = false;
-        for v in list.list.iter_mut().chain(&mut list.dormant) {
-            if v.id == id {
-                (v.materials, known) = (materials, true);
-            }
-        }
-        known
+        self.guard.edit(id, |v| v.materials = materials).is_some()
     }
 
     /// Tells the movement hook whether it has anything to do.

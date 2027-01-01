@@ -36,14 +36,16 @@ pub(crate) fn brush_sides(hull: &Hull) -> Vec<BrushSide> {
     for (&plane, face) in hull.planes.iter().zip(&hull.shape.faces) {
         // A face is a side of the box only if it is tilted by no more than rounding: otherwise its
         // distance, far from the origin, says nothing about the box.
-        let same = |side: &&mut BrushSide| {
-            dot32(&side.plane, [plane[0], plane[1], plane[2]]) > 1.0 - 1e-6
-                && face.iter().all(|&c| {
-                    side.plane[3] - dot32(&side.plane, corners[usize::from(c)]) <= ROUNDING
-                })
+        let same = |i: &usize| {
+            let (side, axis) = (sides[*i].plane, i / 2);
+            side[axis] * plane[axis] > 1.0 - 1e-6
+                && face
+                    .iter()
+                    .map(|&c| side[axis] * corners[usize::from(c)][axis])
+                    .all(|reach| side[3] - reach <= ROUNDING)
         };
-        if let Some(side) = sides[..6].iter_mut().find(same) {
-            side.bevel = false;
+        if let Some(i) = (0..6).find(same) {
+            sides[i].bevel = false;
         } else {
             let bevel = false;
             sides.push(BrushSide { plane, bevel });
@@ -54,9 +56,12 @@ pub(crate) fn brush_sides(hull: &Hull) -> Vec<BrushSide> {
     for edge in &hull.shape.edges {
         let [a, b] = edge.map(|i| &corners[usize::from(i)]);
         let edge = [0, 1, 2].map(|k| b[k] - a[k]);
-        let len = edge[0].hypot(edge[1]).hypot(edge[2]);
         // An edge along an axis only leads to axial planes, which are all there.
-        if len < 0.5 || edge.iter().filter(|e| e.abs() <= ROUNDING).count() > 1 {
+        if edge.iter().filter(|e| e.abs() <= ROUNDING).count() > 1 {
+            continue;
+        }
+        let len = edge[0].hypot(edge[1]).hypot(edge[2]);
+        if len < 0.5 {
             continue;
         }
         for axis in 0..3 {

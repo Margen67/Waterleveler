@@ -99,7 +99,7 @@ fn apart(a: ([f32; 3], [f32; 3]), b: ([f32; 3], [f32; 3])) -> bool {
 /// The corners of the face on the plane `normal . p = dist`: the points (by index) on it, without
 /// repeats, in counter-clockwise order seen from outside (along `-normal`).
 fn polygon(points: &[[f64; 3]], normal: [f64; 3], dist: f64) -> Vec<u8> {
-    let mut corners: Vec<(u8, [f64; 3])> = Vec::new();
+    let mut corners = Vec::new();
     for (i, p) in (0..).zip(points) {
         let on_plane = (dot(normal, *p) - dist).abs() <= ON_PLANE;
         if on_plane
@@ -125,12 +125,13 @@ fn polygon(points: &[[f64; 3]], normal: [f64; 3], dist: f64) -> Vec<u8> {
     let len = dot(across, across).sqrt();
     let u = across.map(|c| c / len);
     let w = cross(normal, u);
-    let angle = |c: &[f64; 3]| {
-        let from_centre = sub(*c, centre);
-        dot(from_centre, w).atan2(dot(from_centre, u))
+    let angle = |(i, c): (u8, [f64; 3])| {
+        let from_centre = sub(c, centre);
+        (i, dot(from_centre, w).atan2(dot(from_centre, u)))
     };
-    corners.sort_by(|(_, a), (_, b)| angle(a).total_cmp(&angle(b)));
-    corners.iter().map(|(i, _)| *i).collect()
+    let mut angles: Vec<_> = corners.into_iter().map(angle).collect();
+    angles.sort_by(|(_, a), (_, b)| a.total_cmp(b));
+    angles.into_iter().map(|(i, _)| i).collect()
 }
 
 /// A face whose corners are all this close (in units) to a plane of another hull lies on it, and
@@ -479,8 +480,7 @@ impl Hull {
                         && !apart(face_bounds, bounds[j])
                         && !(j > i
                             && other.planes.iter().any(|q| {
-                                dot32(&[q[0], q[1], q[2], 0.0], [plane[0], plane[1], plane[2]])
-                                    > 0.999
+                                dot32(q, [plane[0], plane[1], plane[2]]) > 0.999
                                     && (q[3] - plane[3]).abs() < 0.05
                             })))
                     .then_some(other)
@@ -524,11 +524,9 @@ impl Hull {
         if up.len() < 2 {
             return vec![(self.corners.clone(), self.surface)];
         }
-        let faces: Vec<Vec<[f64; 3]>> = self
-            .faces()
-            .iter()
-            .map(|face| face.iter().map(|c| c.map(f64::from)).collect())
-            .collect();
+        let corner = |&i: &u8| self.corners[usize::from(i)].map(f64::from);
+        let faces = self.shape.faces.iter();
+        let faces: Vec<Vec<_>> = faces.map(|f| f.iter().map(corner).collect()).collect();
         let mut pieces = Vec::new();
         for i in up {
             // The column over the face has a vertical wall along each edge, as seen from above.

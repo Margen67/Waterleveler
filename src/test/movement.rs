@@ -230,7 +230,7 @@ fn a_miss_rebuilds_nothing() {
     volumes().begin_batch();
     assert_eq!(edit(&|v| v.set_active(1, false)), (true, true));
     assert!(!any_current());
-    assert_eq!(edit(&|v| v.remove(1)), (true, true), "a dormant one");
+    assert_eq!(edit(&|v| v.remove(1)), (true, false), "a dormant one");
     assert_eq!(edit(&|v| v.remove(1)), (false, false));
     volumes().end_batch();
     // Neither does a batch without changes.
