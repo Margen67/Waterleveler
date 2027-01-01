@@ -106,7 +106,9 @@ pub(crate) fn hooked_functions_are_found_in_server_dll() {
         let (touch, flags, event) = find_fluid_end_touch(base).expect("FluidEndTouch");
         assert_eq!((flags, event), (0x198, 0x2e8 / 8));
         let bubble = scan_sig(base, BUBBLE_TRAIL_SIG).expect("UTIL_BubbleTrail");
-        for f in [set, touch, bubble] {
+        let start = find_fluid_start_touch(base, flags).expect("FluidStartTouch");
+        assert!(find_fluid_start_touch(base, flags + 4).is_err());
+        for f in [set, touch, start, bubble] {
             assert_eq!(function_start(base, f), Ok(f));
             assert_eq!(function_start(base, f.add(16)), Ok(f));
         }
@@ -168,6 +170,11 @@ pub(crate) fn every_hook_target_can_be_detoured_and_restored() {
                 "FluidEndTouch",
                 find_fluid_end_touch(base).map(|f| f.0),
                 hook_fluid_end_touch as *const (),
+            ),
+            (
+                "FluidStartTouch",
+                find_fluid_start_touch(base, 0x198),
+                hook_fluid_start_touch as *const (),
             ),
         ];
         for (name, target, hook) in targets {

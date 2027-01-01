@@ -146,7 +146,8 @@ unsafe fn patches_install(build: &Build, d: &[u8]) {
         assert_eq!((flags, event), (0x1c0, 0x2f0 / 8), "{}", build.name);
         let bubble = scan_sig(base, l::BUBBLE_TRAIL_SIG).expect(build.name);
         assert_eq!(function_start(base, bubble), Ok(bubble), "{}", build.name);
-        for at in [end_touch, bubble] {
+        let start_touch = find_fluid_start_touch(base, flags).expect(build.name);
+        for at in [end_touch, start_touch, bubble] {
             // push rbp
             assert_eq!(*at, 0x55, "{}", build.name);
             let before = std::slice::from_raw_parts(at, 32).to_vec();

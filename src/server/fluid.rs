@@ -228,6 +228,8 @@ pub(crate) static EVENT_SLOT: AtomicUsize = AtomicUsize::new(0);
 
 pub(crate) static FLUID_END_TOUCH_TRAMPOLINE: AtomicUsize = AtomicUsize::new(0);
 
+pub(crate) static FLUID_START_TOUCH_TRAMPOLINE: AtomicUsize = AtomicUsize::new(0);
+
 bitflags::bitflags! {
     /// `CBaseEntity::m_iEFlags` bits this module touches; the rest are kept as they are.
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -262,6 +264,34 @@ pub(crate) fn forget_dead_fluids() {
     DEAD_FLUIDS.lock_unpoisoned().clear();
 }
 
+/// Whether `object` is the ground or another thing that never moves. The engine's own fluids stand
+/// still and never touch those, but a parented volume's moves into them. The splash the engine
+/// makes then asks for the object's surface, which displacement ground does not have: it crashes.
+unsafe fn is_static(object: *mut c_void) -> bool {
+    unsafe {
+        !object.is_null() && {
+            let get: engine_fn!((*mut c_void) -> bool) = vfn(object, OBJ_IS_STATIC_SLOT);
+            get(object)
+        }
+    }
+}
+
+engine_abi_item! {
+pub(crate) unsafe fn hook_fluid_start_touch(
+    this: *mut c_void,
+    object: *mut c_void,
+    fluid: *mut c_void,
+) {
+    unsafe {
+        if !is_static(object) {
+            let original: engine_fn!((*mut c_void, *mut c_void, *mut c_void)) =
+                std::mem::transmute(FLUID_START_TOUCH_TRAMPOLINE.load(Ordering::Relaxed));
+            original(this, object, fluid);
+        }
+    }
+}
+}
+
 engine_abi_item! {
 pub(crate) unsafe fn hook_fluid_end_touch(
     this: *mut c_void,
@@ -269,6 +299,9 @@ pub(crate) unsafe fn hook_fluid_end_touch(
     fluid: *mut c_void,
 ) {
     unsafe {
+        if is_static(object) {
+            return;
+        }
         // Never block inside an engine callback.
         let dead = DEAD_FLUIDS
             .try_lock()

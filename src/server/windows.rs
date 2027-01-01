@@ -28,6 +28,9 @@ pub(crate) const GET_TEMP_ENTS_SLOT: usize = 32;
 /// `IPhysicsFluidController::GetDensity`.
 pub(crate) const GET_DENSITY_SLOT: usize = 4;
 
+/// `IPhysicsObject::IsStatic`.
+pub(crate) const OBJ_IS_STATIC_SLOT: usize = 1;
+
 /// `IPhysicsObject` vtable slots (confirmed in the world water setup:
 /// `call [rbx+0xb8]`, `or ax,0x200`, `call [rbx+0xb0]`).
 pub(crate) const OBJ_SET_CALLBACK_FLAGS_SLOT: usize = 0xb0 / 8;

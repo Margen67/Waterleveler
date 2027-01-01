@@ -39,7 +39,8 @@ pub(crate) fn active() -> bool {
     WATER_LEVEL_DETOUR.lock_unpoisoned().is_some()
 }
 
-/// The two other server hooks: bubble trails, and fluids destroyed while props are in them.
+/// The other server hooks: bubble trails, fluids destroyed while props are in them, and fluids that
+/// move into the ground.
 pub(crate) unsafe fn install_extras() -> Result<Report, &'static str> {
     unsafe {
         let base = os::module_base(os::SERVER);
@@ -76,11 +77,29 @@ pub(crate) unsafe fn install_extras() -> Result<Report, &'static str> {
                 " (removing a volume with props in it may crash: {why})"
             )),
         };
-        Ok(bubble.join(&end_touch))
+        // Fluids that move into displacement ground must not crash FluidStartTouch.
+        let start_touch = match find_fluid_start_touch(base, EFLAGS_OFFSET.load(Ordering::SeqCst))
+            .and_then(|t| {
+                install_detour(
+                    t,
+                    hook_fluid_start_touch as *const (),
+                    &FLUID_START_TOUCH_TRAMPOLINE,
+                )
+            }) {
+            Ok(detour) => {
+                *FLUID_START_TOUCH.lock_unpoisoned() = Some(detour);
+                Report::success(", FluidStartTouch")
+            }
+            Err(why) => Report::warning(format!(
+                " (moving a parented volume into the ground may crash: {why})"
+            )),
+        };
+        Ok(bubble.join(&end_touch).join(&start_touch))
     }
 }
 
 pub(crate) static BUBBLE: Mutex<Option<detour::RawDetour>> = Mutex::new(None);
+pub(crate) static FLUID_START_TOUCH: Mutex<Option<detour::RawDetour>> = Mutex::new(None);
 pub(crate) static FLUID_END_TOUCH: Mutex<Option<detour::RawDetour>> = Mutex::new(None);
 
 static NEGATIVE_DENSITY: Mutex<Option<CodePatch>> = Mutex::new(None);
@@ -198,6 +217,7 @@ pub(crate) fn uninstall_extras() {
     if let Some(patch) = patch {
         let _ = unsafe { patch.write(false) };
     }
+    drop(FLUID_START_TOUCH.lock_unpoisoned().take());
     drop(FLUID_END_TOUCH.lock_unpoisoned().take());
     forget_dead_fluids();
     drop(BUBBLE.lock_unpoisoned().take());

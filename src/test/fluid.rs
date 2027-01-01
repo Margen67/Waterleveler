@@ -32,6 +32,12 @@ pub(crate) unsafe extern "win64" fn fake_on_entity_event(
     UNTOUCH_CONTENTS.store(data as usize, Ordering::SeqCst);
 }
 
+static IS_STATIC: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+unsafe extern "win64" fn fake_is_static(_: *mut c_void) -> bool {
+    IS_STATIC.load(Ordering::SeqCst)
+}
+
 #[test]
 pub(crate) fn end_touch_with_a_destroyed_fluid_skips_the_splash_code() {
     let _g = TEST_LOCK.lock_unpoisoned();
@@ -49,6 +55,7 @@ pub(crate) fn end_touch_with_a_destroyed_fluid_skips_the_splash_code() {
         .copy_from_slice(&(EFlags::TOUCHING_FLUID.bits() | 0x4).to_le_bytes());
     let mut object_vtable = [0usize; OBJ_GET_GAME_DATA_SLOT + 1];
     object_vtable[OBJ_GET_GAME_DATA_SLOT] = fake_get_game_data as *const () as usize;
+    object_vtable[OBJ_IS_STATIC_SLOT] = fake_is_static as *const () as usize;
     let object = [
         object_vtable.as_ptr() as usize,
         entity.as_mut_ptr() as usize,
@@ -94,6 +101,22 @@ pub(crate) fn end_touch_with_a_destroyed_fluid_skips_the_splash_code() {
         );
     }
     assert_eq!(END_TOUCH_ORIGINAL_CALLS.load(Ordering::SeqCst), 2);
+    // The ground is left alone by both, whether the fluid is live or destroyed.
+    FLUID_START_TOUCH_TRAMPOLINE.store(fake_end_touch as *const () as usize, Ordering::SeqCst);
+    fluid_died(dead, Contents::SLIME.bits());
+    for (ground, calls) in [(true, 2), (false, 3)] {
+        IS_STATIC.store(ground, Ordering::SeqCst);
+        let object = object.as_ptr().cast_mut().cast::<c_void>();
+        unsafe {
+            hook_fluid_start_touch(std::ptr::null_mut(), object, live as *mut c_void);
+            if ground {
+                hook_fluid_end_touch(std::ptr::null_mut(), object, live as *mut c_void);
+                hook_fluid_end_touch(std::ptr::null_mut(), object, dead as *mut c_void);
+            }
+        }
+        assert_eq!(END_TOUCH_ORIGINAL_CALLS.load(Ordering::SeqCst), calls);
+        assert_eq!(UNTOUCH_EVENTS.load(Ordering::SeqCst), 1);
+    }
     forget_dead_fluids();
 }
 

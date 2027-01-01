@@ -228,6 +228,14 @@ pub(crate) fn fluid_layout(code: &[Instruction]) -> Option<(usize, usize)> {
     Some((flags, slot))
 }
 
+/// The offset of `m_iEFlags` in the `or [entity+m_iEFlags], EFL_TOUCHING_FLUID` that `code` starts
+/// with.
+pub(crate) fn touching_fluid_set(code: &[Instruction]) -> Option<usize> {
+    let set = code.first()?;
+    (set.code() == Code::Or_rm32_imm32 && set.immediate32() == 0x8_0000)
+        .then(|| entity_offset(set))?
+}
+
 /// What `bubble_gate` found, as addresses.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct BubbleGate {

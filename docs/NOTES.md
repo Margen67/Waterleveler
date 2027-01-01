@@ -26,7 +26,7 @@ back. Anything missing or found twice turns off only what needs it, and `HookSta
 
 | What | How |
 |---|---|
-| Entity index, `SetWaterLevel`, `FluidEndTouch`, bubble checks | One signature each for every build, then decoded |
+| Entity index, `SetWaterLevel`, `FluidStartTouch`, `FluidEndTouch`, bubble checks | One signature each for every build, then decoded |
 | `UTIL_BubbleTrail`, `FireBullets` | One per system |
 | Underwater flecks | One on Windows, two on Linux: the check is compiled differently per branch |
 | Collision data | `IEngineTrace::GetPointContents`, followed to `CM_PointContents` and its global |
@@ -39,7 +39,7 @@ GOT, their bubble check is a function of its own instead of two copies, the flec
 the other way round, and the fields of `CBaseEntity` are in other places (all offsets are read from
 the code).
 
-What is changed in the game: detours on `UTIL_BubbleTrail` and `FluidEndTouch`, on `SetWaterLevel`
+What is changed in the game: detours on `UTIL_BubbleTrail`, `FluidStartTouch` and `FluidEndTouch`, on `SetWaterLevel`
 with the first override and on `FireBullets` with `SetMPEffects(true)`; the vtable entry of
 `WaterMove` (server and client); and, in the client, one jump (flecks off) or one call (enhanced).
 
@@ -248,7 +248,12 @@ relative to the object. Never destroy a controller and keep its object: `Destroy
 frees the surface descriptor but leaves the buoyancy solver on the object, which then reads freed
 memory in the next step (the crash this used to cause). The parent's buoyancy
 ratio is set to 0 meanwhile, so its own water does not lift it (other props constrained to it
-are still floated). With Infinite Map, a parent that leaves the volume's chunk is not handled.
+are still floated). Because the fluid moves, it also runs into the ground, which the engine's fluids
+never do. vphysics then tells the game that the ground entered the water, and `PhysicsSplash` asks
+for its extent (`CollideGetExtent`): displacement ground that is a virtual mesh has no compact
+surface, so that read a null pointer (`d2_coast_08` crashed on the first volume dropped on it;
+`gm_construct` has other ground and did not). `FluidStartTouch` and `FluidEndTouch` are therefore
+skipped for objects that are `IsStatic`; frozen props are not. With Infinite Map, a parent that leaves the volume's chunk is not handled.
 
 Lua is linted and formatted with [GLuaFixer](https://github.com/FPtje/GLuaFixer) (`glualint.json`; CI checks both; `glualint --pretty-print-files addons` formats).
 Lua is also type-checked with [LuaLS](https://github.com/LuaLS/lua-language-server) (`.luarc.json`, with the Garry's Mod annotations through the CFC reusable workflow; every check is on except the few that contradict GLuaFixer's style or Garry's Mod's globals, each explained in the config).

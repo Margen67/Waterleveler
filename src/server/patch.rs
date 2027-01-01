@@ -26,6 +26,9 @@ const DENSITY_CHECK_SIG: &str = "0F EF C0 0F 2F 47 ?? 0F 83 \
 /// How far `density_check` reads.
 const DENSITY_CHECK_LEN: usize = 128;
 
+/// `or dword ptr [entity+x], EFL_TOUCHING_FLUID`, without its prefix.
+const SET_TOUCHING_FLUID_SIG: &str = "81 ?? ?? ?? 00 00 00 00 08 00";
+
 /// How far `fluid_layout` reads.
 const END_TOUCH_TAIL: usize = 64;
 
@@ -82,6 +85,23 @@ pub(crate) unsafe fn find_fluid_end_touch(
                 .filter_map(|at| Some((at, fluid_layout(&decode_at(at, END_TOUCH_TAIL))?))),
         )?;
         Ok((function_start(base, at)?, flags, event))
+    }
+}
+
+/// `CCollisionEvent::FluidStartTouch` in the server module at `base`: what sets the flag in
+/// `CBaseEntity::m_iEFlags`, which is at `flags`.
+pub(crate) unsafe fn find_fluid_start_touch(
+    base: *const u8,
+    flags: usize,
+) -> Result<*mut u8, &'static str> {
+    unsafe {
+        let matches = scan_sig_all(base, SET_TOUCHING_FLUID_SIG)?;
+        let at = only(
+            matches
+                .into_iter()
+                .filter(|&at| touching_fluid_set(&decode_at(at, 10)) == Some(flags)),
+        )?;
+        function_start(base, at)
     }
 }
 

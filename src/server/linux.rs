@@ -14,6 +14,8 @@ pub(crate) const GET_TEMP_ENTS_SLOT: usize = 33;
 
 pub(crate) const GET_DENSITY_SLOT: usize = 5;
 
+pub(crate) const OBJ_IS_STATIC_SLOT: usize = 2;
+
 pub(crate) const OBJ_SET_CALLBACK_FLAGS_SLOT: usize = 0xb8 / 8;
 
 pub(crate) const OBJ_GET_CALLBACK_FLAGS_SLOT: usize = 0xc0 / 8;
