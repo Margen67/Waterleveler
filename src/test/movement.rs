@@ -186,6 +186,12 @@ fn a_swimmer_drifts_at_exactly_the_current() {
     assert_eq!(swim(inside, false), still);
     volumes().set_active(7, true);
     assert_eq!(swim(inside, false), carried);
+    let turn = [0.0, -1.0, 0.0, 9.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0];
+    assert!(volumes().move_to(7, &turn) && !volumes().move_to(8, &turn));
+    assert!(
+        ANY_CURRENT.load(Ordering::SeqCst),
+        "it turned, in a batch or not"
+    );
     assert!(volumes().set_current(7, [0.0; 3]));
     assert_eq!(swim(inside, false), still);
     volumes().clear();

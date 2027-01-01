@@ -3,7 +3,7 @@
 // Convex hull volumes: what a Hammer brush made with the Vertex tool can be.
 
 use super::brush::{brush_sides, BrushSide};
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 /// A Hammer brush has at most this many faces.
 pub(crate) const MAX_HULL_FACES: usize = 128;
@@ -35,6 +35,8 @@ pub(crate) struct Hull {
     pub(crate) faces: Vec<Vec<[f32; 3]>>,
     /// The sides of its brush, once they were needed.
     sides: OnceLock<Vec<BrushSide>>,
+    /// The hull this one is a copy of, and how far it was moved (not turned) from there.
+    pub(crate) moved: Option<(Arc<Self>, [f32; 3])>,
 }
 
 /// Whether the box from `lo` to `hi` has a volume.
@@ -193,6 +195,19 @@ fn area(poly: &[[f64; 3]]) -> f64 {
 /// one piece for each plane the polygon crosses, cut from what the earlier planes left. A polygon
 /// that does not reach into the shape stays whole.
 fn outside_of(poly: Vec<[f64; 3]>, planes: &[[f32; 4]]) -> Vec<Vec<[f64; 3]>> {
+    // Most often one plane has all of it on the far side, which is quick to see.
+    let apart = |plane: &[f32; 4]| {
+        let [x, y, z, dist] = plane.map(f64::from);
+        let mut beyond = false;
+        poly.iter().all(|p| {
+            let d = dot([x, y, z], *p) - dist;
+            beyond |= d > CUT_SLACK;
+            d >= -CUT_SLACK
+        }) && beyond
+    };
+    if planes.iter().any(apart) {
+        return vec![poly];
+    }
     let mut pieces = Vec::new();
     let mut rest = poly.clone();
     for plane in planes {
@@ -225,7 +240,16 @@ fn outside_of(poly: Vec<[f64; 3]>, planes: &[[f32; 4]]) -> Vec<Vec<[f64; 3]>> {
 impl Hull {
     /// The sides of the collision brush for this hull.
     pub(crate) fn sides(&self) -> &[BrushSide] {
-        self.sides.get_or_init(|| brush_sides(self))
+        self.sides.get_or_init(|| {
+            let Some((from, by)) = &self.moved else {
+                return brush_sides(self);
+            };
+            let mut sides = from.sides().to_vec();
+            for side in &mut sides {
+                side.plane[3] += dot32(&side.plane, *by);
+            }
+            sides
+        })
     }
 
     /// This hull cut off below the height `cut`: what is left of it above, with a new bottom
@@ -341,6 +365,7 @@ impl Hull {
                 surface,
                 faces,
                 sides: OnceLock::new(),
+                moved: None,
             },
             lo,
             hi,
@@ -382,6 +407,7 @@ impl Hull {
             surface: [0.0, 0.0, 1.0, hi[2]],
             faces,
             sides: OnceLock::new(),
+            moved: None,
         })
     }
 
@@ -425,6 +451,7 @@ impl Hull {
             surface,
             faces,
             sides: OnceLock::new(),
+            moved: None,
         };
         (hull, lo, hi)
     }

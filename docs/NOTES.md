@@ -451,9 +451,73 @@ Measured and left alone:
 - Finding a player's current in one pass instead of one per height: 0.27 instead of 0.84 µs for a miss
   among 256 volumes, but 1.84 instead of 0.65 where they overlap. With 4 volumes it is 0.015 µs.
 - An index for currents: at most 0.84 µs per move, and nothing when no volume has a current.
-- Moving a volume: 0.45 µs for a box. Volumes whose parent stands still are already skipped in Lua.
-  Shifting a hull's sides when it only moves would save up to 0.26 ms per tick for a 64-point hull,
-  and nothing when it turns.
+
+### Moving volumes
+
+Medians of release builds, `9d86bcc` against the version after it. Live: the server's whole follow hook
+on the Windows dev dedicated server (`gm_construct`, LuaJIT 2.1, 60 runs, the parents moved before each), with
+buoyancy. The 90th percentile is about 1.5 times the median in both.
+
+| Per tick, live | Before | After |
+|---|---|---|
+| 1 volume on 1 parent | 23 µs | 9 µs |
+| 32 on 1 parent | 507 µs | 110 µs |
+| 32 on 32 parents | 491 µs | 137 µs |
+| 128 on 1 parent | 1890 µs | 401 µs |
+| 128 on 128 parents | 2070 µs | 480 µs |
+| 32 on 1 parent, turning | 539 µs | 165 µs |
+| 1 moving among 256 | 65 µs | 52 µs |
+| 8 hulls of 64 points, moving only | 2.3 ms | 0.53 ms |
+| the same, turning | 2.4 ms | 1.5 ms |
+| 256 `MoveVolume` in a batch | 517 µs | 198 µs |
+| A batch that changes nothing, 256 volumes | 37 µs | 0.1 µs |
+| 32 volumes, parents still | 12 µs | 12 to 16 µs (the same code) |
+
+Garbage per moving volume: 2.8 KB before, 1.0 KB after. Once: giving one parent 128 boxes, 60 to 16 ms.
+
+| Rust, offline on `gm_construct`'s data | Before | After |
+|---|---|---|
+| 32 hulls of 64 points, one moving | 278 µs | 41 µs |
+| the same, one turning | 280 µs | 190 µs |
+| 32 boxes, all moving | 84 µs | 28 µs |
+| 32 boxes, all turning | 84 µs | 86 µs |
+| Faces of 32 touching boxes | 62 µs | 45 µs |
+| Looking a fluid up among 256 destroyed ones | 0.06 µs | 0.01 µs |
+
+The client's follow hook was only timed synthetically (the real script run in the server's Lua with the
+game's drawing and network functions, and the module, replaced): 256 volumes of which none has a parent 0.4 to
+0.1 µs, 1 moving 12 to 0.7 µs, 32 moving 374 to 18 µs. No client was run.
+
+What changed:
+
+- `WLWater.Follow` no longer works out the box around the volume: `WLWater.Bounds` does when it is
+  asked, a few times a second. That was 10 of the 16 µs per volume. `VMatrix:Unpack` gives the rows.
+- A parent is kept from floating once per tick, not once for each of its volumes.
+- The client goes through the volumes with a parent, not all of them.
+- A description for the duplicator is made once per volume, not again for all of a parent's with each new one.
+- A hull that moves without turning takes its brush sides along. They start from the first hull turned
+  that way, so rounding does not add up. An edge that two faces share is looked at once.
+- Moving a volume does not look through all of them for currents (a turned current is still one), and a
+  batch that changed nothing does not rebuild the brushes.
+- A face that lies wholly outside another hull is found before anything is cut.
+
+4000 random hulls, as made and moved: the same planes and faces as the old code, the same sides as made, and
+after moves of thousands of units 0.3% of the sides differ by rounding (either way; both fit the hull
+equally well). 1500 groups: the same faces and pieces. The modules grew by 15 KB (server) and 7 KB (client).
+
+Tried or measured, and left alone:
+
+- Looking at each edge only from its lower corner: loses sides of hulls with points inside a face.
+- Cutting a polygon into both halves at once: groups 20% faster, `HullPieces` 18% slower; both happen once.
+- Skipping `HullPieces` for a hull with one surface: 1 µs of 225 for a box.
+- Keeping the inverse matrix for `volumeAt`, or a moving volume's radius: about 0.1 µs per volume and frame.
+- The per-volume scratch memory and the copied map arrays in `add_brushes`: 7 µs in all for one box.
+- Attaching hulls: 32 hulls of 32 points in one place take 2.9 s, nearly all of it vphysics making
+  about 1000 overlapping convex objects. 8 apart take 63 ms.
+- Not measured: water queries of long bubble trails and shotguns.
+
+The largest cost left is a turning complex hull (0.14 ms for 64 points, in `brush_sides`), then the
+physics shadows of its pieces.
 
 There are no older benchmark notes in the repository. The commits before the volumes were engine brushes
 sped up trace hooks that no longer exist; `f03b53a` (signature scans 15 to 25 times faster) still holds.

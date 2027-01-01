@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Margen67
 // A hull as the sides of a collision brush, the way vbsp's `AddBrushBevels` builds them.
 use super::hull::{has_volume, Hull};
+use std::collections::HashSet;
 
 /// One side of a collision brush.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -72,8 +73,15 @@ pub(crate) fn brush_sides(hull: &Hull) -> Vec<BrushSide> {
     }
     // The corner that ruled the last plane out: it often rules out the next one too.
     let mut last = 0;
+    let mut seen = HashSet::new();
     for face in &hull.faces {
         for (a, b) in face.iter().zip(face.iter().cycle().skip(1)) {
+            // The face on the other side most often has the same edge the other way round.
+            let [from, to] = [a, b].map(|p| p.map(f32::to_bits));
+            if seen.contains(&(to, from)) {
+                continue;
+            }
+            seen.insert((from, to));
             let edge = [0, 1, 2].map(|k| b[k] - a[k]);
             let len = edge[0].hypot(edge[1]).hypot(edge[2]);
             // An edge along an axis only leads to axial planes, which are all there.

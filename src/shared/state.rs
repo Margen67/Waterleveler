@@ -33,13 +33,23 @@ pub(crate) struct Volume {
     pub(crate) contents: Contents,
     /// A convex shape inside the box, for volumes that are not boxes.
     pub(crate) hull: Option<Arc<Hull>>,
-    /// The shape as it was made, kept from the first `move_to`: every move starts from it, so
-    /// rounding does not add up.
-    pub(crate) rest: Option<Arc<Hull>>,
+    /// Kept from the first `move_to`.
+    pub(crate) rest: Option<Box<Rest>>,
     /// The current as it was set, and as the volume is turned now (it turns with the volume,
     /// as a fluid controller's does), in units/s.
     pub(crate) current: [f32; 3],
     pub(crate) flow: [f32; 3],
+}
+
+/// What a moving volume starts every move from, so that rounding does not add up.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Rest {
+    /// The shape as it was made.
+    made: Arc<Hull>,
+    /// The first hull turned the way the volume is now, and the matrix that put it there: the
+    /// sides of its brush only have to be moved along until the volume turns again.
+    turned: Arc<Hull>,
+    at: [f32; 12],
 }
 
 /// Whether a current is none at all.
@@ -66,16 +76,31 @@ impl Volume {
     /// the shape it was made with.
     pub(crate) fn move_to(&mut self, m: &[f32; 12]) {
         if self.rest.is_none() {
-            self.rest = self
+            let made = self
                 .hull
                 .clone()
                 .or_else(|| Hull::from_box(self.min, self.max).map(Arc::new));
+            self.rest = made.map(|made| {
+                Box::new(Rest {
+                    turned: made.clone(),
+                    made,
+                    at: [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0],
+                })
+            });
         }
-        let Some(rest) = &self.rest else {
+        let Some(rest) = &mut self.rest else {
             return;
         };
-        let (hull, min, max) = rest.transformed(m);
-        (self.min, self.max, self.hull) = (min, max, Some(Arc::new(hull)));
+        let (mut hull, min, max) = rest.made.transformed(m);
+        let turned = (0..12).any(|i| i % 4 != 3 && m[i].to_bits() != rest.at[i].to_bits());
+        if !turned {
+            hull.moved = Some((rest.turned.clone(), [3, 7, 11].map(|i| m[i] - rest.at[i])));
+        }
+        let hull = Arc::new(hull);
+        if turned {
+            (rest.turned, rest.at) = (hull.clone(), *m);
+        }
+        (self.min, self.max, self.hull) = (min, max, Some(hull));
         self.flow = std::array::from_fn(|i| (0..3).map(|k| m[4 * i + k] * self.current[k]).sum());
     }
 }
@@ -87,6 +112,8 @@ pub(crate) struct VolumeList {
     pub(crate) dormant: Vec<Volume>,
     /// While set, edits leave the engine's brushes stale; `end_batch` rebuilds them once.
     pub(crate) batching: bool,
+    /// Whether the engine's brushes are behind the list.
+    stale: bool,
 }
 
 impl VolumeList {
@@ -95,16 +122,8 @@ impl VolumeList {
             list: Vec::new(),
             dormant: Vec::new(),
             batching: false,
+            stale: false,
         }
-    }
-
-    /// Starts a batch: edits skip the brush rebuild until `end_batch`.
-    pub(crate) const fn begin_batch(&mut self) {
-        self.batching = true;
-    }
-
-    pub(crate) const fn end_batch(&mut self) {
-        self.batching = false;
     }
 
     pub(crate) fn push(&mut self, volume: Volume) {
@@ -133,13 +152,16 @@ impl VolumeList {
             .filter(move |v| v.id == id)
     }
 
-    /// Moves every volume with the id (see `Volume::move_to`).
-    pub(crate) fn move_to(&mut self, id: u32, m: &[f32; 12]) {
-        self.list
-            .iter_mut()
-            .chain(&mut self.dormant)
-            .filter(|v| v.id == id)
-            .for_each(|v| v.move_to(m));
+    /// Moves every volume with the id (see `Volume::move_to`). Returns whether there are any.
+    pub(crate) fn move_to(&mut self, id: u32, m: &[f32; 12]) -> bool {
+        let mut known = false;
+        for v in self.list.iter_mut().chain(&mut self.dormant) {
+            if v.id == id {
+                v.move_to(m);
+                known = true;
+            }
+        }
+        known
     }
 
     /// Switches the volumes with this id on or off: an off volume is in no query (nor in the
@@ -207,6 +229,23 @@ pub(crate) struct VolumesGuard {
 }
 
 impl VolumesGuard {
+    /// Starts a batch: edits skip the brush rebuild until `end_batch`.
+    pub(crate) fn begin_batch(&mut self) {
+        self.guard.batching = true;
+    }
+
+    pub(crate) fn end_batch(&mut self) {
+        self.guard.batching = false;
+    }
+
+    /// `VolumeList::move_to`. A current stays one however it is turned, so unlike the other
+    /// changes this does not look for them.
+    pub(crate) fn move_to(&mut self, id: u32, m: &[f32; 12]) -> bool {
+        let known = self.guard.move_to(id, m);
+        self.guard.stale |= known;
+        known
+    }
+
     /// Sets the current of the volumes with this id, which the brushes do not depend on. Returns
     /// whether there are any.
     pub(crate) fn set_current(&mut self, id: u32, current: [f32; 3]) -> bool {
@@ -247,8 +286,9 @@ impl Drop for VolumesGuard {
     fn drop(&mut self) {
         if self.changed {
             self.note_currents();
+            self.guard.stale = true;
         }
-        if self.changed && !self.guard.batching {
+        if !self.guard.batching && std::mem::take(&mut self.guard.stale) {
             crate::shared::engine_brushes::sync(&self.guard);
         }
     }

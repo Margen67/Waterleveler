@@ -778,3 +778,45 @@ fn a_moved_volume_starts_from_its_first_shape_every_time() {
     assert!(!list.contains([92.0, 60.0, 4.0]));
     assert_eq!(list[0].flow, [10.0, 0.0, 3.0]);
 }
+
+#[test]
+fn a_hull_that_only_moves_keeps_the_sides_it_had() {
+    let points: Vec<[f32; 3]> = (0..24u8)
+        .map(|i| {
+            let (z, a) = (1.0 - f32::from(2 * i + 1) / 24.0, f32::from(i) * 2.4);
+            let r = (1.0 - z * z).sqrt();
+            [50.0 * r * a.cos(), 30.0 * r * a.sin(), 40.0 * z]
+        })
+        .collect();
+    let (hull, lo, hi) = Hull::from_points(&points).unwrap();
+    let made = Arc::new(hull);
+    let mut volume = Volume {
+        hull: Some(made.clone()),
+        ..water(1, lo, hi)
+    };
+    // Moves, turns, moves on, goes back, turns back and stops.
+    for (angle, x) in [
+        (0.0f32, 90.0),
+        (0.7, 100.0),
+        (0.7, 900.0),
+        (0.7, -900.0),
+        (0.0, 5.0),
+        (0.0, 5.0),
+    ] {
+        let (sin, cos) = angle.sin_cos();
+        let m = [cos, -sin, 0.0, x, sin, cos, 0.0, -x, 0.0, 0.0, 1.0, 7.0];
+        volume.move_to(&m);
+        let moved = volume.sides().unwrap();
+        let afresh = made.transformed(&m).0;
+        assert_eq!(moved.len(), afresh.sides().len());
+        for (a, b) in moved.iter().zip(afresh.sides()) {
+            assert_eq!(a.bevel, b.bevel);
+            let n = [a.plane[0], a.plane[1], a.plane[2]];
+            assert!(
+                near(n, [b.plane[0], b.plane[1], b.plane[2]], 1e-4),
+                "{a:?} {b:?}"
+            );
+            assert!((a.plane[3] - b.plane[3]).abs() < 0.02, "{a:?} {b:?}");
+        }
+    }
+}

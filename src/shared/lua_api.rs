@@ -637,14 +637,7 @@ pub(crate) unsafe fn l_move_volume(l: State) -> i32 {
             *slot = l.to_number(-1) as f32;
             l.set_top(-2);
         }
-        let known = {
-            let mut vols = volumes();
-            let known = m.iter().all(|n| n.is_finite()) && vols.with_id(id).next().is_some();
-            if known {
-                vols.move_to(id, &m);
-            }
-            known
-        };
+        let known = m.iter().all(|n| n.is_finite()) && volumes().move_to(id, &m);
         l.push_boolean(known);
         1
     }

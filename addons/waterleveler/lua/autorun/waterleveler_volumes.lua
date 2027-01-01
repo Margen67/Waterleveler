@@ -178,43 +178,32 @@ function WLWater.Attach(b, pos, ang)
     b.inverse = frame(pos, ang):GetInverseTR();
 end
 
---- The top three rows of a matrix, as the module's MoveVolume takes them.
----@param m VMatrix
----@return number[]
-function WLWater.MatrixRows(m)
-    local t = m:ToTable();
-    local a, b, c = t[1], t[2], t[3];
-    return {a[1], a[2], a[3], a[4], b[1], b[2], b[3], b[4], c[1], c[2], c[3], c[4]};
-end
-
 --- If the entity `b` follows has moved: sets b.matrix (from the shape the volume was made with
---- to where it is now) and b.lo, b.hi (the box around that), and returns the matrix.
+--- to where it is now) and returns its numbers in rows, as the module's MoveVolume takes them.
 ---@param b table
 ---@param ent Entity
----@return VMatrix?
+---@return number[]?
 function WLWater.Follow(b, ent)
     local pos, ang = WLWater.ParentPose(ent);
     if b.pos:IsEqualTol(pos, 0.05) and b.ang:IsEqualTol(ang, 0.05) then return; end
     b.pos, b.ang = pos, ang;
-    local m = frame(pos, ang) * b.inverse;
-    local mins, maxs = b.mins, b.maxs;
-    local lo, hi = m * mins, m * mins;
-    for i = 1, 7 do
-        local p = m * Vector(bit.band(i, 1) == 0 and mins.x or maxs.x, bit.band(i, 2) == 0 and mins.y or maxs.y, bit.band(i, 4) == 0 and mins.z or maxs.z);
-        lo.x, lo.y, lo.z = math.min(lo.x, p.x), math.min(lo.y, p.y), math.min(lo.z, p.z);
-        hi.x, hi.y, hi.z = math.max(hi.x, p.x), math.max(hi.y, p.y), math.max(hi.z, p.z);
-    end
-
-    b.matrix, b.lo, b.hi = m, lo, hi;
-    return m;
+    b.matrix = frame(pos, ang) * b.inverse;
+    return {b.matrix:Unpack()};
 end
 
---- The box around a volume where it is now.
+--- The box around a volume where it is now. Worked out when asked for: a volume moves far more often.
 ---@param b table
 ---@return Vector mins
 ---@return Vector maxs
 function WLWater.Bounds(b)
-    return b.lo or b.mins, b.hi or b.maxs;
+    local m = b.matrix;
+    if not m then return b.mins, b.maxs; end
+    local centre, half = (b.mins + b.maxs) * 0.5, (b.maxs - b.mins) * 0.5;
+    centre = m * centre;
+    local x, y, z, abs = half.x, half.y, half.z, math.abs;
+    local a, c, d, _, e, f, g, _, h, i, j = m:Unpack();
+    half:SetUnpacked(abs(a) * x + abs(c) * y + abs(d) * z, abs(e) * x + abs(f) * y + abs(g) * z, abs(h) * x + abs(i) * y + abs(j) * z);
+    return centre - half, centre + half;
 end
 
 --- The tool's preset shapes.

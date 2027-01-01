@@ -18,6 +18,7 @@ local boxes = {}; -- every volume (unordered: a removed one's place goes to the 
 -- Set whenever the volumes change; the draw hook then rebuilds its order even if the view is the same.
 local drawDirty = true;
 local byId = {};
+local parented = {}; -- by id, those that follow an entity
 local destroyBuilt; -- defined with the drawing code below
 local modeReset, modeAdd, modeRemove = 0, 1, 2;
 local function readBox()
@@ -118,7 +119,7 @@ local function removeBox(b)
     drawDirty = true;
     destroyBuilt(b);
     if waterlevelercore and b.moduleId then waterlevelercore.RemoveVolume(b.moduleId); end
-    byId[b.id] = nil;
+    byId[b.id], parented[b.id] = nil, nil;
     local last = boxes[#boxes];
     boxes[b.slot] = last;
     last.slot = b.slot;
@@ -135,7 +136,7 @@ net.Receive("wl_volumes", function()
         end
 
         drawDirty = true;
-        boxes, byId = {}, {};
+        boxes, byId, parented = {}, {}, {};
         local ownBrushes = net.ReadBool();
         if waterlevelercore then
             waterlevelercore.ClearVolumes();
@@ -152,6 +153,7 @@ net.Receive("wl_volumes", function()
                 b.slot = #boxes;
                 drawDirty = true;
                 byId[b.id] = b;
+                if b.parent then parented[b.id] = b; end
                 if b.hull then
                     makeHull(b);
                     b.flats = nil;
@@ -180,21 +182,19 @@ end);
 -- drawing are where the water is.
 hook.Add("Think", "wl_volumes_follow", function()
     local batching = false;
-    for _, b in ipairs(boxes) do
-        if b.parent then
-            local parent = Entity(b.parent);
-            local m = IsValid(parent) and not parent:IsDormant() and WLWater.Follow(b, parent);
-            if m then
-                -- The draw order, and where it is culled from, follow.
-                drawDirty, b.radius = true, nil;
-                if waterlevelercore and b.moduleId then
-                    if not batching then
-                        batching = true;
-                        waterlevelercore.BeginBatch();
-                    end
-
-                    waterlevelercore.MoveVolume(b.moduleId, WLWater.MatrixRows(m));
+    for _, b in pairs(parented) do
+        local parent = Entity(b.parent);
+        local rows = IsValid(parent) and not parent:IsDormant() and WLWater.Follow(b, parent);
+        if rows then
+            -- The draw order, and where it is culled from, follow.
+            drawDirty, b.radius = true, nil;
+            if waterlevelercore and b.moduleId then
+                if not batching then
+                    batching = true;
+                    waterlevelercore.BeginBatch();
                 end
+
+                waterlevelercore.MoveVolume(b.moduleId, rows);
             end
         end
     end

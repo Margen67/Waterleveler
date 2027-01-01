@@ -328,7 +328,7 @@ end
 local function storeOnParent(parent)
     local volumes = {};
     for _, b in pairs(parented) do
-        if b.parent == parent then volumes[#volumes + 1] = describe(b, b.inverse); end
+        if b.parent == parent then volumes[#volumes + 1] = b.stored; end
     end
 
     duplicator.ClearEntityModifier(parent, "waterleveler");
@@ -389,9 +389,8 @@ end
 -- moved as func_water_analog is: its object is a physics shadow that glides there, and keeps
 -- its one controller (the surface plane is relative to the object). Returns whether a fluid
 -- was moved.
-local function moveFluid(e, b)
-    local m = b.matrix;
-    local pos, ang = m * e.WLRest + b.shift, m:GetAngles();
+local function moveFluid(e, b, ang)
+    local pos = b.matrix * e.WLRest + b.shift;
     if e.WLPos:IsEqualTol(pos, 0.1) and e.WLAng:IsEqualTol(ang, 0.1) then return false; end
     e.WLPos, e.WLAng = pos, ang;
     if not e.WLFluid then -- only the volume's handle
@@ -415,27 +414,29 @@ end
 
 hook.Add("Tick", "wl_volumes_follow", function()
     if not next(parented) then return; end
-    local now, batching = CurTime(), false;
+    local now, sunk = CurTime(), nil; -- sunk: the parents that were kept from floating, once any moves
     for id, b in pairs(parented) do
         local e, parent = b.handle, b.parent;
         if IsValid(e) and IsValid(parent) then
-            local m = WLWater.Follow(b, parent);
-            if m then
-                if not batching then
-                    batching = true;
+            local rows = WLWater.Follow(b, parent);
+            if rows then
+                if not sunk then
+                    sunk = {};
                     waterleveler.BeginBatch();
                 end
 
-                waterleveler.MoveVolume(id, WLWater.MatrixRows(m));
-            end
-
-            if m then
+                waterleveler.MoveVolume(id, rows);
                 -- A change of its mass gives the parent its own buoyancy back, as does picking it up
                 -- on the x86-64 branch. It cannot float without moving.
-                if b.floats then setBuoyancy(parent, false); end
-                local moved = moveFluid(e, b);
+                if b.floats and not sunk[parent] then
+                    sunk[parent] = true;
+                    setBuoyancy(parent, false);
+                end
+
+                local ang = b.matrix:GetAngles();
+                local moved = moveFluid(e, b, ang);
                 for _, extra in ipairs(e.WLExtras or {}) do
-                    if IsValid(extra) then moved = moveFluid(extra, b) or moved; end
+                    if IsValid(extra) then moved = moveFluid(extra, b, ang) or moved; end
                 end
 
                 if moved then b.wakeAt = b.wakeAt or now + 0.25; end
@@ -449,7 +450,7 @@ hook.Add("Tick", "wl_volumes_follow", function()
         end
     end
 
-    if batching then waterleveler.EndBatch(); end
+    if sunk then waterleveler.EndBatch(); end
 end);
 
 -- Ties a new volume (its record and its entities) to opts.parent.
@@ -472,7 +473,7 @@ local function parentVolume(id, b, e, parent)
         rest(extra);
     end
 
-    parented[id] = b;
+    parented[id], b.stored = b, describe(b, b.inverse);
     storeOnParent(parent);
     parent:CallOnRemove("wl_volume_" .. id, function() if IsValid(e) then e:Remove(); end end);
     b.floats = e.WLFluidOptions ~= nil;
