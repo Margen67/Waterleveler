@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Margen67
 
 use crate::*;
+use std::collections::BTreeMap;
 use std::sync::{
     atomic::{AtomicUsize, Ordering},
     OnceLock,
@@ -240,31 +241,26 @@ bitflags::bitflags! {
 
 pub(crate) const ENTITY_EVENT_WATER_UNTOUCH: c_int = 1;
 
-/// Controllers destroyed by this module (address, contents) that
-/// vphysics objects may still point at.
-pub(crate) static DEAD_FLUIDS: Mutex<Vec<(usize, c_int)>> = Mutex::new(Vec::new());
-
-pub(crate) const DEAD_FLUIDS_MAX: usize = 256;
+/// Controllers destroyed by this module (address to contents) that vphysics objects may still
+/// point at. All of them: one tick can destroy any number before the first callback comes. The
+/// heap uses the addresses again, so this stays about as long as the most fluids there were.
+pub(crate) static DEAD_FLUIDS: Mutex<BTreeMap<usize, c_int>> = Mutex::new(BTreeMap::new());
 
 pub(crate) fn fluid_died(controller: usize, contents: c_int) {
-    let mut dead = DEAD_FLUIDS.lock_unpoisoned();
-    dead.retain(|d| d.0 != controller);
-    if dead.len() >= DEAD_FLUIDS_MAX {
-        dead.remove(0);
-    }
-    dead.push((controller, contents));
+    DEAD_FLUIDS.lock_unpoisoned().insert(controller, contents);
 }
 
 /// A new controller may reuse a dead one's address.
 pub(crate) fn fluid_born(controller: usize) {
-    DEAD_FLUIDS.lock_unpoisoned().retain(|d| d.0 != controller);
+    DEAD_FLUIDS.lock_unpoisoned().remove(&controller);
 }
 
 /// The contents of a fluid this module destroyed, if `fluid` is one.
 fn dead_fluid(fluid: *mut c_void) -> Option<c_int> {
-    // Never block inside an engine callback.
+    // Never block inside an engine callback. Nothing holds the lock across an engine call, and the
+    // callbacks come on the same thread, so this does not fail.
     let dead = DEAD_FLUIDS.try_lock().ok()?;
-    dead.iter().find(|e| e.0 == fluid as usize).map(|e| e.1)
+    dead.get(&(fluid as usize)).copied()
 }
 
 pub(crate) fn forget_dead_fluids() {

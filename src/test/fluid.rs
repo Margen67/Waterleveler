@@ -119,6 +119,14 @@ pub(crate) fn end_touch_with_a_destroyed_fluid_skips_the_splash_code() {
         assert_eq!(END_TOUCH_ORIGINAL_CALLS.load(Ordering::SeqCst), calls);
         assert_eq!(UNTOUCH_EVENTS.load(Ordering::SeqCst), 1);
     }
+    // One tick can destroy any number of fluids before the first callback comes.
+    for other in 0..1000 {
+        fluid_died(0x10000 + other * 0x10, Contents::WATER.bits());
+    }
+    let object = object.as_ptr().cast_mut().cast::<c_void>();
+    unsafe { hook_fluid_end_touch(std::ptr::null_mut(), object, dead as *mut c_void) };
+    assert_eq!(END_TOUCH_ORIGINAL_CALLS.load(Ordering::SeqCst), 3);
+    assert_eq!(UNTOUCH_EVENTS.load(Ordering::SeqCst), 2);
     forget_dead_fluids();
 }
 

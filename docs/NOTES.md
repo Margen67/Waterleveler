@@ -347,6 +347,8 @@ vphysics keeps a list of the fluids each physics object touches and calls the ga
 
 The object of a destroyed fluid can last one more physics step, and a prop that reaches it in that step makes vphysics call `FluidStartTouch` with the dead controller (water removed while it moves onto a prop: crashed within seconds on both branches). That one is skipped.
 
+The module remembers every controller it destroyed until the address is used again. It used to keep the last 256, but one tick can destroy more before the first callback comes: removing 400 fluids (200 diamonds) with props in them crashed the server on Windows and Linux, 100 did not. The list is only locked by the Lua thread and never across an engine call, so the callbacks' `try_lock` has nothing to lose to. Not handled: a fluid the game itself makes at a remembered address (`func_water_analog` made again by a map cleanup) would count as destroyed. Not seen.
+
 ## Multiplayer effects
 
 `waterleveler_mp_effects 1` (a replicated server convar, off by default) restores three things
