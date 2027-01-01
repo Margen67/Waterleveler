@@ -18,8 +18,8 @@
 --
 -- The volume is REAL to the engine's water logic (swimming, WaterLevel(),
 -- OnEntityWaterLevelChanged, bullet splashes) because the module adds it to the map's
--- collision data as a water brush. The translucent box you see (when the volume has a
--- material) is only drawn by the script: there is no real water surface shader.
+-- collision data as a water brush. What you see of it (when the volume has a material) is drawn by the
+-- client half, as the game's own water where the material is that.
 WLWater = WLWater or {};
 --- How far the collision box of a volume placed by `WLWater.Placement` reaches into the surface
 --- it rests on. The client draws the bottom of the volume this much shorter. The engine tests

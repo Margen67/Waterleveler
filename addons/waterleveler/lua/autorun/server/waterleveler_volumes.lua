@@ -315,11 +315,14 @@ function WLWater.Describe(id)
 end
 
 -- A copy of an entity takes the volumes that follow it along: they are kept in the entity's own
--- data, relative to it, instead of being copied as entities.
+-- data, relative to it, instead of being copied as entities. Returns whether any of them floats props.
 local function storeOnParent(parent)
-    local volumes = {};
+    local volumes, floats = {}, false;
     for _, b in pairs(parented) do
-        if b.parent == parent then volumes[#volumes + 1] = b.stored; end
+        if b.parent == parent then
+            volumes[#volumes + 1] = b.stored;
+            floats = floats or b.floats;
+        end
     end
 
     duplicator.ClearEntityModifier(parent, "waterleveler");
@@ -328,6 +331,7 @@ local function storeOnParent(parent)
             volumes = volumes
         });
     end
+    return floats;
 end
 
 local function unparent(id, b)
@@ -335,13 +339,8 @@ local function unparent(id, b)
     if not next(parented) then hook.Remove("Tick", "wl_volumes_follow"); end
     local parent = b.parent;
     if not IsValid(parent) then return; end
-    storeOnParent(parent);
     parent:RemoveCallOnRemove("wl_volume_" .. id);
-    for _, other in pairs(parented) do
-        if other.parent == parent and other.floats then return; end
-    end
-
-    if b.floats then setBuoyancy(parent, true); end
+    if not storeOnParent(parent) and b.floats then setBuoyancy(parent, true); end
 end
 
 -- Removals are gathered and done together: each change to the volumes rebuilds the engine's
@@ -498,10 +497,10 @@ local removeAny = CreateConVar("waterleveler_debug_remove_any", "0", FCVAR_REPLI
 --- Removes every volume the tool made whose box touches the box mins..maxs (volumes created
 --- by other Lua code are skipped unless waterleveler_debug_remove_any is 1). Returns how many went.
 function WLWater.RemoveInBox(mins, maxs)
-    local removed = 0;
+    local removed, any = 0, removeAny:GetBool();
     for _, e in ipairs(ents.FindByClass("wl_fluid")) do
         local b = boxes[e.WLVolumeId];
-        if b and (b.tool or removeAny:GetBool()) then
+        if b and (b.tool or any) then
             -- The box is global; a volume's own is relative to its chunk.
             local lo, hi = WLWater.Bounds(b);
             lo, hi = lo + b.shift, hi + b.shift;
@@ -764,7 +763,7 @@ local function restore(ply, data, pos, ang, parent)
 
     local opts = {
         liquid = data.liquid,
-        fluid = data.fluid ~= false,
+        fluid = data.fluid,
         fluidOptions = WLWater.CleanFluid(turnCurrent(istable(data.fluidOptions) and data.fluidOptions or {}, m)),
         material = isstring(data.material) and data.material or "",
         look = data.look,

@@ -52,20 +52,26 @@ local lookConvars = {
 };
 
 local channels = {"r", "g", "b"};
+-- Below 0: the material's own.
+local lookDefaults = {
+    refract_amount = "-1",
+    reflect_amount = "-1",
+    ripple_size = "1",
+    ripple_speed = "1"
+};
+
 for name, value in pairs(WLWater.DefaultLook) do
     local convar = lookConvars[name];
     if isnumber(value) then
-        TOOL.ClientConVar[convar] = tostring(value);
+        lookDefaults[convar] = tostring(value);
     else
         for _, channel in ipairs(channels) do
-            TOOL.ClientConVar[convar .. "_" .. channel] = tostring(value[channel]);
+            lookDefaults[convar .. "_" .. channel] = tostring(value[channel]);
         end
     end
 end
 
--- Below 0: the material's own.
-TOOL.ClientConVar.refract_amount, TOOL.ClientConVar.reflect_amount = "-1", "-1";
-TOOL.ClientConVar.ripple_size, TOOL.ClientConVar.ripple_speed = "1", "1";
+table.Merge(TOOL.ClientConVar, lookDefaults);
 local defaults = TOOL.ClientConVar; -- the menu's reset button needs them after TOOL is gone
 local debugOptions = {"debug_fill", "debug_outline"};
 local minSize, maxSize = 1, 32768;
@@ -380,7 +386,8 @@ if CLIENT then
                 value = math.max(value, ends[1]:GetInt() + 1);
             end
 
-            RunConsoleCommand(held == 1 and from or to, math.Clamp(value, -max, max));
+            value = math.Clamp(value, -max, max);
+            if value ~= ends[held]:GetInt() then RunConsoleCommand(held == 1 and from or to, value); end
         end
 
         ---@diagnostic disable-next-line: inject-field
@@ -400,19 +407,23 @@ if CLIENT then
 
         ---@diagnostic disable-next-line: inject-field
         track.OnCursorMoved = function(_, x) if held then drag(x); end end;
+        local knobColor, nameColor = Color(40, 130, 220), Color(60, 60, 60);
+        local function drawKnob(x, name, at)
+            draw.RoundedBox(5, x - 5, line - 5, 10, 10, knobColor);
+            draw.SimpleText(name, "DermaDefault", at, line + 7, nameColor, TEXT_ALIGN_CENTER);
+        end
+
         ---@diagnostic disable-next-line: inject-field
         track.Paint = function(_, w)
             local a, b = knob(1), knob(2);
+            local middle = (a + b) * 0.5;
             surface.SetDrawColor(150, 150, 150);
             surface.DrawRect(margin, line - 1, w - 2 * margin, 2);
-            surface.SetDrawColor(40, 130, 220);
+            surface.SetDrawColor(knobColor);
             surface.DrawRect(a, line - 2, b - a, 4);
-            for i, x in ipairs({a, b}) do
-                draw.RoundedBox(5, x - 5, line - 5, 10, 10, Color(40, 130, 220));
-                -- Side by side, the names would be on top of each other.
-                local at = i == 1 and math.min(x, (a + b) * 0.5 - 15) or math.max(x, (a + b) * 0.5 + 15);
-                draw.SimpleText(i == 1 and "Start" or "End", "DermaDefault", at, line + 7, Color(60, 60, 60), TEXT_ALIGN_CENTER);
-            end
+            -- Side by side, the names would be on top of each other.
+            drawKnob(a, "Start", math.min(a, middle - 15));
+            drawKnob(b, "End", math.max(b, middle + 15));
         end;
         return row;
     end
@@ -753,24 +764,16 @@ if CLIENT then
             cvars.AddChangeCallback("waterleveler_" .. name, function() timer.Create("waterleveler_panel", 0, 1, refresh); end, "waterleveler_panel");
         end
 
-        ---@diagnostic disable-next-line: undefined-field
-        for _, item in ipairs(debugForm.Items or {}) do
-            if IsValid(item) then item:DockPadding(10, 2, 10, 0); end
-        end
-
-        ---@diagnostic disable-next-line: undefined-field
-        for _, item in ipairs(lookForm.Items or {}) do
-            if IsValid(item) then item:DockPadding(10, 2, 10, 0); end
+        -- Tighter rows: the forms' items start with 10 units of padding above them.
+        for _, form in ipairs({debugForm, lookForm, panel}) do
+            ---@diagnostic disable-next-line: undefined-field
+            for _, item in ipairs(form.Items or {}) do
+                if IsValid(item) then item:DockPadding(10, 2, 10, 0); end
+            end
         end
 
         lookForm:DockPadding(0, 0, 0, 6);
         debugForm:DockPadding(0, 0, 0, 2);
-        -- Tighter rows: the form's items start with 10 units of padding above them.
-        ---@diagnostic disable-next-line: undefined-field
-        for _, item in ipairs(panel.Items or {}) do
-            if IsValid(item) then item:DockPadding(10, 2, 10, 0); end
-        end
-
         -- A little more room above the Liquid and Material rows, the water
         -- options, the Debug section and the reset button.
         for _, ctrl in ipairs({liquidRow, materialRow, fog, lookForm, debugForm, reset}) do
@@ -843,10 +846,8 @@ if CLIENT then
     end
 
     cvars.AddChangeCallback("waterleveler_look", updateLook, "waterleveler_preview_look");
-    for name, var in pairs(lookConvars) do
-        for _, suffix in ipairs(IsColor(WLWater.DefaultLook[name]) and {"_r", "_g", "_b"} or {""}) do
-            cvars.AddChangeCallback("waterleveler_" .. var .. suffix, updateLook, "waterleveler_preview_look");
-        end
+    for name in pairs(lookDefaults) do
+        cvars.AddChangeCallback("waterleveler_" .. name, updateLook, "waterleveler_preview_look");
     end
 
     updateLook();

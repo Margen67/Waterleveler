@@ -30,14 +30,16 @@ local function effect(name, pos, normal, scale, slime)
     util.Effect(name, data);
 end
 
+local liquid = bit.bor(CONTENTS_WATER, CONTENTS_SLIME);
 local function isWater(contents)
-    return bit.band(contents, bit.bor(CONTENTS_WATER, CONTENTS_SLIME)) ~= 0;
+    return bit.band(contents, liquid) ~= 0;
 end
 
 -- CBasePlayer::Splash: a ripple when slow, a splash when fast.
 local function bodySplash(ply, mv)
+    if not levelBefore then return; end
     local wasDry, dry = levelBefore == 0, ply:WaterLevel() == 0;
-    if not levelBefore or wasDry == dry then return; end
+    if wasDry == dry then return; end
     local pos = mv:GetOrigin();
     local slime = bit.band(util.PointContents(pos), CONTENTS_SLIME) ~= 0;
     if mv:GetVelocity():Length() < 300 then
@@ -53,8 +55,9 @@ local function meleeSplash(ply, mv)
     local weapon = ply:GetActiveWeapon();
     if not IsValid(weapon) then return; end
     local delay = refire[weapon:GetClass()];
+    if not delay then return; end
     local now = CurTime();
-    if not delay or now < nextSwing or now < weapon:GetNextPrimaryFire() then return; end
+    if now < nextSwing or now < weapon:GetNextPrimaryFire() then return; end
     nextSwing = now + delay;
     local from = ply:GetShootPos();
     local swing = util.TraceLine({

@@ -18,8 +18,8 @@ local boxes = {}; -- every volume (unordered: a removed one's place goes to the 
 local drawDirty = true;
 local byId = {};
 local parented = {}; -- by id, those that follow an entity
-local applyNative; -- defined with the materials below
-local destroyBuilt, updateHooks; -- defined with the drawing code below
+local applyNative, forget; -- defined with the materials below
+local updateHooks; -- defined with the drawing code below
 local modeReset, modeAdd, modeRemove = 0, 1, 2;
 local function readVector()
     return Vector(net.ReadFloat(), net.ReadFloat(), net.ReadFloat());
@@ -121,8 +121,10 @@ function WLWater.AnyInBox(mins, maxs)
     local cv = GetConVar("waterleveler_debug_remove_any");
     local any = cv and cv:GetBool();
     for _, b in ipairs(boxes) do
-        local lo, hi = WLWater.Bounds(b);
-        if (b.tool or any) and lo.x <= maxs.x and hi.x >= mins.x and lo.y <= maxs.y and hi.y >= mins.y and lo.z <= maxs.z and hi.z >= mins.z then return true; end
+        if b.tool or any then
+            local lo, hi = WLWater.Bounds(b);
+            if lo.x <= maxs.x and hi.x >= mins.x and lo.y <= maxs.y and hi.y >= mins.y and lo.z <= maxs.z and hi.z >= mins.z then return true; end
+        end
     end
     return false;
 end
@@ -131,7 +133,7 @@ end
 -- The last volume takes its place in `boxes`, which `slot` indexes.
 local function removeBox(b)
     drawDirty = true;
-    destroyBuilt(b);
+    forget(b);
     if waterlevelercore and b.moduleId then waterlevelercore.RemoveVolume(b.moduleId); end
     byId[b.id], parented[b.id] = nil, nil;
     local last = boxes[#boxes];
@@ -146,7 +148,7 @@ net.Receive("wl_volumes", function()
     local mode = net.ReadUInt(2);
     if mode == modeReset then
         for _, b in ipairs(boxes) do
-            destroyBuilt(b);
+            forget(b);
         end
 
         drawDirty = true;
@@ -624,69 +626,43 @@ end
 
 -- What is on the screen has its place already: much refraction only scatters what is far away.
 local maxScreenRefract = 0.1;
--- The copies of a Water material that a volume is drawn with. The reflection and refraction the
--- game draws for a view are for one level surface: whatever they are not for refracts what is on
--- the screen.
-local function waterFor(source)
-    local copies = {};
-    -- `above`: of the material from above, else of the one from below. `reflects` and `fogged` are
-    -- whether it does that. `onScreen`: it refracts the screen.
-    local function from(above, reflects, fogged, onScreen)
-        local side = above and source.above or source.below;
-        local changes = {
-            ["$abovewater"] = above and fogged and 1 or 0
-        };
-
-        if onScreen then changes["$refracttexture"], changes["$refractamount"] = frameTexture, math.min(side.refractAmount, maxScreenRefract); end
-        -- Without the reflection texture the shader takes the cheap look of water far away for the whole
-        -- face, if there is a cubemap for it: black on a mesh, which has none.
-        if not reflects or not (side.reflects or side.cheap) then changes["$reflecttexture"], changes["$envmap"], changes["$forcecheap"], changes["$forceexpensive"] = false, false, false, 1; end
-        local copy = copyWater(side, changes);
-        -- Only a surface seen from above over fog can tell from it how deep the water is. Any other is
-        -- fogged by how far away it is, but what it refracts has the fog it needs.
-        if not fogged then setStrength(copy, 0); end
-        copies[#copies + 1] = {
-            material = copy,
-            side = side,
-            onScreen = onScreen
-        };
-        return copy;
-    end
-
-    local water = {
-        copies = copies,
-        fogStart = source.fogStart,
-        fogEnd = source.fogEnd,
-        -- The surface of the view's water, and the same without fog.
-        above = from(true, true, true),
-        below = from(false, true, true),
-        clear = from(true, true, false),
-        clearBelow = from(false, true, false),
-        -- Any other surface, as for a map's second pool: with the reflection of the view's water.
-        other = from(true, true, false, true),
-        -- Any other face, from outside and from inside.
-        side = from(true, false, false, true),
-        inner = from(false, false, true, true),
-        innerClear = from(false, false, false, true)
+-- The copies of a Water material that a volume is drawn with, each made when it is first needed. The
+-- reflection and refraction the game draws for a view are for one level surface: whatever they are not for
+-- refracts what is on the screen.
+--   above     it is a copy of the material from above, else of the one from below
+--   reflects, fogged  whether it does that
+--   onScreen  it refracts the screen
+local function kind(above, reflects, fogged, onScreen)
+    return {
+        above = above,
+        reflects = reflects,
+        fogged = fogged,
+        onScreen = onScreen
     };
-
-    local overlay = water.below:GetString("$underwateroverlay") or "";
-    if overlay ~= "" then
-        warped[water.below] = overlay;
-        applyWarp(water.below);
-    end
-    return water;
 end
 
--- Gives the copies the fog, colors and ripples of `look` (WLWater.CleanLook), and their own of what it lacks.
+local kinds = {
+    -- The surface of the view's water, and the same without fog.
+    above = kind(true, true, true),
+    below = kind(false, true, true),
+    clear = kind(true, true, false),
+    clearBelow = kind(false, true, false),
+    -- Any other surface, as for a map's second pool: with the reflection of the view's water.
+    other = kind(true, true, false, true),
+    -- Any other face, from outside and from inside.
+    side = kind(true, false, false, true),
+    inner = kind(false, false, true, true),
+    innerClear = kind(false, false, false, true)
+};
+
+-- Gives `copies` the fog, colors and ripples of `look` (WLWater.CleanLook), and their own of what it lacks.
 local lookColors = {
     ["$fogcolor"] = "fogColor",
     ["$refracttint"] = "refractColor",
     ["$reflecttint"] = "reflectColor"
 };
 
-local function applyLook(water, look)
-    water.fogStart, water.fogEnd = look.fogStart, look.fogEnd;
+local function applyLook(copies, look)
     local size, speed = look.rippleSize or 1, look.rippleSpeed or 1;
     local colors = {};
     for key, name in pairs(lookColors) do
@@ -694,7 +670,7 @@ local function applyLook(water, look)
         colors[key] = Vector(c.r / 255, c.g / 255, c.b / 255);
     end
 
-    for _, copy in ipairs(water.copies) do
+    for _, copy in ipairs(copies) do
         local material, side = copy.material, copy.side;
         for key, color in pairs(colors) do
             material:SetVector(key, color);
@@ -728,19 +704,65 @@ local function applyLook(water, look)
     end
 end
 
+local waterCopies = {};
+waterCopies.__index = function(water, name)
+    local made = kinds[name];
+    if not made then return; end
+    local side = made.above and water.source.above or water.source.below;
+    local changes = {
+        ["$abovewater"] = made.above and made.fogged and 1 or 0
+    };
+
+    if made.onScreen then changes["$refracttexture"], changes["$refractamount"] = frameTexture, math.min(side.refractAmount, maxScreenRefract); end
+    -- Without the reflection texture the shader takes the cheap look of water far away for the whole
+    -- face, if there is a cubemap for it: black on a mesh, which has none.
+    if not made.reflects or not (side.reflects or side.cheap) then changes["$reflecttexture"], changes["$envmap"], changes["$forcecheap"], changes["$forceexpensive"] = false, false, false, 1; end
+    local material = copyWater(side, changes);
+    water[name] = material;
+    -- Only a surface seen from above over fog can tell from it how deep the water is. Any other is
+    -- fogged by how far away it is, but what it refracts has the fog it needs.
+    if not made.fogged then setStrength(material, 0); end
+    local copy = {
+        material = material,
+        side = side,
+        onScreen = made.onScreen
+    };
+
+    table.insert(water.copies, copy);
+    if water.look then applyLook({copy}, water.look); end
+    local overlay = name == "below" and material:GetString("$underwateroverlay") or "";
+    if overlay ~= "" then
+        warped[material] = overlay;
+        applyWarp(material);
+    end
+    return material;
+end;
+
 -- The entry of a material, with the fog and colors of `look` if there is one and it is water.
-local mat;
-mat = function(name, look)
+-- No material is ever freed: the copies for a look that no volume has any more go to the next look.
+local spare = {}; -- by the material's name
+local function mat(name, look)
     if look and not sourceOf(name) then look = nil; end
     -- The preview has one of its own, which changes with its look.
     local id = look and name .. "|" .. (look.preview and "preview" or look.key) or name;
     local entry = cache[id];
-    if entry == nil then
+    if not entry and look and not look.preview then
+        entry = table.remove(spare[name] or {});
+        cache[id] = entry;
+    end
+
+    if not entry then
         local source, m = sourceOf(name), load(name);
         if source then
-            local water = waterFor(source);
+            local water = setmetatable({
+                source = source,
+                copies = {},
+                fogStart = source.fogStart,
+                fogEnd = source.fogEnd
+            }, waterCopies);
+
             entry = {
-                mat = water.side,
+                mat = water.above,
                 color = color_white,
                 vcol = false,
                 water = water
@@ -810,11 +832,13 @@ mat = function(name, look)
     end
 
     if look and entry.look ~= look.key then
-        entry.look = look.key;
-        applyLook(entry.water, look);
+        entry.look, entry.id = look.key, id;
+        local water = entry.water;
+        water.look, water.fogStart, water.fogEnd = look, look.fogStart, look.fogEnd;
+        applyLook(water.copies, look);
     end
     return entry;
-end;
+end
 
 -- Gives the module the materials the surface of the volume `id` has, if it is water. Returns whether there is one.
 local function setWater(id, water)
@@ -826,7 +850,39 @@ local canBeWater = waterlevelercore ~= nil and waterlevelercore.SetMainView ~= n
 applyNative = function(b)
     if b.material == "" then return; end
     b.entry = mat(b.material, b.look);
+    b.entry.users = (b.entry.users or 0) + 1;
     if canBeWater and b.moduleId then setWater(b.moduleId, b.entry.water); end
+end;
+
+-- Frees the meshes of a volume.
+local function destroyBuilt(bx)
+    if bx.lines then
+        for _, lines in pairs(bx.lines) do
+            lines:Destroy();
+        end
+
+        bx.lines = nil;
+    end
+
+    if bx.built then
+        for _, m in pairs(bx.built.meshes) do
+            if m then m:Destroy(); end
+        end
+
+        bx.built = nil;
+    end
+end
+
+-- Lets go of what a volume that is gone was drawn with.
+forget = function(b)
+    destroyBuilt(b);
+    local entry = b.entry;
+    if not entry then return; end
+    entry.users = entry.users - 1;
+    if entry.users > 0 or not entry.look then return; end
+    cache[entry.id] = nil;
+    spare[b.material] = spare[b.material] or {};
+    table.insert(spare[b.material], entry);
 end;
 
 local waterFog = CreateClientConVar("waterleveler_water_fog", "1", true, false, "Fog in volumes that are drawn as the game's own water", 0, 1);
@@ -1134,24 +1190,6 @@ local function hullFaces(bx)
     return faces;
 end
 
-destroyBuilt = function(bx)
-    if bx.lines then
-        for _, lines in pairs(bx.lines) do
-            lines:Destroy();
-        end
-
-        bx.lines = nil;
-    end
-
-    if bx.built then
-        for _, m in pairs(bx.built.meshes) do
-            if m then m:Destroy(); end
-        end
-
-        bx.built = nil;
-    end
-end;
-
 local preview = {}; -- the tool's preview volume: the mesh of its current size, around the origin
 local previewMatrix = Matrix(); -- reused: only its translation changes
 local previewCentre, previewMins, previewMaxs = Vector(), Vector(), Vector(); -- reused each frame
@@ -1444,18 +1482,18 @@ end
 
 -- The surface of the view's water, or of the volume drawn apart for it. What the game refracts for it has
 -- everything below it, so it is drawn before what is translucent, like a map's.
+local copied = {}; -- the materials that have the textures of the latter
 local function drawSurface(built, water, isView)
     if isView and viewInside then return drawPart(built, inSurface, viewFog and water.below or water.clearBelow); end
-    if (water.copied or false) == isView then
-        water.copied = not isView;
+    local surface = waterFog:GetBool() and water.above or water.clear;
+    if (copied[surface] or false) == isView then
+        copied[surface] = not isView;
         for key, texture in pairs(textures) do
-            for _, material in ipairs({water.above, water.clear}) do
-                material:SetTexture(key, isView and texture.from or texture.to);
-            end
+            surface:SetTexture(key, isView and texture.from or texture.to);
         end
     end
 
-    drawPart(built, outSurface, waterFog:GetBool() and water.above or water.clear);
+    drawPart(built, outSurface, surface);
 end
 
 -- The faces that refract the screen: drawn after what is translucent, which they would hide.
@@ -1482,11 +1520,9 @@ end
 local drawFill;
 -- Whether a volume farther away has faces that are drawn late.
 local lateBehind = false;
--- True while the draw hook draws the volumes in one go, and whether the flat lighting is
--- already set in that pass.
-local batching, lightMode = false, 0; -- lightMode: what the pass last set up (0 nothing, 1 flat, 2 directional)
--- In a pass the reset of the face state waits for whatever needs it (an outline, the end of the
--- pass) instead of running after every volume; CurTime is read once.
+local lightMode = 0; -- the lighting the pass last set up (0 nothing, 1 flat, 2 directional)
+-- The reset of the face state waits for whatever needs it (an outline, the end of the pass) instead
+-- of running after every volume; CurTime is read once.
 local pendingReset, passTime = false, 0;
 local function settleFaceState()
     if pendingReset then
@@ -1531,18 +1567,15 @@ drawFill = function(bx, top, late)
     end
 
     -- Animated once per distinct time, however many volumes share the material.
-    if top.animate then
-        local now = batching and passTime or CurTime();
-        if top.lastAnimated ~= now then
-            top.lastAnimated = now;
-            top.animate(now);
-        end
+    if top.animate and top.lastAnimated ~= passTime then
+        top.lastAnimated = passTime;
+        top.animate(passTime);
     end
 
     -- Nothing changes the lighting between the volumes of a pass, so a volume that needs what
-    -- the last one set up skips it. The preview is drawn alone, and always sets it.
+    -- the last one set up skips it.
     local mode = top.directional and 2 or 1;
-    if not (batching and lightMode == mode) then
+    if lightMode ~= mode then
         if mode == 2 then
             -- A bump map only shows under uneven light (a brush gets the map's lightmap): light
             -- from above, dimmer from the sides.
@@ -1625,8 +1658,11 @@ drawFill = function(bx, top, late)
             sizeZ = sizeZ,
             entry = top,
             faces = owner.faces,
-            meshes = {},
-            build = function(part)
+            meshes = {}
+        };
+
+        if water then
+            built.build = function(part)
                 local surface, inward = part == outSurface or part == inSurface, part >= inSides;
                 local list = {};
                 for _, f in ipairs(faces) do
@@ -1636,10 +1672,11 @@ drawFill = function(bx, top, late)
                 -- A group's faces are already there each way.
                 local front = grouped or not inward;
                 return build(list, front, not front);
-            end
-        };
+            end;
+        else
+            built.meshes.all = build(faces, true, not grouped);
+        end
 
-        if not water then built.meshes.all = build(faces, true, not grouped); end
         owner.built = built;
     end
 
@@ -1653,11 +1690,7 @@ drawFill = function(bx, top, late)
 
     if bx.matrix then cam.PopModelMatrix(); end
     if moved then cam.PopModelMatrix(); end
-    if batching then
-        pendingReset = true;
-    else
-        resetFaceState();
-    end
+    pendingReset = true;
 end;
 
 -- What the Water Volume tool is about to make: drawn with the volumes, and in the module a
@@ -1737,7 +1770,7 @@ local coneFov, coneW, coneH, coneTan, coneSec = -1, 0, 0, math.huge, math.huge;
 -- enough volumes for it to pay off.
 local cullMinVolumes = 4;
 local function drawAll(late)
-    batching, lightMode, passTime, lateBehind = true, 0, CurTime(), false;
+    lightMode, passTime, lateBehind = 0, CurTime(), false;
     for i = 1, drawCount do
         local bx = drawOrder[i].box;
         if not (viewHidden and viewWater == bx.moduleId) then drawVolume(bx, late); end
@@ -1745,7 +1778,6 @@ local function drawAll(late)
 
     if ghost and not (viewHidden and viewWater == ghost.moduleId) then drawVolume(ghost, late); end
     settleFaceState();
-    batching = false;
 end
 
 local function drawBefore(depth, skybox)
