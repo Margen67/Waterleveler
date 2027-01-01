@@ -86,6 +86,7 @@ pub(crate) unsafe fn open_client(l: State) -> i32 {
                     (c"SetBrushes", l_set_brushes),
                     (c"SetVolumeWater", l_set_volume_water),
                     (c"SetWaterFog", l_set_water_fog),
+                    (c"SetDryView", l_set_dry_view),
                     (c"ViewWater", l_view_water),
                 ],
             );

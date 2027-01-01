@@ -320,7 +320,7 @@ pub(crate) fn prune_calls_are_found_in_client_dll() {
     unsafe { prune_calls_are_found(map_image_exec(&d, &parse_pe(&d)), PRUNE_SIG) };
 }
 
-/// A view's water is the volume the eye is in, else the closest level surface below it, and only
+/// A view's water is the volume the eye is in, else the closest one with a level surface, and only
 /// volumes with materials count.
 #[test]
 pub(crate) fn a_view_gets_the_right_water() {
@@ -345,9 +345,9 @@ pub(crate) fn a_view_gets_the_right_water() {
     assert_eq!(seen([50.0, 50.0, 20.0]), Some((1, 50.0, true)));
     assert_eq!(seen([50.0, 50.0, 90.0]), Some((1, 50.0, false)));
     assert_eq!(seen([250.0, 50.0, 90.0]), Some((2, 80.0, false)));
-    // Below the surface beside a pool: that one cannot be seen from above.
-    assert_eq!(seen([190.0, 50.0, 70.0]), Some((1, 50.0, false)));
-    assert_eq!(seen([190.0, 50.0, 10.0]), None);
+    // Beside a pool it is the closest one, also from below its surface.
+    assert_eq!(seen([190.0, 50.0, 70.0]), Some((2, 80.0, false)));
+    assert_eq!(seen([110.0, 50.0, 10.0]), Some((1, 50.0, false)));
     assert_eq!(seen([450.0, 50.0, 20.0]), None);
     assert_eq!(seen([650.0, 50.0, 20.0]), None);
     // The tool's preview is switched off for everything else.

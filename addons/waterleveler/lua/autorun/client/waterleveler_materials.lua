@@ -7,7 +7,6 @@ local rowHeight = 56;
 local pageSize = 1000; -- rows shown at once; the list ends with a button for more
 local colorRow, colorHover, colorSelected = Color(245, 245, 245), Color(222, 232, 246), Color(70, 130, 200);
 local colorText, colorTextSelected, colorEdge = Color(30, 30, 30), color_white, Color(200, 200, 200);
-local solidName = "Solid color"; -- what the tool's material is set to for one translucent colour
 -- Every .vmt of a search path, found a few directories at a time so the game does not stall
 -- (a big game has tens of thousands). The result is kept for the next time the window opens.
 local scans = {};
@@ -253,7 +252,6 @@ function WLWater.OpenMaterialPicker(current, onPick)
     list:DockMargin(0, 4, 0, 4);
     -- The rows: {value = what the tool's material is set to, label, kind}.
     local entries, rows, shown = {}, {}, 0;
-    local solidR, solidG, solidB = GetConVar("waterleveler_color_r"), GetConVar("waterleveler_color_g"), GetConVar("waterleveler_color_b");
     local function liquid()
         return WLWater.IsSlime(GetConVar("waterleveler_liquid"):GetString()) and "slime" or "water";
     end
@@ -280,10 +278,7 @@ function WLWater.OpenMaterialPicker(current, onPick)
                 surface.DrawRect(0, 0, w, h);
                 surface.SetDrawColor(colorEdge);
                 surface.DrawOutlinedRect(0, 0, w, h);
-                if entry.kind == "solid" then
-                    surface.SetDrawColor(solidR:GetInt(), solidG:GetInt(), solidB:GetInt());
-                    surface.DrawRect(4, 4, h - 8, h - 8);
-                elseif entry.kind == "none" then
+                if entry.kind == "none" then
                     surface.SetDrawColor(colorEdge);
                     surface.DrawOutlinedRect(4, 4, h - 8, h - 8);
                     surface.DrawLine(4, 4, h - 4, h - 4);
@@ -373,11 +368,10 @@ function WLWater.OpenMaterialPicker(current, onPick)
             };
         end
 
-        -- Not while searching: "Nothing", the solid colour and the usual materials.
+        -- Not while searching: "Nothing" and the usual materials.
         local pinned = {};
         if text == "" then
             add("", "Nothing", "none");
-            add(solidName, solidName, "solid");
             for _, name in ipairs(WLWater.PinnedMaterials(kind)) do
                 pinned[name:lower()] = true;
                 add(name, name, "material");

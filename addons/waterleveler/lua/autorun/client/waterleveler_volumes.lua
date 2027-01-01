@@ -3,8 +3,7 @@
 -- The client half of the Water Volume script (drawing, materials,
 -- the debug commands). Shared parts: autorun/waterleveler_volumes.lua.
 -- The server sends the volumes (the "wl_volumes" net message); each one is drawn as a
--- translucent mesh with its material (or as one solid colour), and
--- one with neither is not drawn at all. The Debug section of the tool's menu draws every
+-- translucent mesh with its material, and one without is not drawn at all. The Debug section of the tool's menu draws every
 -- volume as a solid colour and/or outlined (blue water, green slime), whatever it looks like.
 -- The engine side of the volumes on this client is the client module (waterlevelercore),
 -- loaded by autorun/client/waterleveler.lua.
@@ -35,7 +34,6 @@ local function readBox()
         maxs = maxs,
         material = net.ReadString(),
         liquid = net.ReadString(),
-        solid = net.ReadBool(),
         tool = net.ReadBool(),
         persist = true -- as opposed to the tool's preview
     };
@@ -63,7 +61,6 @@ local function readBox()
     end
 
     if net.ReadBool() then b.current = {net.ReadFloat(), net.ReadFloat(), net.ReadFloat()}; end
-    if b.solid then b.color = net.ReadColor(); end
     return b;
 end
 
@@ -479,19 +476,23 @@ local function waterFor(name, m)
         return copyWater(above and name or bottom, above and m or below, changes);
     end
 
+    -- How much of its fog there is over a typical way through a side or another volume (96 units).
+    local near, far = m:GetFloat("$fogstart") or 0, m:GetFloat("$fogend") or 0;
+    local murk = far > near and math.Clamp((96 - near) / (far - near), 0.1, 0.8) or 0.1;
     local water = {
-        -- The surface of the view's water, and its sides without reflections.
+        -- The surface of the view's water.
         above = from(true, true, true),
-        side = from(true, false, true),
         below = from(false, true, true),
         -- The same without fog.
         clear = from(true, true, false),
-        clearSide = from(true, false, false),
         clearBelow = from(false, true, false),
-        -- Any other face, from outside and from inside. The reflection is that of the view's water, as
-        -- for a map's second pool; without any, more of the fog's color shows where the water is.
-        outer = from(true, true, false, frameTexture, 0.1),
-        outerPlain = from(true, false, false, frameTexture, 0.25),
+        -- Any other face, from outside (the last two are without fog) and from inside. The reflection is
+        -- that of the view's water, as for a map's second pool; without any, more of the fog's color
+        -- shows where the water is.
+        outer = from(true, true, false, frameTexture, murk),
+        outerPlain = from(true, false, false, frameTexture, math.max(murk, 0.25)),
+        outerClear = from(true, true, false, frameTexture, 0.1),
+        outerPlainClear = from(true, false, false, frameTexture, 0.25),
         inner = from(false, false, true, frameTexture),
         innerClear = from(false, false, false, frameTexture)
     };
@@ -596,22 +597,33 @@ local function setWater(id, water)
 end
 
 local canBeWater = waterlevelercore ~= nil and waterlevelercore.SetVolumeWater ~= nil;
-applyNative = function(b) if canBeWater and b.moduleId then setWater(b.moduleId, not b.solid and b.material ~= "" and mat(b.material).water); end end;
+applyNative = function(b) if canBeWater and b.moduleId then setWater(b.moduleId, b.material ~= "" and mat(b.material).water); end end;
 local waterFog = CreateClientConVar("waterleveler_water_fog", "1", true, false, "Fog in volumes that are drawn as the game's own water", 0, 1);
-local fogOn;
 local function applyWaterFog()
-    fogOn = waterFog:GetBool();
-    if waterlevelercore and waterlevelercore.SetWaterFog then waterlevelercore.SetWaterFog(fogOn); end
+    if waterlevelercore and waterlevelercore.SetWaterFog then waterlevelercore.SetWaterFog(waterFog:GetBool()); end
 end
 
 cvars.AddChangeCallback("waterleveler_water_fog", applyWaterFog, "wl_volumes_fog");
 applyWaterFog();
--- The volume that is the water of this view, and whether the view is from inside it. In the
--- reflection and refraction views it is not drawn: its surface is where they end up.
-local viewWater, viewInside, viewHidden;
+-- Underwater the player's water level decides whether there is fog, not where the camera is. It says
+-- nothing about other cameras, and is not kept up in a vehicle.
+if waterlevelercore and waterlevelercore.SetDryView then
+    hook.Add("RenderScene", "wl_volumes_fog", function(origin)
+        local ply = LocalPlayer();
+        if ply:WaterLevel() < 3 and ply:Alive() and not ply:InVehicle() and ply:GetViewEntity() == ply and ply:GetObserverMode() == OBS_MODE_NONE then
+            waterlevelercore.SetDryView(origin.x, origin.y, origin.z);
+        else
+            waterlevelercore.SetDryView();
+        end
+    end);
+end
+
+-- The volume that is the water of this view, whether the view is from inside it, and whether it has
+-- fog. In the reflection and refraction views it is not drawn: its surface is where they end up.
+local viewWater, viewInside, viewHidden, viewFog;
 local function findViewWater()
     viewWater, viewInside, viewHidden = nil, nil, false;
-    if waterlevelercore and waterlevelercore.ViewWater then viewWater, viewInside, viewHidden = waterlevelercore.ViewWater(); end
+    if waterlevelercore and waterlevelercore.ViewWater then viewWater, viewInside, viewHidden, viewFog = waterlevelercore.ViewWater(); end
     if not viewWater or viewHidden then return; end
     local target = render.GetRenderTarget();
     viewHidden = target ~= nil and target:GetName():lower():find("^_rt_water") ~= nil;
@@ -862,8 +874,7 @@ local previewMatrix = Matrix(); -- reused: only its translation changes
 local previewCentre, previewMins, previewMaxs = Vector(), Vector(), Vector(); -- reused each frame
 preview.mins, preview.maxs = previewMins, previewMaxs;
 local noLights = {}; -- reused: SetLocalModelLights only reads it
--- The Debug section of the tool menu (client-only settings). The debug colours are fixed:
--- they ignore the colours a volume was made with.
+-- The Debug section of the tool menu (client-only settings).
 local debugFill = CreateClientConVar("waterleveler_debug_fill", "0", true, false, "Draw every water volume as a solid colour (blue water, green slime)", 0, 1);
 -- 0 off, 1 always visible, 2 fades behind geometry, 3 hidden when blocked.
 local debugOutline = CreateClientConVar("waterleveler_debug_outline", "0", true, false, "Outline every water volume: 0 off, 1 always visible, 2 fade behind geometry, 3 hide when blocked", 0, 3);
@@ -891,7 +902,7 @@ local function debugColor(liquid, alpha)
     return c;
 end
 
--- Solid-colour entries, one per colour. The colour and alpha travel in the vertices (the plain
+-- The debug view's fill, one entry per liquid. The colour and alpha travel in the vertices (the plain
 -- "color" material ignores colour modulation and blend, which drew these as opaque white).
 local solidMaterial = CreateMaterial("wl_solid_color", "UnlitGeneric", {
     ["$basetexture"] = "color/white",
@@ -901,20 +912,13 @@ local solidMaterial = CreateMaterial("wl_solid_color", "UnlitGeneric", {
     ["$nocull"] = 0,
 });
 
-local solidEntries = {};
-local function solidEntry(c)
-    local key = c.r + c.g * 256 + c.b * 65536 + c.a * 16777216;
-    local entry = solidEntries[key];
-    if not entry then
-        entry = {
-            mat = solidMaterial,
-            color = Color(c.r, c.g, c.b, c.a),
-            vcol = true
-        };
-
-        solidEntries[key] = entry;
-    end
-    return entry, key;
+local fillEntries = {};
+for liquid in pairs(debugColors) do
+    fillEntries[liquid] = {
+        mat = solidMaterial,
+        color = debugColor(liquid, 110),
+        vcol = true
+    };
 end
 
 -- The edges of a volume, as a static line mesh from the box's low corner (made once: a volume's
@@ -1156,26 +1160,28 @@ local function drawPart(built, part, material)
 end
 
 local function drawWater(built, water, isView)
-    if isView and not viewInside then
-        local surface, side = water.above, water.side;
-        if not fogOn then surface, side = water.clear, water.clearSide; end
-        drawPart(built, outSides, sideReflections:GetBool() and surface or side);
-        drawPart(built, outSurface, surface);
-        return;
-    end
-
     render.UpdateRefractTexture();
-    if isView then
-        drawPart(built, inSides, fogOn and water.inner or water.innerClear);
-        drawPart(built, inSurface, fogOn and water.below or water.clearBelow);
+    if isView and viewInside then
+        drawPart(built, inSides, viewFog and water.inner or water.innerClear);
+        drawPart(built, inSurface, viewFog and water.below or water.clearBelow);
         return;
     end
 
-    -- What faces away is not drawn, and the near faces cover the far ones.
-    local surface = viewWater and not viewInside and water.outer or water.outerPlain;
-    drawPart(built, inSides, water.innerClear);
-    drawPart(built, inSurface, water.innerClear);
-    drawPart(built, outSides, sideReflections:GetBool() and surface or water.outerPlain);
+    local reflecting, plain = water.outer, water.outerPlain;
+    if not waterFog:GetBool() then reflecting, plain = water.outerClear, water.outerPlainClear; end
+    if not viewWater or viewInside then reflecting = plain; end
+    local surface = reflecting;
+    if isView then
+        surface = viewFog and water.above or water.clear;
+    else
+        -- What faces away is not drawn, and the near faces cover the far ones.
+        drawPart(built, inSides, water.innerClear);
+        drawPart(built, inSurface, water.innerClear);
+    end
+
+    -- The sides are the same from everywhere: what the game refracts for the surface ends at its height,
+    -- and from below it that is not all there is to see through them.
+    drawPart(built, outSides, sideReflections:GetBool() and reflecting or plain);
     drawPart(built, outSurface, surface);
 end
 
@@ -1199,8 +1205,7 @@ local function drawVolume(bx)
     end
 
     -- The debug view is of the volumes, not of the tool's preview (which is not persistent).
-    local dbgFill = bx.persist and debugOn.fill;
-    local fill = dbgFill and debugColor(bx.liquid, WLWater.FillAlpha) or bx.solid and bx.color or nil;
+    local fill = bx.persist and debugOn.fill;
     if fill or bx.material and bx.material ~= "" then drawFill(bx, fill); end
     if bx.persist then
         local mode = debugOn.outline;
@@ -1212,23 +1217,7 @@ local function drawVolume(bx)
 end
 
 drawFill = function(bx, fill)
-    local top, pack;
-    if fill then
-        if bx.persist then
-            -- A volume's colour does not change, so its entry is looked up once.
-            if bx.fillSrc ~= fill then
-                bx.fillSrc = fill;
-                bx.fillTop, bx.fillPack = solidEntry(fill);
-            end
-
-            top, pack = bx.fillTop, bx.fillPack;
-        else
-            top, pack = solidEntry(fill);
-        end
-    else
-        top, pack = mat(bx.material), -1;
-    end
-
+    local top = fill and fillEntries[bx.liquid] or mat(bx.material);
     -- Animated once per distinct time, however many volumes share the material.
     if top.animate then
         local now = batching and passTime or CurTime();
@@ -1310,7 +1299,7 @@ drawFill = function(bx, fill)
     local material = owner.material;
     if fill then material = ""; end
     local built = owner.built;
-    if not built or built.material ~= material or built.pack ~= pack or built.shapeKey ~= owner.shapeKey or built.faces ~= owner.faces or built.sizeX ~= sizeX or built.sizeY ~= sizeY or built.sizeZ ~= sizeZ then
+    if not built or built.material ~= material or built.shapeKey ~= owner.shapeKey or built.faces ~= owner.faces or built.sizeX ~= sizeX or built.sizeY ~= sizeY or built.sizeZ ~= sizeZ then
         destroyBuilt(owner);
         -- A group draws only its outer boundary, once each way (see hullFaces).
         local faces = owner.faces and hullFaces(owner) or boxFaces(owner);
@@ -1322,7 +1311,6 @@ drawFill = function(bx, fill)
         local grouped = owner.grouped;
         built = {
             material = material,
-            pack = pack,
             shapeKey = owner.shapeKey,
             sizeX = sizeX,
             sizeY = sizeY,
@@ -1379,7 +1367,7 @@ end
 function WLWater.SetPreview(v)
     ghost = v;
     if not canBeWater then return; end
-    local water = v and not v.solid and v.material ~= "" and mat(v.material).water;
+    local water = v and v.material ~= "" and mat(v.material).water;
     if not v or not water then
         dropGhost();
         return;
@@ -1560,7 +1548,7 @@ end
 cvars.AddChangeCallback("waterleveler_underwater_flecks", applyFlecks, "wl_volumes_flecks");
 applyFlecks();
 -- The overlay for a volume that is not the water of the view (then the game draws it): the one its
--- material names. One that is not water gets the one of the game's water.
+-- material names, if any.
 local warps = {};
 local function warpFor(name)
     local warp = warps[name];
@@ -1568,7 +1556,7 @@ local function warpFor(name)
     local own = Material(name);
     local below = Material(own:GetString("$bottommaterial") or "");
     local overlay = below:GetString("$underwateroverlay") or own:GetString("$underwateroverlay");
-    warp = (overlay or not isWater(own)) and Material(overlay or "effects/water_warp01");
+    warp = overlay and overlay ~= "" and Material(overlay) or false;
     warps[name] = warp;
     return warp;
 end

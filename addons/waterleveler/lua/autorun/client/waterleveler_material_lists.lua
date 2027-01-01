@@ -43,7 +43,7 @@ WLWater.MaterialGames = {
         title = "Team Fortress 2",
         folders = {"tf"},
         icon = "games/16/tf.png",
-        water = {"effects/water_warp_2fort", "effects/water_warp_well", "swamp/water/water_murky", "swamp/water/water_swamp", "water/water_2fort", "water/water_2fort_dx80", "water/water_doublecross", "water/water_hydro_cheap", "water/water_hydro_cheap_dx80", "water/water_moon_redbase", "water/water_powerhouse", "water/water_sawmill", "water/water_underworld", "water/water_underworld2", "water/water_well", "water/water_well_dx80"},
+        water = {"swamp/water/water_murky", "swamp/water/water_swamp", "water/water_2fort", "water/water_2fort_dx80", "water/water_doublecross", "water/water_hydro_cheap", "water/water_hydro_cheap_dx80", "water/water_moon_redbase", "water/water_powerhouse", "water/water_sawmill", "water/water_underworld", "water/water_underworld2", "water/water_well", "water/water_well_dx80"},
         either = {"water/water_island_dx80"},
     },
     {
@@ -60,7 +60,7 @@ WLWater.MaterialGamesHidden = {
     hl2mp = true
 };
 
---- The materials at the top of the window, below "Solid color" and above the game's own
+--- The materials at the top of the window, below "Nothing" and above the game's own
 --- (not shown while searching, and not listed again below). Returns a list of material names.
 --- The default comes first; the dark sewer water is only a water material.
 ---@param liquid string

@@ -31,22 +31,7 @@ function WLWater.IsSlime(liquid)
     return tostring(liquid):lower() == "slime";
 end
 
---- The colour of a liquid when it is drawn as a solid colour (also the Water Volume
---- tool's defaults): blue for water, murky green for slime. Returns r, g, b (0-255).
-function WLWater.LiquidColor(liquid)
-    if WLWater.IsSlime(liquid) then return 45, 47, 27; end
-    return 90, 190, 255;
-end
-
---- Alpha of a solid-colour fill by default, and of the debug view's fill.
-WLWater.FillAlpha = 110;
---- Alpha of a liquid's solid colour by default (slime is far more opaque than water).
-function WLWater.LiquidAlpha(liquid)
-    if WLWater.IsSlime(liquid) then return 210; end
-    return WLWater.FillAlpha;
-end
-
---- The debug view's colours, which ignore the colours a volume was made with: blue for water,
+--- The debug view's colours: blue for water,
 --- green for slime. `outline` asks for the outline's colour. Returns r, g, b (0-255).
 function WLWater.DebugColor(liquid, outline)
     if WLWater.IsSlime(liquid) then

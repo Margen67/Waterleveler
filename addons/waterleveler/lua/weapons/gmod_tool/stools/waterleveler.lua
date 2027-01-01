@@ -21,7 +21,7 @@ TOOL.ClientConVar = {
     offset_x = "0",
     offset_y = "0",
     offset_z = "0",
-    liquid = "water", -- "water" or "slime": the contents, and what the density and colours are reset to
+    liquid = "water", -- "water" or "slime": the contents, and what the density and material are reset to
     fluid = "1",
     fluid_density = "1000", -- kg/m³: the liquid's (reset when the liquid changes)
     fluid_damping = "0.01",
@@ -35,21 +35,11 @@ TOOL.ClientConVar = {
     fluid_current_y = "0",
     fluid_current_z = "0",
     material = WLWater.DefaultMaterial("water"),
-    color_r = "90", -- the liquid's colour: blue for water, green for slime (reset when the liquid changes)
-    color_g = "190",
-    color_b = "255",
-    color_a = "110",
 };
 
 local defaults = TOOL.ClientConVar; -- the menu's reset button needs them after TOOL is gone
 local debugOptions = {"debug_fill", "debug_outline"};
 local minSize, maxSize = 1, 32768;
--- The material that means "no material: one translucent colour" (color_*).
-local solidMaterial = "Solid color";
-local function isSolid(material)
-    return string.lower(string.Trim(material)) == string.lower(solidMaterial);
-end
-
 local fluidLimits = WLWater.FluidLimits;
 -- The convar of a fluid option (`currentx` is fluid_current_x), without the tool's prefix.
 local function fluidConvar(name)
@@ -71,10 +61,6 @@ if CLIENT then
     for _, axis in ipairs({"x", "y", "z"}) do
         limits["size_" .. axis] = {minSize, maxSize};
         limits["offset_" .. axis] = {-maxSize, maxSize};
-    end
-
-    for _, channel in ipairs({"r", "g", "b", "a"}) do
-        limits["color_" .. channel] = {0, 255};
     end
 
     for name, limit in pairs(fluidLimits) do
@@ -116,14 +102,6 @@ local function readShape(shape, size, pitch, yaw, roll)
     if shape == "box" and pitch == 0 and yaw == 0 and roll == 0 then return nil, "box"; end
     local points, faces, mins, maxs, surface, hulls = WLWater.ShapeHull(shape, size, pitch, yaw, roll);
     return points, ("%s|%s|%s|%s|%s|%s|%s"):format(shape, pitch, yaw, roll, size.x, size.y, size.z), faces, mins, maxs, surface, hulls;
-end
-
--- The colour stored in the convars <prefix>_r, _g, _b and _a.
-local function readColor(get, prefix)
-    local function byte(channel)
-        return math.Clamp(math.floor(get(prefix .. "_" .. channel)), 0, 255);
-    end
-    return Color(byte("r"), byte("g"), byte("b"), byte("a"));
 end
 
 -- Where the tool puts a volume: mins, maxs, and its size (without ContactDepth).
@@ -205,8 +183,6 @@ local function create(tool, trace, parent)
 
     local mins, maxs, size = place(tool, trace);
     local points, _, _, _, _, _, hulls = readShape(tool:GetClientInfo("shape"), size, get("pitch"), get("yaw"), get("roll"));
-    local material = tool:GetClientInfo("material");
-    local solid = isSolid(material);
     ---@type table<string, any>
     local fluidOptions = {
         aerodynamics = get("fluid_aero") ~= 0
@@ -223,9 +199,7 @@ local function create(tool, trace, parent)
         liquid = tool:GetClientInfo("liquid"), -- the spawn functions normalize it
         fluid = tool:GetClientNumber("fluid", 1) ~= 0,
         fluidOptions = WLWater.CleanFluid(fluidOptions),
-        material = solid and "" or material,
-        solid = solid,
-        color = readColor(get, "color"),
+        material = tool:GetClientInfo("material"),
     };
 
     local id, err;
@@ -319,18 +293,12 @@ if CLIENT then
         end, convar .. "_dropdown");
     end
 
-    -- The density, the colours and the material follow the liquid; nothing else of the fluid does.
+    -- The density and the material follow the liquid; nothing else of the fluid does.
     cvars.AddChangeCallback("waterleveler_liquid", function(_, _, value)
         local liquid = WLWater.IsSlime(value) and "slime" or "water";
         GetConVar("waterleveler_fluid_density"):SetInt(WLWater.LiquidDensity(liquid));
-        local r, g, b = WLWater.LiquidColor(liquid);
-        -- A real material (not the solid colour) goes back to the liquid's own.
-        if not isSolid(GetConVar("waterleveler_material"):GetString()) then RunConsoleCommand("waterleveler_material", WLWater.DefaultMaterial(liquid)); end
-        RunConsoleCommand("waterleveler_color_r", r);
-        RunConsoleCommand("waterleveler_color_g", g);
-        RunConsoleCommand("waterleveler_color_b", b);
-        RunConsoleCommand("waterleveler_color_a", WLWater.LiquidAlpha(liquid));
-    end, "waterleveler_liquid_colours");
+        RunConsoleCommand("waterleveler_material", WLWater.DefaultMaterial(liquid));
+    end, "waterleveler_liquid_defaults");
 
     ---@param panel ControlPanel
     function TOOL.BuildCPanel(panel)
@@ -361,19 +329,6 @@ if CLIENT then
 
         local function flag(convar)
             return GetConVar("waterleveler_" .. convar):GetBool();
-        end
-
-        local function colorMixer(prefix)
-            local mixer = vgui.Create("DColorMixer");
-            mixer:SetPalette(false);
-            mixer:SetAlphaBar(true);
-            mixer:SetTall(92);
-            for _, channel in ipairs({"R", "G", "B", "A"}) do
-                mixer["SetConVar" .. channel](mixer, "waterleveler_" .. prefix .. "_" .. channel:lower());
-            end
-
-            panel:AddItem(mixer);
-            return mixer;
         end
 
         local function largest()
@@ -487,11 +442,6 @@ if CLIENT then
         ---@diagnostic disable-next-line: inject-field
         browse.DoClick = function() WLWater.OpenMaterialPicker(GetConVar("waterleveler_material"):GetString(), function(name) RunConsoleCommand("waterleveler_material", name); end); end;
         panel:AddItem(materialRow);
-        local function solid()
-            return isSolid(GetConVar("waterleveler_material"):GetString());
-        end
-
-        showWhen(colorMixer("color"), solid);
         local fog = panel:CheckBox("Water fog", "waterleveler_water_fog");
         fog:SetTooltip("Fog in the volume you are in or looking into, like in a map's water");
         panel:CheckBox("Reflections on the sides", "waterleveler_side_reflections"):SetTooltip("The sides of a volume reflect like its surface");
@@ -506,7 +456,7 @@ if CLIENT then
         bindDropdown(flecks, "waterleveler_underwater_flecks", function(value) return math.floor(tonumber(value) or 2); end);
         panel:AddItem(flecksRow);
         -- Debug (minimized): these only change what this client draws, for every volume, in fixed
-        -- colors (blue water, green slime) that ignore the colors above.
+        -- colors (blue water, green slime).
         local debugForm = vgui.Create("DForm", panel);
         debugForm:SetLabel("Debug");
         local function debugActive()
@@ -560,10 +510,7 @@ if CLIENT then
             all:SetValue(tonumber(defaults.size_x) or 128);
         end;
 
-        for _, convar in ipairs({"material", "fluid"}) do
-            cvars.AddChangeCallback("waterleveler_" .. convar, function() timer.Simple(0, refresh); end, "waterleveler_panel_" .. convar);
-        end
-
+        cvars.AddChangeCallback("waterleveler_fluid", function() timer.Simple(0, refresh); end, "waterleveler_panel_fluid");
         ---@diagnostic disable-next-line: undefined-field
         for _, item in ipairs(debugForm.Items or {}) do
             if IsValid(item) then item:DockPadding(10, 2, 10, 0); end
@@ -607,13 +554,8 @@ if CLIENT then
         return cv and cv:GetFloat() or tonumber(defaults[name]) or 0;
     end
 
-    local previewFill = Color(0, 0, 0); -- reused each draw
     local previewSize, previewOffset = Vector(), Vector();
-    local previewVolume = {
-        color = previewFill
-    };
-
-    local lastMaterial, lastSolid; -- isSolid of the last material seen
+    local previewVolume = {};
     -- The preview is hidden while the toolgun is being drawn or holstered, and while a prop is held.
     local function toolgunBusy(ply)
         local vm = ply:GetViewModel(0);
@@ -678,12 +620,8 @@ if CLIENT then
         v.mins, v.maxs, v.origin = mins, maxs, origin;
         if WLWater.SetPreview then
             local materialCvar = handle("material");
-            local material = materialCvar and materialCvar:GetString() or "";
-            if material ~= lastMaterial then lastMaterial, lastSolid = material, isSolid(material); end
-            -- Only a solid-color preview uses the fill color.
-            if lastSolid then previewFill.r, previewFill.g, previewFill.b, previewFill.a = convar("color_r"), convar("color_g"), convar("color_b"), convar("color_a"); end
             v.shapeKey, v.changes, v.hulls = c.key, c.changes, c.hulls;
-            v.material, v.solid = lastSolid and "" or material, lastSolid;
+            v.material = materialCvar and materialCvar:GetString() or "";
             v.faces, v.grouped, v.surface = c.faces, c.hulls ~= nil and #c.hulls > 1, c.points and c.surface or nil;
             WLWater.SetPreview(v);
         end

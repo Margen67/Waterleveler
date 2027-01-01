@@ -84,6 +84,7 @@ struct Lists {
 struct Shown {
     id: u32,
     inside: bool,
+    fog: bool,
 }
 
 struct View {
@@ -106,12 +107,23 @@ static SHOWN: AtomicBool = AtomicBool::new(false);
 /// Whether only the world above the water is being drawn: from below, that is what shows through
 /// the surface.
 static ABOVE_ONLY: AtomicBool = AtomicBool::new(false);
-/// Whether volumes have no fog.
+/// Whether that view is from outside it.
+static OUTSIDE: AtomicBool = AtomicBool::new(false);
+/// Whether that volume has no fog in this view.
+static CLEAR: AtomicBool = AtomicBool::new(false);
+/// Whether the world above the water of a view from outside has been drawn. What is drawn below it
+/// after that is not seen through the surface: it is there because the view touches the water.
+static CROSSING: AtomicBool = AtomicBool::new(false);
+/// Whether volumes have no fog at all.
 static NO_FOG: AtomicBool = AtomicBool::new(false);
+/// Where the player's own view is from while the player is not submerged: it has no fog underwater.
+static DRY_VIEW: Mutex<Option<[f32; 3]>> = Mutex::new(None);
 
 /// `DRAWWORLDLISTS_DRAW_STRICTLYABOVEWATER` and `..._STRICTLYUNDERWATER`.
 const ABOVE: u32 = 1;
 const UNDER: u32 = 2;
+/// `DRAWWORLDLISTS_DRAW_REFLECTION`.
+const REFLECTION: u32 = 0x100;
 
 const GET_FOG_VOLUME: usize = 0;
 const DRAW_WORLD: usize = 1;
@@ -199,10 +211,10 @@ pub(crate) unsafe fn world_pointer_of(set_fog: *const u8) -> Option<usize> {
     }
 }
 
-/// The water of a view from `eye`: the volume the eye is in, else the one whose surface is the
-/// closest below it. Only flat surfaces: the game's water has one height. Switched-off volumes
+/// The water of a view from `eye`: the volume the eye is in, else the closest one (from above,
+/// the closest surface). Only flat surfaces: the game's water has one height. Switched-off volumes
 /// count: the tool's preview is one.
-/// Gives the volume, its height, and the point of its surface closest to the eye.
+/// Gives the volume, its height, and the point of it closest to the eye.
 pub(crate) fn water_for(
     volumes: &VolumeList,
     eye: [f32; 3],
@@ -225,7 +237,7 @@ pub(crate) fn water_for(
         [
             eye[0].clamp(v.min[0], v.max[0]),
             eye[1].clamp(v.min[1], v.max[1]),
-            h,
+            eye[2].clamp(v.min[2].min(h), h),
         ]
     };
     if let Some(v) = all().find(|v| v.contains_point(eye)) {
@@ -235,7 +247,7 @@ pub(crate) fn water_for(
     all()
         .filter(|v| v.materials.is_some())
         .filter_map(|v| {
-            let h = level(&v).filter(|h| eye[2] > *h)?;
+            let h = level(&v)?;
             Some((v, h, closest(v, h), false))
         })
         .min_by(|a, b| distance(eye, a.2).total_cmp(&distance(eye, b.2)))
@@ -334,7 +346,15 @@ impl View {
                 height,
                 material: materials[usize::from(inside)],
             };
-            Some(Shown { id: v.id, inside })
+            let dry = inside
+                && DRY_VIEW
+                    .lock_unpoisoned()
+                    .is_some_and(|dry| distance(dry, eye) < 0.1);
+            Some(Shown {
+                id: v.id,
+                inside,
+                fog: !(dry || NO_FOG.load(Ordering::Relaxed)),
+            })
         }
     }
 }
@@ -350,6 +370,9 @@ unsafe extern "C" fn get_fog_volume(this: *mut c_void, eye: *const f32, found: *
         let Some(view) = view.as_mut() else { return };
         view.shown = view.answer(eye.cast::<[f32; 3]>().read_unaligned(), &mut *found);
         SHOWN.store(view.shown.is_some(), Ordering::Relaxed);
+        OUTSIDE.store(view.shown.is_some_and(|s| !s.inside), Ordering::Relaxed);
+        CLEAR.store(view.shown.is_some_and(|s| !s.fog), Ordering::Relaxed);
+        CROSSING.store(false, Ordering::Relaxed);
     }
 }
 
@@ -373,6 +396,9 @@ unsafe extern "C" fn draw_world(
         let original: unsafe extern "C" fn(*mut c_void, *mut c_void, u32, f32, *mut c_void) =
             original(DRAW_WORLD);
         ABOVE_ONLY.store(flags & (ABOVE | UNDER) == ABOVE, Ordering::Relaxed);
+        if flags & (ABOVE | REFLECTION) == ABOVE {
+            CROSSING.store(OUTSIDE.load(Ordering::Relaxed), Ordering::Relaxed);
+        }
         original(
             this,
             list,
@@ -421,7 +447,7 @@ unsafe extern "C" fn has_translucent(
 unsafe extern "C" fn set_fog(this: *mut c_void, index: i32, by_height: bool) {
     unsafe {
         let original: unsafe extern "C" fn(*mut c_void, i32, bool) = original(SET_FOG);
-        let none = NO_FOG.load(Ordering::Relaxed) && SHOWN.load(Ordering::Relaxed);
+        let none = CLEAR.load(Ordering::Relaxed) || CROSSING.load(Ordering::Relaxed);
         // There is no water -1: the engine turns the fog off.
         original(this, if none { -1 } else { index }, by_height);
     }
@@ -544,6 +570,8 @@ pub(crate) unsafe fn remove_view() {
             return;
         };
         SHOWN.store(false, Ordering::Relaxed);
+        CLEAR.store(false, Ordering::Relaxed);
+        OUTSIDE.store(false, Ordering::Relaxed);
         for (patch, _) in &view.prune {
             let _ = patch.write(false);
         }
@@ -595,9 +623,20 @@ pub(crate) unsafe fn l_set_water_fog(l: State) -> i32 {
     }
 }
 
-/// `waterlevelercore.ViewWater()` -> id, inside, through: the volume that is the water of the view
-/// that is being drawn, whether the view is from inside, and whether it is what shows through the
-/// surface from there. Nothing if there is none.
+/// `waterlevelercore.SetDryView([x, y, z])`: a view from there has no fog when it is from inside a
+/// volume, because the player is not submerged. Without a position every view has it.
+#[gmod::lua_function]
+pub(crate) unsafe fn l_set_dry_view(l: State) -> i32 {
+    unsafe {
+        let eye = [1, 2, 3].map(|i| l.to_number(i) as f32);
+        *DRY_VIEW.lock_unpoisoned() = (!l.is_none_or_nil(1)).then_some(eye);
+        0
+    }
+}
+
+/// `waterlevelercore.ViewWater()` -> id, inside, through, fog: the volume that is the water of the
+/// view that is being drawn, whether the view is from inside, whether it is what shows through the
+/// surface from there, and whether it has fog. Nothing if there is none.
 #[gmod::lua_function]
 pub(crate) unsafe fn l_view_water(l: State) -> i32 {
     unsafe {
@@ -606,7 +645,8 @@ pub(crate) unsafe fn l_view_water(l: State) -> i32 {
             l.push_number(f64::from(shown.id));
             l.push_boolean(shown.inside);
             l.push_boolean(shown.inside && ABOVE_ONLY.load(Ordering::Relaxed));
-            3
+            l.push_boolean(shown.fog);
+            4
         })
     }
 }

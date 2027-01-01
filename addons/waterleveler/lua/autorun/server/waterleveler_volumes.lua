@@ -162,7 +162,6 @@ local function writeBox(id, b)
     writeVector(b.maxs);
     net.WriteString(b.material or ""); -- "" = none: the client draws nothing
     net.WriteString(b.liquid);
-    net.WriteBool(b.solid);
     net.WriteBool(b.tool);
     net.WriteBool(b.inverse ~= nil);
     if b.inverse then
@@ -190,7 +189,6 @@ local function writeBox(id, b)
     -- What carries players (the client predicts it).
     net.WriteBool(b.current ~= nil);
     if b.current then writeVector(b.current); end
-    if b.solid then net.WriteColor(b.color); end
 end
 
 -- A batch ends at batchSize volumes or when its hull points (12 bytes each) reach this many,
@@ -290,8 +288,6 @@ local function describe(b, m)
         fluid = b.fluid,
         fluidOptions = turnCurrent(b.fluidOptions, m),
         material = b.material,
-        solid = b.solid,
-        color = b.color,
         tool = b.tool,
     };
 end
@@ -504,19 +500,8 @@ end
 -- handle entity (with the buoyancy unless it is switched off) and the undo entry. `box` holds the
 -- bounds, and for a hull (or a group of them) its points and surface plane.
 local function finish(ply, id, box, opts)
-    local r, g, b = WLWater.LiquidColor(opts.liquid);
-    local function colorOf(c, a)
-        if not istable(c) then return Color(r, g, b, a); end
-        local function byte(v, d)
-            return math.Clamp(math.floor(tonumber(v) or d), 0, 255);
-        end
-        return Color(byte(c.r, r), byte(c.g, g), byte(c.b, b), byte(c.a, a));
-    end
-
     box.material = opts.material;
     box.liquid = opts.liquid;
-    box.solid = opts.solid == true;
-    box.color = colorOf(opts.color, WLWater.LiquidAlpha(opts.liquid));
     -- Made by the Water Volume tool (opts.tool): only those can be removed with it.
     box.tool = opts.tool == true;
     -- Without buoyancy its options are kept (for a copy), but there is no current either.
@@ -626,11 +611,7 @@ end
 --- field of `opts`; the defaults are what a map's water brush has:
 ---   liquid        "water" ("slime" picks slime contents and density)
 ---   fluid         true (buoyancy for props, and currents; false = engine water only)
----   material      "" (none: the volume is real to the engine but nothing is drawn, unless it has a
----                 solid colour)
----   solid         false (true: drawn as one translucent colour instead of the material)
----   color         the liquid's colour (WLWater.LiquidColor) with alpha WLWater.LiquidAlpha:
----                 the solid colour (a Color)
+---   material      "" (none: the volume is real to the engine but nothing is drawn)
 ---   fluidOptions  {} (the options of waterleveler.AttachFluid: density 1000, or 2000 for slime,
 ---                 damping 0.01, friction 0.05, torque 0.01, viscosity 0, viscosityinput 0.1,
 ---                 balldamping 0.01, aerodynamics false, no current;
@@ -766,8 +747,6 @@ local function restore(ply, data, pos, ang, parent)
         fluid = data.fluid ~= false,
         fluidOptions = WLWater.CleanFluid(turnCurrent(istable(data.fluidOptions) and data.fluidOptions or {}, m)),
         material = isstring(data.material) and data.material or "",
-        solid = data.solid,
-        color = data.color,
         tool = data.tool,
         parent = parent,
         pasted = true
