@@ -1310,6 +1310,8 @@ local function drawSides(built, water, isView, isApart)
 end
 
 local drawFill;
+-- Whether a volume farther away has faces that are drawn late.
+local lateBehind = false;
 -- True while the draw hook draws the volumes in one go, and whether the flat lighting is
 -- already set in that pass.
 local batching, lightMode = false, 0; -- lightMode: what the pass last set up (0 nothing, 1 flat, 2 directional)
@@ -1347,9 +1349,15 @@ drawFill = function(bx, top, late)
     local isView, isApart = id ~= nil and id == viewWater, id ~= nil and id == viewApart;
     -- What refracts the screen is drawn late, water but for the surface of the view's.
     if water then
+        lateBehind = true;
         if not (late or isView or isApart) then return; end
-    elseif late ~= (top.refract or false) then
-        return;
+    else
+        -- So is what one sees such faces through, or they would cover it. What is opaque hides them anyway.
+        -- ($vertexalpha is 0x20 of the flags, $translucent 0x200000.)
+        if top.blends == nil then top.blends = bit.band(top.mat:GetInt("$flags") or 0, 0x200020) ~= 0; end
+        local isLate = top.refract or lateBehind and top.blends;
+        lateBehind = lateBehind or isLate;
+        if late ~= isLate then return; end
     end
 
     -- Animated once per distinct time, however many volumes share the material.
@@ -1559,7 +1567,7 @@ local coneFov, coneW, coneH, coneTan, coneSec = -1, 0, 0, math.huge, math.huge;
 -- enough volumes for it to pay off.
 local cullMinVolumes = 4;
 local function drawAll(late)
-    batching, lightMode, passTime = true, 0, CurTime();
+    batching, lightMode, passTime, lateBehind = true, 0, CurTime(), false;
     for i = 1, drawCount do
         local bx = drawOrder[i].box;
         if not (viewHidden and viewWater == bx.moduleId) then drawVolume(bx, late); end
