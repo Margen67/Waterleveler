@@ -604,7 +604,7 @@ if CLIENT then
             local mixer = vgui.Create("DColorMixer");
             mixer:SetPalette(false);
             mixer:SetAlphaBar(false);
-            mixer:SetTall(92);
+            mixer:SetTall(68);
             for _, channel in ipairs(channels) do
                 mixer["SetConVar" .. channel:upper()](mixer, "waterleveler_" .. prefix .. "_" .. channel);
             end
