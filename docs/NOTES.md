@@ -248,8 +248,12 @@ relative to the object. Never destroy a controller and keep its object: `Destroy
 frees the surface descriptor but leaves the buoyancy solver on the object, which then reads freed
 memory in the next step (the crash this used to cause). The parent's buoyancy
 ratio is set to 0 meanwhile, so its own water does not lift it (other props constrained to it
-are still floated). Because the fluid moves, it also runs into the ground, which the engine's fluids
-never do. vphysics then tells the game that the ground entered the water, and `PhysicsSplash` asks
+are still floated). vphysics works the ratio out again whenever the mass is set, which picking a prop
+up does; dev puts the old ratio back when it is let go, x86-64 does not (there `GetBuoyancyRatio` also
+always answers 0). So it is set again whenever the parent moves. `SetMass(GetMass())` gives the parent its
+own ratio back afterwards: `SetMaterial` does not touch it.
+
+Because the fluid moves, it also runs into the ground, which the engine's fluids never do. vphysics then tells the game that the ground entered the water, and `PhysicsSplash` asks
 for its extent (`CollideGetExtent`): displacement ground that is a virtual mesh has no compact
 surface, so that read a null pointer (`d2_coast_08` crashed on the first volume dropped on it;
 `gm_construct` has other ground and did not). `FluidStartTouch` and `FluidEndTouch` are therefore
@@ -340,6 +344,8 @@ Not verified:
 ## Removing a volume with props in it
 
 vphysics keeps a list of the fluids each physics object touches and calls the game's `FluidEndTouch` for them when the object is destroyed, even for a fluid controller that was destroyed in the meantime. The splash code in there read the dead controller and crashed the game. The function (`CCollisionEvent::FluidEndTouch`, found by signature) is detoured: for a controller this module destroyed, it skips the splash and does the rest (clears `EFL_TOUCHING_FLUID`, sends `ENTITY_EVENT_WATER_UNTOUCH`). `HookStatus()` shows `FluidEndTouch` when it is active.
+
+The object of a destroyed fluid can last one more physics step, and a prop that reaches it in that step makes vphysics call `FluidStartTouch` with the dead controller (water removed while it moves onto a prop: crashed within seconds on both branches). That one is skipped.
 
 ## Multiplayer effects
 

@@ -101,7 +101,8 @@ pub(crate) fn end_touch_with_a_destroyed_fluid_skips_the_splash_code() {
         );
     }
     assert_eq!(END_TOUCH_ORIGINAL_CALLS.load(Ordering::SeqCst), 2);
-    // The ground is left alone by both, whether the fluid is live or destroyed.
+    // The ground is left alone by both, whether the fluid is live or destroyed,
+    // and nothing enters a destroyed one.
     FLUID_START_TOUCH_TRAMPOLINE.store(fake_end_touch as *const () as usize, Ordering::SeqCst);
     fluid_died(dead, Contents::SLIME.bits());
     for (ground, calls) in [(true, 2), (false, 3)] {
@@ -109,6 +110,7 @@ pub(crate) fn end_touch_with_a_destroyed_fluid_skips_the_splash_code() {
         let object = object.as_ptr().cast_mut().cast::<c_void>();
         unsafe {
             hook_fluid_start_touch(std::ptr::null_mut(), object, live as *mut c_void);
+            hook_fluid_start_touch(std::ptr::null_mut(), object, dead as *mut c_void);
             if ground {
                 hook_fluid_end_touch(std::ptr::null_mut(), object, live as *mut c_void);
                 hook_fluid_end_touch(std::ptr::null_mut(), object, dead as *mut c_void);

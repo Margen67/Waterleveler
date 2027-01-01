@@ -260,6 +260,13 @@ pub(crate) fn fluid_born(controller: usize) {
     DEAD_FLUIDS.lock_unpoisoned().retain(|d| d.0 != controller);
 }
 
+/// The contents of a fluid this module destroyed, if `fluid` is one.
+fn dead_fluid(fluid: *mut c_void) -> Option<c_int> {
+    // Never block inside an engine callback.
+    let dead = DEAD_FLUIDS.try_lock().ok()?;
+    dead.iter().find(|e| e.0 == fluid as usize).map(|e| e.1)
+}
+
 pub(crate) fn forget_dead_fluids() {
     DEAD_FLUIDS.lock_unpoisoned().clear();
 }
@@ -283,7 +290,8 @@ pub(crate) unsafe fn hook_fluid_start_touch(
     fluid: *mut c_void,
 ) {
     unsafe {
-        if !is_static(object) {
+        // The object of a destroyed fluid can last another step, and things still enter it then.
+        if !is_static(object) && dead_fluid(fluid).is_none() {
             let original: engine_fn!((*mut c_void, *mut c_void, *mut c_void)) =
                 std::mem::transmute(FLUID_START_TOUCH_TRAMPOLINE.load(Ordering::Relaxed));
             original(this, object, fluid);
@@ -302,12 +310,7 @@ pub(crate) unsafe fn hook_fluid_end_touch(
         if is_static(object) {
             return;
         }
-        // Never block inside an engine callback.
-        let dead = DEAD_FLUIDS
-            .try_lock()
-            .ok()
-            .and_then(|d| d.iter().find(|e| e.0 == fluid as usize).map(|e| e.1));
-        let Some(contents) = dead else {
+        let Some(contents) = dead_fluid(fluid) else {
             let original: engine_fn!((*mut c_void, *mut c_void, *mut c_void)) =
                 std::mem::transmute(FLUID_END_TOUCH_TRAMPOLINE.load(Ordering::Relaxed));
             original(this, object, fluid);
