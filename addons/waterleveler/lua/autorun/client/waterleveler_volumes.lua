@@ -515,8 +515,9 @@ local function load(name)
     -- materials get their filtering and mipmaps from their VTF, so
     -- they are loaded as-is and the draw call forces filtering below.
     local lower = name:lower();
-    if lower:match("%.png$") or lower:match("%.jpe?g$") then return Material(name, "smooth mips noclamp"); end
-    return Material(name);
+    local image = lower:match("%.png$") or lower:match("%.jpe?g$");
+    -- There is nothing at all for a name that is too long.
+    return Material(name, image and "smooth mips noclamp" or nil) or Material("___error");
 end
 
 -- The shader of a material, without the DX level ("Refract_DX90", "Water_DX9_HDR").
@@ -979,7 +980,7 @@ concommand.Add("waterleveler_material_info", function(_, _, args)
         end
     end
 
-    local original = Material(name);
+    local original = load(name);
     local e = mat(name);
     -- GetString returns nothing at all for a parameter the material does not have.
     local function param(m, key)
@@ -1906,7 +1907,7 @@ local warps = {};
 local function warpFor(name)
     local warp = warps[name];
     if warp ~= nil then return warp; end
-    local own = Material(name);
+    local own = load(name);
     local below = Material(own:GetString("$bottommaterial") or "");
     local overlay = below:GetString("$underwateroverlay") or own:GetString("$underwateroverlay");
     warp = overlay and overlay ~= "" and Material(overlay) or false;

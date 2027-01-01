@@ -17,4 +17,5 @@
   - The dedicated server in WSL, `~/.local/share/Steam/steamapps/common/GarrysModDS` (dev branch), has `server_srv.so` and `engine_srv.so` in `linux64` folders. The Windows one, `D:\SteamCMD\steamapps\common\GarrysModDS` (dev branch; `garrysmod/garrysmod.ver` names the installed one), has `server.dll` and `engine.dll` in `win64` folders.
 - For function names, use GarrysModDS's 32-bit `garrysmod/bin/server_srv.so`: it is not stripped, the 64-bit ones are. Neighbouring functions are in the same order.
 - `build.sh` in WSL installs into GarrysModDS, `build.ps1` into the Windows game (`-GmodDir` for the dedicated server). To try the server module live, start `srcds_linux64` in a pseudo-terminal and wait until `lua_run` answers before sending commands. `srcds_console_win64.exe` reads no piped input: use a temporary `lua/autorun/server` script that writes its results to `data`.
+- To join the server in WSL from the Windows game, start it without `-ip` and connect to the first address of `wsl hostname -I` (127.0.0.1 does not work).
 - WSL's login shell is fish: put anything with quoting in a script and run it with `bash`.

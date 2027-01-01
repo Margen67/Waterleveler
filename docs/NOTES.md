@@ -283,10 +283,14 @@ The four numbers of a look (`WLWater.LookNumbers`) are optional: one that is mis
 - Nearly all water (76 of 79 materials) is moved by the game's `TextureScroll` proxy, which writes the whole `$bumptransform` each time the material is bound, so setting that matrix does nothing. A proxy can read its numbers from parameters, so those of the copies read `$wl_rate` and `$wl_scale`, and a change of the two takes effect at the next draw. Without a proxy `$bumptransform` itself is changed, around its own center.
 - With `$scroll1` the shader adds two more layers, which it moves by `$scroll1` and `$scroll2`. Speed changes them too, but never to quite 0: the shader has another pattern for that. Their size is fixed in the shader, so for such water (`gm_construct/water_13`) size changes one layer of three.
 - The speed is that of the texture, so larger ripples also cross the water faster.
+- Many materials also step through the frames of their normal map (`AnimatedTexture`, as in `nature/water_canals_water2`). That proxy reads its rate once, so those ripples keep changing at speed 0.
 
 `WLWater.LookSupport(material)` says which settings a material has use for, from the shader, the parameters as loaded and the proxies; the tool hides the others, and drawing ignores a look for what is not water. Distortion and ripples need a `$normalmap`, the reflection settings a `$reflecttexture` that is used, and speed something that moves. The wrappers of other materials have none of it.
 
 The copies are made from the material's file. Parameters in blocks for some systems (`">=dx90"`) are taken if the loaded material has them (`nature/water_canals_water2` was black without), and water that reflects only a cubemap is drawn without it (a mesh has none, and it was black).
+
+Checked live (dev branch, Windows client): a listen server, and a client that joined the Linux dedicated server with 101
+volumes there (in three messages) and then got a parented one and its copy. Missing and explicit 0 values arrived as they were. Not checked: a saved game with the new fields (it uses the duplicator's data, which was), and the x86-64 branch.
 
 The "Fleck particles" option (`waterleveler_underwater_flecks`, a client setting) is about the floating specks while you are underwater. They are `fleck_cement` particles that `C_BasePlayer::CreateWaterEffects` spawns while the water level is 3, in a cube around you and only kept below the water surface, so beside a wall of water they appear outside it.
 - **Enabled** (1): the game's own.
@@ -462,9 +466,9 @@ Left as they were:
 
 - The fluid's locks (`CanTool`, `PhysgunPickup`, `EntityTakeDamage` and so on), `PostCleanupMap`, `PlayerInitialSpawn` and `InitPostEntity`: they run on events, not per frame.
 - Removing the preview's hook while another weapon is held: nothing tells the client of every change of weapon in singleplayer, so it would take a poll. That is the 3 µs.
-- The module's vtable hooks: with no volume they are two uncontended locks a view. `touches` takes none for the map's water. Choosing the view's water looked at every volume for each volume; now only for the ones that are closer.
+- The module's vtable hooks: with no volume they are two uncontended locks a view. `touches` takes none for the map's water.
 
-The splash hooks go by a message from the server when `waterleveler_mp_effects` changes, and by the convar when the client starts. Checked on a listen server; not with a client on a dedicated server (it did not connect here).
+The splash hooks go by a message from the server when `waterleveler_mp_effects` changes, and by the convar when the client starts. Checked on a listen server.
 
 ## Collision brushes
 
@@ -561,7 +565,7 @@ Tried or measured, and left alone:
 - Cutting a polygon into both halves at once: groups 20% faster, `HullPieces` 18% slower; both happen once.
 - Skipping `HullPieces` for a hull with one surface: 1 µs of 225 for a box.
 - Keeping the inverse matrix for `volumeAt`, or a moving volume's radius: about 0.1 µs per volume and frame.
-- The per-volume scratch memory and the copied map arrays in `add_brushes`: 7 µs in all for one box.
+- The per-volume scratch memory in `add_brushes`.
 - Attaching hulls: 32 hulls of 32 points in one place take 2.9 s, nearly all of it vphysics making
   about 1000 overlapping convex objects. 8 apart take 63 ms.
 
@@ -632,6 +636,47 @@ Measured and left alone:
 
 The largest cost left is a turning complex hull (0.08 ms for 64 points, a third of it in `brush_sides`), then the
 physics shadows of its pieces. Once, it is making the convex objects of overlapping hulls in vphysics.
+
+### Water customization and materials
+
+`f8f3be8` against the version after the customization controls. The Rust rows are both versions in one program, by turns (Linux,
+portable build, medians of 60); the others are live (`gm_flatgrass`, Windows dev branch, singleplayer).
+
+| | Before | After |
+|---|---|---|
+| 32 volumes with a look each: materials made | 256 in 59 ms | 158 in 36 ms, most when first drawn |
+| the same again with other looks | 256 in 59 ms | 2 in 0.6 ms |
+| First look of the preview | 2.3 ms | 1.1 ms |
+| Choosing a view's water, 256 volumes, farthest first | 19.3 µs | 3.3 µs |
+| the same, nearest first / eye inside the last | 2.9 / 0.16 µs | 3.0 / 0.15 µs |
+| the same, no water materials | 0.15 µs | 0.25 µs |
+| Adding and removing 1 / 32 / 256 boxes, `gm_construct` | 7.9 / 11.9 / 40 µs | 4.4 / 8.1 / 35 µs |
+| 256 moves in a batch, without the rebuild | 101 µs | 75 µs |
+| `brush_sides`, a box / a turned box / 64 points | 0.26 / 1.47 / 45.5 µs | 0.06 / 1.33 / 42.6 µs |
+| Making a hull, a box / 64 points | 4.5 µs / 1.20 ms | 4.0 µs / 1.18 ms |
+
+With the CPU's own instructions (`build.sh`) `brush_sides` only gains for an upright box. Both versions gave the same to the
+bit: brush sides and pieces of 2360 poses, faces of 300 groups, and the water of 48000 views.
+
+- The game never frees a material a script made, and each look had eight. Each is made when first needed (two at
+  once, for the view's water), and the copies of a look that no volume has any more go to the next look.
+- The pieces of a volume are added and switched together, so they are side by side in one list (`VolumeList::edit`).
+  Only the neighbors of the closest volume are compared with it.
+- Removing a volume that is switched off (the preview's) no longer rebuilds the brushes.
+
+Measured and left alone:
+
+- The preview when nothing changes: 40 µs a frame with the tool in hand, about 20 of it the trace, which the
+  tool gun shares. `MoveVolume` is 2 µs, so remembering where it was is not worth it.
+- Making the preview's hull once instead of for its faces and its volume: 4 µs each, only when the shape changes.
+  Its brush rebuild is 4 to 35 µs, also only then.
+- `RenderScene` without any water material: 3.5 µs.
+- The material window: a search takes 3 ms, and 26 ms when 1000 rows are made. Only rows made as they
+  are scrolled to would change that.
+- Taking the sums in `leafs_in` out of its loop: no difference.
+
+The largest cost left is the scene drawn apart (about 1 ms a frame, and only on a map with water), then what 32
+volumes in sight take to draw (0.2 to 0.4 ms), then new materials at 0.23 ms each.
 
 There are no older benchmark notes in the repository. The commits before the volumes were engine brushes
 sped up trace hooks that no longer exist; `f03b53a` (signature scans 15 to 25 times faster) still holds.
