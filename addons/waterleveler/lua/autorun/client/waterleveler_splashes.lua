@@ -4,6 +4,8 @@
 -- In multiplayer the game sends your own water entry and exit splashes and your crowbar and
 -- stunstick splashes to everyone but you, expecting your client to predict them, which it
 -- does not. This predicts them, with the server's values, while waterleveler_mp_effects is on.
+-- In singleplayer the server's own effects arrive.
+if game.SinglePlayer() then return; end
 -- CWeaponCrowbar's and CWeaponStunStick's fire rates; both reach 75 units.
 local refire = {
     weapon_crowbar = 0.4,
@@ -12,7 +14,7 @@ local refire = {
 
 local reach = 75;
 local up = Vector(0, 0, 1);
-local levelBefore = 0;
+local levelBefore; -- the water level before the move, or nil
 local nextSwing = 0;
 ---@param name string
 ---@param pos Vector
@@ -35,7 +37,7 @@ end
 -- CBasePlayer::Splash: a ripple when slow, a splash when fast.
 local function bodySplash(ply, mv)
     local wasDry, dry = levelBefore == 0, ply:WaterLevel() == 0;
-    if wasDry == dry then return; end
+    if not levelBefore or wasDry == dry then return; end
     local pos = mv:GetOrigin();
     local slime = bit.band(util.PointContents(pos), CONTENTS_SLIME) ~= 0;
     if mv:GetVelocity():Length() < 300 then
@@ -74,11 +76,27 @@ local function meleeSplash(ply, mv)
     if surface.Fraction < 1 then effect("watersplash", surface.HitPos, surface.HitNormal, 8, bit.band(surface.Contents, CONTENTS_SLIME) ~= 0); end
 end
 
-hook.Add("SetupMove", "waterleveler_splashes", function(ply) levelBefore = ply:WaterLevel(); end);
-hook.Add("FinishMove", "waterleveler_splashes", function(ply, mv)
-    -- In singleplayer the server's own effects arrive.
-    if game.SinglePlayer() or not IsFirstTimePredicted() or not ply:Alive() then return; end
-    if not WLWater.MPEffects:GetBool() then return; end
+local function before(ply)
+    levelBefore = ply:WaterLevel();
+end
+
+local function after(ply, mv)
+    if not IsFirstTimePredicted() or not ply:Alive() then return; end
     bodySplash(ply, mv);
     meleeSplash(ply, mv);
-end);
+end
+
+local function apply(on)
+    levelBefore = nil;
+    if on then
+        hook.Add("SetupMove", "waterleveler_splashes", before);
+        hook.Add("FinishMove", "waterleveler_splashes", after);
+    else
+        hook.Remove("SetupMove", "waterleveler_splashes");
+        hook.Remove("FinishMove", "waterleveler_splashes");
+    end
+end
+
+-- The server tells when it changes: callbacks for its convars are not to be relied on here.
+net.Receive("wl_effects", function() apply(net.ReadBool()); end);
+apply(WLWater.MPEffects:GetBool());

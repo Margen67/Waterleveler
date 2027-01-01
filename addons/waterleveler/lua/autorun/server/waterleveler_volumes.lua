@@ -4,6 +4,7 @@
 -- cleanup, networking, the debug commands). Shared parts: autorun/waterleveler_volumes.lua.
 require("waterleveler");
 util.AddNetworkString("wl_volumes");
+util.AddNetworkString("wl_effects");
 -- What the volume's handle entity carries (set in WLWater.Spawn).
 ---@class Entity
 ---@field WLHalf Vector
@@ -189,6 +190,18 @@ local function writeBox(id, b)
     -- What carries players (the client predicts it).
     net.WriteBool(b.current ~= nil);
     if b.current then writeVector(b.current); end
+    net.WriteBool(b.look ~= nil);
+    if b.look then
+        for _, name in ipairs(WLWater.LookColors) do
+            local c = b.look[name];
+            net.WriteUInt(c.r, 8);
+            net.WriteUInt(c.g, 8);
+            net.WriteUInt(c.b, 8);
+        end
+
+        net.WriteFloat(b.look.fogStart);
+        net.WriteFloat(b.look.fogEnd);
+    end
 end
 
 -- A batch ends at batchSize volumes or when its hull points (12 bytes each) reach this many,
@@ -288,6 +301,7 @@ local function describe(b, m)
         fluid = b.fluid,
         fluidOptions = turnCurrent(b.fluidOptions, m),
         material = b.material,
+        look = b.look,
         tool = b.tool,
     };
 end
@@ -319,6 +333,7 @@ end
 
 local function unparent(id, b)
     parented[id] = nil;
+    if not next(parented) then hook.Remove("Tick", "wl_volumes_follow"); end
     local parent = b.parent;
     if not IsValid(parent) then return; end
     storeOnParent(parent);
@@ -395,8 +410,8 @@ local function wake(b, seen)
     end
 end
 
-hook.Add("Tick", "wl_volumes_follow", function()
-    if not next(parented) then return; end
+-- Hooked while there are parented volumes.
+local function follow()
     local now, sunk, seen = CurTime(), nil, nil; -- sunk: the parents that were kept from floating, once any moves
     for id, b in pairs(parented) do
         local e, parent = b.handle, b.parent;
@@ -435,7 +450,7 @@ hook.Add("Tick", "wl_volumes_follow", function()
     end
 
     if sunk then waterleveler.EndBatch(); end
-end);
+end
 
 -- Ties a new volume (its record and its entities) to opts.parent.
 local function parentVolume(id, b, e, parent)
@@ -458,6 +473,7 @@ local function parentVolume(id, b, e, parent)
     end
 
     parented[id], b.stored = b, describe(b, b.inverse);
+    hook.Add("Tick", "wl_volumes_follow", follow);
     storeOnParent(parent);
     parent:CallOnRemove("wl_volume_" .. id, function() if IsValid(e) then e:Remove(); end end);
     b.floats = e.WLFluidOptions ~= nil;
@@ -470,6 +486,9 @@ local function applyMPEffects()
     if game.SinglePlayer() then return; end
     local ok, err = waterlevelercore.SetMPEffects(mpEffects:GetBool());
     if not ok then ErrorNoHalt("[waterleveler] multiplayer effects inactive: " .. tostring(err) .. "\n"); end
+    net.Start("wl_effects");
+    net.WriteBool(mpEffects:GetBool());
+    net.Broadcast();
 end
 
 cvars.AddChangeCallback("waterleveler_mp_effects", applyMPEffects, "waterleveler");
@@ -501,6 +520,7 @@ end
 -- bounds, and for a hull (or a group of them) its points and surface plane.
 local function finish(ply, id, box, opts)
     box.material = opts.material;
+    box.look = WLWater.CleanLook(opts.look);
     box.liquid = opts.liquid;
     -- Made by the Water Volume tool (opts.tool): only those can be removed with it.
     box.tool = opts.tool == true;
@@ -617,6 +637,7 @@ end
 ---                 balldamping 0.01, aerodynamics false, no current;
 ---                 `contents` follows liquid). The current also carries players who swim.
 ---   parent        nil (an entity: the volume moves and turns with it, and goes when it does)
+---   look          nil (the material's own; else WLWater.CleanLook's fields, for a material that is water)
 --- mins and maxs may be any two opposite corners.
 --- Returns the volume id, or nil, err.
 function WLWater.Spawn(ply, mins, maxs, opts)
@@ -747,6 +768,7 @@ local function restore(ply, data, pos, ang, parent)
         fluid = data.fluid ~= false,
         fluidOptions = WLWater.CleanFluid(turnCurrent(istable(data.fluidOptions) and data.fluidOptions or {}, m)),
         material = isstring(data.material) and data.material or "",
+        look = data.look,
         tool = data.tool,
         parent = parent,
         pasted = true
@@ -867,6 +889,7 @@ end);
 hook.Add("PostCleanupMap", "wl_volumes_cleanup", function()
     waterleveler.ClearVolumes();
     boxes, parented, pending = {}, {}, {};
+    hook.Remove("Tick", "wl_volumes_follow");
     sync();
 end);
 

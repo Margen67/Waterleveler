@@ -14,8 +14,7 @@
 --                               explosion path
 --   waterleveler_client_status  (client) client status, where your eyes are
 --   waterleveler_material_info [material]  (client) how a material is wrapped for drawing
---   waterleveler_water_fog / waterleveler_side_reflections  (client convars) fog in the
---                               water, and whether its sides reflect like its surface
+--   waterleveler_water_fog      (client convar) fog in the water
 --
 -- The volume is REAL to the engine's water logic (swimming, WaterLevel(),
 -- OnEntityWaterLevelChanged, bullet splashes) because the module adds it to the map's
@@ -92,6 +91,46 @@ function WLWater.CleanFluid(options)
         local value = tonumber(options[name]);
         if value and value == value then clean[name] = math.Clamp(value, limit[1], limit[2]); end
     end
+    return clean;
+end
+
+--- The colors a volume can have instead of its material's, and the limit of its fog's distances.
+WLWater.LookColors = {"fogColor", "refractColor", "reflectColor"};
+WLWater.MaxFog = 32768;
+--- What the tool starts with: the fog and colors of gm_construct/water_13.
+WLWater.DefaultLook = {
+    fogColor = Color(7, 58, 66),
+    refractColor = Color(255, 255, 255),
+    reflectColor = Color(255, 255, 255),
+    fogStart = 0,
+    fogEnd = 1024
+};
+
+--- The fog and colors from a source that may hold anything: `fogColor`, `refractColor` and `reflectColor`
+--- (Colors), `fogStart` and `fogEnd` (units). What is missing is as in the default material. Nil for none.
+---@param look any
+---@return table?
+function WLWater.CleanLook(look)
+    if not istable(look) then return; end
+    local default = WLWater.DefaultLook;
+    local function number(value, other, min, max)
+        value = tonumber(value) or other;
+        return value == value and math.Clamp(value, min, max) or other;
+    end
+
+    ---@type table<string, number|Color>
+    local clean = {
+        fogStart = number(look.fogStart, default.fogStart, -WLWater.MaxFog, WLWater.MaxFog),
+        fogEnd = number(look.fogEnd, default.fogEnd, -WLWater.MaxFog, WLWater.MaxFog)
+    };
+
+    for _, name in ipairs(WLWater.LookColors) do
+        local c = istable(look[name]) and look[name] or default[name];
+        clean[name] = Color(number(c.r, 255, 0, 255), number(c.g, 255, 0, 255), number(c.b, 255, 0, 255));
+    end
+
+    -- The shader divides by the distance between them.
+    clean.fogEnd = math.max(clean.fogEnd, clean.fogStart + 1);
     return clean;
 end
 

@@ -10,6 +10,9 @@
 //! of that list has an entry for it, with a material that a copy of the map's texture list
 //! has for it: the fog is looked up there.
 //!
+//! There is one water per view, and where the map's own can be seen it is that one. For a volume the
+//! scene is then drawn once more before, with the volume as its water (`APART`).
+//!
 //! The engine draws the world below a water's surface by the map's water leaves, and a volume has
 //! none, so for those views the rest of the world is asked for too. They are cut at the
 //! surface anyway. That goes through vtable entries of one interface. For the same reason the client
@@ -88,6 +91,7 @@ struct Shown {
 }
 
 struct View {
+    interface: *mut c_void,
     /// The vtable, and the address of the engine's pointer to the world.
     vtable: *mut usize,
     world: *const *mut World,
@@ -116,6 +120,8 @@ static CLEAR: AtomicBool = AtomicBool::new(false);
 static CROSSING: AtomicBool = AtomicBool::new(false);
 /// Whether volumes have no fog at all.
 static NO_FOG: AtomicBool = AtomicBool::new(false);
+/// Whether volumes come before the map's own water.
+static APART: AtomicBool = AtomicBool::new(false);
 /// Where the player's own view is from while the player is not submerged: it has no fog underwater.
 static DRY_VIEW: Mutex<Option<[f32; 3]>> = Mutex::new(None);
 
@@ -233,7 +239,7 @@ pub(crate) fn water_for(
             .all(|o| height(o).is_some_and(|o| (o - h).abs() < 0.1))
             .then_some(h)
     };
-    let closest = |v: &Volume, h| {
+    let closest = |v: &Volume, h: f32| {
         [
             eye[0].clamp(v.min[0], v.max[0]),
             eye[1].clamp(v.min[1], v.max[1]),
@@ -244,13 +250,18 @@ pub(crate) fn water_for(
         let h = v.materials.and_then(|_| level(&v))?;
         return Some((v, h, closest(v, h), true));
     }
-    all()
-        .filter(|v| v.materials.is_some())
-        .filter_map(|v| {
-            let h = level(&v)?;
-            Some((v, h, closest(v, h), false))
-        })
-        .min_by(|a, b| distance(eye, a.2).total_cmp(&distance(eye, b.2)))
+    let mut best = None;
+    let mut least = f32::INFINITY;
+    for v in all().filter(|v| v.materials.is_some()) {
+        let Some(h) = height(v) else { continue };
+        let point = closest(v, h);
+        let away = distance(eye, point);
+        // Whether it is level takes a look at every volume: only asked of one that is closer.
+        if away < least && level(&v).is_some() {
+            (best, least) = (Some((v, h, point, false)), away);
+        }
+    }
+    best
 }
 
 fn distance(a: [f32; 3], b: [f32; 3]) -> f32 {
@@ -313,8 +324,9 @@ impl View {
             let volumes = VOLUMES.try_lock().ok()?;
             let (v, height, closest, inside) = water_for(&volumes, eye)?;
             let away = distance(eye, closest);
-            // The map's own water wins where the eye is in it or it is closer.
-            if !inside && found.index >= 0 && (found.eye_inside || found.distance < away) {
+            // The map's own water wins where it can be seen: its surface is drawn with what the
+            // view has for the one height.
+            if !inside && found.index >= 0 && !APART.load(Ordering::Relaxed) {
                 return None;
             }
             let world = self.world.read();
@@ -334,8 +346,9 @@ impl View {
             lists.waters[index].height = height;
             lists.waters[index].lowest = v.min[2];
             let materials = v.materials?;
-            // The fog underwater is that of its `$bottommaterial`.
-            lists.textures.last_mut()?.material = materials[0];
+            let material = materials[usize::from(inside)];
+            // The fog is that of this one.
+            lists.textures.last_mut()?.material = material;
             let above = [closest[0], closest[1], height + 1.0];
             *found = FogVolume {
                 index: index as i32,
@@ -344,7 +357,7 @@ impl View {
                 eye_inside: inside,
                 distance: if inside { 0.0 } else { away },
                 height,
-                material: materials[usize::from(inside)],
+                material,
             };
             let dry = inside
                 && DRY_VIEW
@@ -462,10 +475,15 @@ unsafe extern "C" fn touches(
     index: i32,
 ) -> bool {
     unsafe {
-        let shown = VIEW.lock_unpoisoned().as_ref().and_then(|view| {
-            let ours = view.lists.as_ref()?.waters.len() - 1;
-            view.shown.filter(|_| index as usize == ours)
-        });
+        // No lock for the map's own water.
+        let shown = if SHOWN.load(Ordering::Relaxed) {
+            VIEW.lock_unpoisoned().as_ref().and_then(|view| {
+                let ours = view.lists.as_ref()?.waters.len() - 1;
+                view.shown.filter(|_| index as usize == ours)
+            })
+        } else {
+            None
+        };
         let Some(shown) = shown else {
             let original: unsafe extern "C" fn(*mut c_void, *const f32, *const f32, i32) -> bool =
                 original(TOUCHES);
@@ -547,6 +565,7 @@ pub(crate) unsafe fn install_view(
             patch.write(true)?;
         }
         *installed = Some(View {
+            interface: view,
             vtable,
             world: world as *const *mut World,
             lists: None,
@@ -623,13 +642,40 @@ pub(crate) unsafe fn l_set_water_fog(l: State) -> i32 {
     }
 }
 
-/// `waterlevelercore.SetDryView([x, y, z])`: a view from there has no fog when it is from inside a
-/// volume, because the player is not submerged. Without a position every view has it.
+/// `waterlevelercore.SetMainView(x, y, z, dry)` -> id: where the player's own view is from, and
+/// whether the player is not submerged: then it has no fog from inside a volume. Gives the volume that
+/// is its closest water where the view's water will be the map's own.
 #[gmod::lua_function]
-pub(crate) unsafe fn l_set_dry_view(l: State) -> i32 {
+pub(crate) unsafe fn l_set_main_view(l: State) -> i32 {
     unsafe {
         let eye = [1, 2, 3].map(|i| l.to_number(i) as f32);
-        *DRY_VIEW.lock_unpoisoned() = (!l.is_none_or_nil(1)).then_some(eye);
+        *DRY_VIEW.lock_unpoisoned() = l.get_boolean(4).then_some(eye);
+        let Some(view) = VIEW.lock_unpoisoned().as_ref().map(|v| v.interface) else {
+            return 0;
+        };
+        let Some(id) = water_for(&VOLUMES.lock_unpoisoned(), eye)
+            .and_then(|(v, .., inside)| (!inside).then_some(v.id))
+        else {
+            return 0;
+        };
+        let original: unsafe extern "C" fn(*mut c_void, *const f32, *mut FogVolume) =
+            original(GET_FOG_VOLUME);
+        let mut found = std::mem::zeroed::<FogVolume>();
+        original(view, eye.as_ptr(), &raw mut found);
+        if found.index < 0 {
+            return 0;
+        }
+        l.push_number(f64::from(id));
+        1
+    }
+}
+
+/// `waterlevelercore.SetApart(on)`: whether volumes come before the map's own water in the views that
+/// follow.
+#[gmod::lua_function]
+pub(crate) unsafe fn l_set_apart(l: State) -> i32 {
+    unsafe {
+        APART.store(l.get_boolean(1), Ordering::Relaxed);
         0
     }
 }

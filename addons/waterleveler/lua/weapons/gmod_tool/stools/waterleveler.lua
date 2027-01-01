@@ -35,7 +35,29 @@ TOOL.ClientConVar = {
     fluid_current_y = "0",
     fluid_current_z = "0",
     material = WLWater.DefaultMaterial("water"),
+    look = "0", -- whether the volume has the fog and colors below instead of its material's
 };
+
+-- The convars of WLWater.DefaultLook: a number, or one per channel of a color.
+local lookConvars = {
+    fogColor = "fog",
+    refractColor = "refract",
+    reflectColor = "reflect",
+    fogStart = "fog_start",
+    fogEnd = "fog_end"
+};
+
+local channels = {"r", "g", "b"};
+for name, value in pairs(WLWater.DefaultLook) do
+    local convar = lookConvars[name];
+    if isnumber(value) then
+        TOOL.ClientConVar[convar] = tostring(value);
+    else
+        for _, channel in ipairs(channels) do
+            TOOL.ClientConVar[convar .. "_" .. channel] = tostring(value[channel]);
+        end
+    end
+end
 
 local defaults = TOOL.ClientConVar; -- the menu's reset button needs them after TOOL is gone
 local debugOptions = {"debug_fill", "debug_outline"};
@@ -56,7 +78,16 @@ if CLIENT then
         roll = {-180, 180},
         fluid = {0, 1},
         fluid_aero = {0, 1},
+        look = {0, 1},
+        fog_start = {-WLWater.MaxFog, WLWater.MaxFog},
+        fog_end = {-WLWater.MaxFog, WLWater.MaxFog},
     };
+
+    for _, color in ipairs({"fog", "refract", "reflect"}) do
+        for _, channel in ipairs(channels) do
+            limits[color .. "_" .. channel] = {0, 255};
+        end
+    end
 
     for _, axis in ipairs({"x", "y", "z"}) do
         limits["size_" .. axis] = {minSize, maxSize};
@@ -91,6 +122,19 @@ local function readOffset(get, size, out)
     local max = math.max(size.x, size.y, size.z);
     out.x, out.y, out.z = math.Clamp(get("offset_x"), -max, max), math.Clamp(get("offset_y"), -max, max), math.Clamp(get("offset_z"), -max, max);
     return out;
+end
+
+-- The fog and colors, or nil while the section of the menu is closed.
+---@param get fun(name: string): number
+---@return table?
+local function readLook(get)
+    if get("look") == 0 then return; end
+    local look = {};
+    for name, default in pairs(WLWater.DefaultLook) do
+        local convar = lookConvars[name];
+        look[name] = isnumber(default) and get(convar) or Color(get(convar .. "_r"), get(convar .. "_g"), get(convar .. "_b"));
+    end
+    return WLWater.CleanLook(look);
 end
 
 -- The shape's points around the origin (nil for an axis-aligned box, which needs none), and
@@ -200,6 +244,7 @@ local function create(tool, trace, parent)
         fluid = tool:GetClientNumber("fluid", 1) ~= 0,
         fluidOptions = WLWater.CleanFluid(fluidOptions),
         material = tool:GetClientInfo("material"),
+        look = readLook(get),
     };
 
     local id, err;
@@ -264,6 +309,94 @@ if CLIENT then
         combo:Dock(FILL);
         combo:SetSortItems(false);
         return row, combo;
+    end
+
+    -- A slider with two ends, between -max and max, for the convars `from` and `to`. Its scale is cubic:
+    -- most distances that are of use are small.
+    ---@param text string
+    ---@param from string
+    ---@param to string
+    ---@param max number
+    ---@return DPanel
+    local function rangeRow(text, from, to, max)
+        local row = vgui.Create("DPanel");
+        row:SetPaintBackground(false);
+        row:SetTall(50);
+        local label = vgui.Create("DLabel", row);
+        label:SetText(text);
+        label:SetDark(true);
+        label:Dock(TOP);
+        label:SetTall(16);
+        local ends = {GetConVar(from), GetConVar(to)};
+        for i, side in ipairs({LEFT, RIGHT}) do
+            local number = vgui.Create("DNumberWang", row);
+            number:Dock(side);
+            number:DockMargin(0, 0, 0, 14);
+            number:SetWide(52);
+            number:SetDecimals(0);
+            number:SetMinMax(-max, max);
+            number:HideWang();
+            number:SetConVar(i == 1 and from or to);
+            -- It has one of its own, which does not follow the convar.
+            ---@diagnostic disable-next-line: inject-field
+            number.Think = number.ConVarNumberThink;
+        end
+
+        local track = vgui.Create("DPanel", row);
+        track:Dock(FILL);
+        track:SetCursor("hand");
+        local margin, line = 18, 10; -- room beside the track for the names, and how far down it is
+        local held;
+        local function knob(i)
+            local part = ends[i]:GetFloat() / max;
+            return margin + (track:GetWide() - 2 * margin) * (0.5 + 0.5 * (part < 0 and -1 or 1) * math.abs(part) ^ (1 / 3));
+        end
+
+        local function drag(x)
+            local part = math.Clamp(2 * (x - margin) / math.max(1, track:GetWide() - 2 * margin) - 1, -1, 1);
+            local value = math.Round(part ^ 3 * max);
+            -- Neither end goes past the other.
+            if held == 1 then
+                value = math.min(value, ends[2]:GetInt() - 1);
+            else
+                value = math.max(value, ends[1]:GetInt() + 1);
+            end
+
+            RunConsoleCommand(held == 1 and from or to, math.Clamp(value, -max, max));
+        end
+
+        ---@diagnostic disable-next-line: inject-field
+        track.OnMousePressed = function(self)
+            local x = self:CursorPos();
+            local a, b = knob(1), knob(2);
+            held = (x < a or x - a < b - x) and 1 or 2;
+            self:MouseCapture(true);
+            drag(x);
+        end;
+
+        ---@diagnostic disable-next-line: inject-field
+        track.OnMouseReleased = function(self)
+            held = nil;
+            self:MouseCapture(false);
+        end;
+
+        ---@diagnostic disable-next-line: inject-field
+        track.OnCursorMoved = function(_, x) if held then drag(x); end end;
+        ---@diagnostic disable-next-line: inject-field
+        track.Paint = function(_, w)
+            local a, b = knob(1), knob(2);
+            surface.SetDrawColor(150, 150, 150);
+            surface.DrawRect(margin, line - 1, w - 2 * margin, 2);
+            surface.SetDrawColor(40, 130, 220);
+            surface.DrawRect(a, line - 2, b - a, 4);
+            for i, x in ipairs({a, b}) do
+                draw.RoundedBox(5, x - 5, line - 5, 10, 10, Color(40, 130, 220));
+                -- Side by side, the names would be on top of each other.
+                local at = i == 1 and math.min(x, (a + b) * 0.5 - 15) or math.max(x, (a + b) * 0.5 + 15);
+                draw.SimpleText(i == 1 and "Start" or "End", "DermaDefault", at, line + 7, Color(60, 60, 60), TEXT_ALIGN_CENTER);
+            end
+        end;
+        return row;
     end
 
     -- Ties a dropdown, whose options carry the convar's values as their data, to the convar:
@@ -444,7 +577,6 @@ if CLIENT then
         panel:AddItem(materialRow);
         local fog = panel:CheckBox("Water fog", "waterleveler_water_fog");
         fog:SetTooltip("Fog in the volume you are in or looking into, like in a map's water");
-        panel:CheckBox("Reflections on the sides", "waterleveler_side_reflections"):SetTooltip("The sides of a volume reflect like its surface");
         panel:CheckBox("Underwater screen warp", "waterleveler_underwater_warp");
         local flecksRow, flecks = comboRow("Fleck particles");
         flecks:SetTooltip("The specks that float around you underwater. Enhanced: none outside the water.");
@@ -455,6 +587,37 @@ if CLIENT then
 
         bindDropdown(flecks, "waterleveler_underwater_flecks", function(value) return math.floor(tonumber(value) or 2); end);
         panel:AddItem(flecksRow);
+        -- While this section is open, its values replace those of the material.
+        local lookForm = vgui.Create("DForm", panel);
+        lookForm:SetLabel("Water customization");
+        lookForm:SetExpanded(flag("look"));
+        local toggleLook = lookForm.Toggle;
+        ---@diagnostic disable-next-line: inject-field
+        lookForm.Toggle = function(self)
+            toggleLook(self);
+            RunConsoleCommand("waterleveler_look", self:GetExpanded() and "1" or "0");
+        end;
+
+        cvars.AddChangeCallback("waterleveler_look", function(_, _, value) if IsValid(lookForm) then lookForm:SetExpanded(tobool(value)); end end, "waterleveler_panel_look");
+        local function colorMixer(text, prefix)
+            lookForm:Help(text);
+            local mixer = vgui.Create("DColorMixer");
+            mixer:SetPalette(false);
+            mixer:SetAlphaBar(false);
+            mixer:SetTall(92);
+            for _, channel in ipairs(channels) do
+                mixer["SetConVar" .. channel:upper()](mixer, "waterleveler_" .. prefix .. "_" .. channel);
+            end
+
+            lookForm:AddItem(mixer);
+        end
+
+        colorMixer("Fog color", "fog");
+        lookForm:AddItem(rangeRow("Fog distance", "waterleveler_fog_start", "waterleveler_fog_end", WLWater.MaxFog));
+        colorMixer("Refraction", "refract");
+        colorMixer("Reflection", "reflect");
+        lookForm:ControlHelp("While this is open, it replaces the fog and colors of the material. Only materials that are real water have them.");
+        panel:AddItem(lookForm);
         -- Debug (minimized): these only change what this client draws, for every volume, in fixed
         -- colors (blue water, green slime).
         local debugForm = vgui.Create("DForm", panel);
@@ -500,7 +663,7 @@ if CLIENT then
                 GetConVar("waterleveler_" .. name):Revert();
             end
 
-            for _, name in ipairs({"water_fog", "side_reflections", "underwater_warp", "underwater_flecks", unpack(debugOptions)}) do
+            for _, name in ipairs({"water_fog", "underwater_warp", "underwater_flecks", unpack(debugOptions)}) do
                 GetConVar("waterleveler_" .. name):Revert();
             end
 
@@ -516,6 +679,12 @@ if CLIENT then
             if IsValid(item) then item:DockPadding(10, 2, 10, 0); end
         end
 
+        ---@diagnostic disable-next-line: undefined-field
+        for _, item in ipairs(lookForm.Items or {}) do
+            if IsValid(item) then item:DockPadding(10, 2, 10, 0); end
+        end
+
+        lookForm:DockPadding(0, 0, 0, 6);
         debugForm:DockPadding(0, 0, 0, 2);
         -- Tighter rows: the form's items start with 10 units of padding above them.
         ---@diagnostic disable-next-line: undefined-field
@@ -525,7 +694,7 @@ if CLIENT then
 
         -- A little more room above the Liquid and Material rows, the water
         -- options, the Debug section and the reset button.
-        for _, ctrl in ipairs({liquidRow, materialRow, fog, debugForm, reset}) do
+        for _, ctrl in ipairs({liquidRow, materialRow, fog, lookForm, debugForm, reset}) do
             local row = ctrl:GetParent();
             if IsValid(row) then row:DockPadding(10, 8, 10, 0); end
         end
@@ -588,14 +757,21 @@ if CLIENT then
         if tr.Hit and not holdingProp(ply, tr) then return tr; end
     end
 
-    -- Before the views are drawn: the preview can be their water.
-    hook.Add("PreRender", "waterleveler_tool_preview", function()
-        local tr = aim();
-        if not tr then
-            if WLWater.SetPreview then WLWater.SetPreview(); end
-            return;
-        end
+    -- Read again only when one of its convars has changed.
+    local function updateLook()
+        previewVolume.look = readLook(convar);
+        if previewVolume.look then previewVolume.look.key = "preview"; end
+    end
 
+    for name in pairs(defaults) do
+        if name == "look" or name:find("^fog_") or name:find("^ref") then cvars.AddChangeCallback("waterleveler_" .. name, updateLook, "waterleveler_preview_look"); end
+    end
+
+    updateLook();
+    -- Before the views are drawn: the preview can be their water.
+    local function preview()
+        local tr = aim();
+        if not tr then return WLWater.SetPreview(); end
         local size = readSize(convar, previewSize);
         local mins, maxs = WLWater.Placement(tr, size, readOffset(convar, size, previewOffset));
         -- A shape other than an upright box: its faces (around the origin) and the box around it.
@@ -618,12 +794,23 @@ if CLIENT then
         if c.points then mins, maxs = origin + c.hullMins, origin + c.hullMaxs; end
         local v = previewVolume;
         v.mins, v.maxs, v.origin = mins, maxs, origin;
-        if WLWater.SetPreview then
-            local materialCvar = handle("material");
-            v.shapeKey, v.changes, v.hulls = c.key, c.changes, c.hulls;
-            v.material = materialCvar and materialCvar:GetString() or "";
-            v.faces, v.grouped, v.surface = c.faces, c.hulls ~= nil and #c.hulls > 1, c.points and c.surface or nil;
-            WLWater.SetPreview(v);
+        local materialCvar = handle("material");
+        v.shapeKey, v.changes, v.hulls = c.key, c.changes, c.hulls;
+        v.material = materialCvar and materialCvar:GetString() or "";
+        v.faces, v.grouped, v.surface = c.faces, c.hulls ~= nil and #c.hulls > 1, c.points and c.surface or nil;
+        WLWater.SetPreview(v);
+    end
+
+    -- Hooked while the tool gun is set to this tool.
+    local function toolChanged(_, _, mode)
+        if mode == "waterleveler" then
+            hook.Add("PreRender", "waterleveler_tool_preview", preview);
+        else
+            hook.Remove("PreRender", "waterleveler_tool_preview");
+            WLWater.SetPreview();
         end
-    end);
+    end
+
+    cvars.AddChangeCallback("gmod_toolmode", toolChanged, "waterleveler_tool_preview");
+    toolChanged(nil, nil, GetConVar("gmod_toolmode"):GetString());
 end

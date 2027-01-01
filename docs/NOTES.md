@@ -274,7 +274,9 @@ A volume whose material is empty is not drawn at all (no mesh); it still works f
 
 The "Underwater screen warp" option (`waterleveler_underwater_warp`, a client setting) is about the screen overlay underwater. In the water of the view the game draws it: the `$underwateroverlay` of the material from below (the `$bottommaterial`), with its own strength. About half of the game's water materials name none (`nature/water_canals03`, `dev/dev_water2`), so there is none in them, as on a map. In any other volume the script draws the same one, and none for a material that names none. Volumes are depth-tested underwater too, like a map's water. World-water style materials reflect `engine/defaultcubemap`, as a mesh has no cubemap of its own.
 
-Volumes with a material of the `Water` shader (the default, `gm_construct/water_13`, is one) are drawn as the game's own water: the closest one with a level surface has the reflections, refraction and fog of a map's water, and so has the tool's preview. Sides and bottom are drawn too, from outside and from inside, unlike a map's water, which usually has none there. Underwater, the player's `WaterLevel()` decides whether there is fog, not where the camera is: there is none below level 3. Only for the player's own view: other cameras, vehicles, spectators and the dead have it where the camera is. "Water fog" (`waterleveler_water_fog`) and "Reflections on the sides" (`waterleveler_side_reflections`) turn those off. Other materials (`nature/water_movingplane`, slime, pictures) are drawn with their own values on a mesh. [RENDERING.md](RENDERING.md) has how it works and its limits.
+Volumes with a material of the `Water` shader (the default, `gm_construct/water_13`, is one) are drawn as the game's own water: the closest one with a level surface has the reflections, refraction and fog of a map's water, and so has the tool's preview. Sides and bottom are drawn too, from outside and from inside, unlike a map's water, which usually has none there. Underwater, the player's `WaterLevel()` decides whether there is fog, not where the camera is: there is none below level 3. Only for the player's own view: other cameras, vehicles, spectators and the dead have it where the camera is. "Water fog" (`waterleveler_water_fog`) turns it off. The sides do not reflect; they have as much of the fog as the surface has, so the same color. Other materials (`nature/water_movingplane`, slime, pictures) are drawn with their own values on a mesh. [RENDERING.md](RENDERING.md) has how it works and its limits.
+
+Each volume can have its own fog and colors (`look`, the tool's "Water customization" section, `waterleveler_look` while it is open): they are written over `$fogcolor`, `$fogstart`, `$fogend`, `$refracttint` and `$reflecttint` of the addon's copies of the material, and nothing is laid over the water. The server cleans them (`WLWater.CleanLook`), sends them with the volume and keeps them in copies. Seen from above the game only uses the distance between start and end; the start counts underwater. With a long distance the surface of a shallow volume is hard to see from above, reflections included: the game fades shallow water.
 
 The "Fleck particles" option (`waterleveler_underwater_flecks`, a client setting) is about the floating specks while you are underwater. They are `fleck_cement` particles that `C_BasePlayer::CreateWaterEffects` spawns while the water level is 3, in a cube around you and only kept below the water surface, so beside a wall of water they appear outside it.
 - **Enabled** (1): the game's own.
@@ -418,6 +420,41 @@ underwater fleck patch (`waterleveler_underwater_flecks`) stays.
 - **Water rendering** like the map's: fog that ends at a volume's sides ([RENDERING.md](RENDERING.md), approach 2).
 - **Set aside:** the envmap on the fake water flashed on a pistol shot (not rechecked with the
   default cubemap).
+
+## Hooks
+
+Each Lua hook is only there while it has something to do. `updateHooks` in the client's script decides it, after each message about volumes, when the preview comes or goes, and when the warp is switched.
+
+| Hook | There while |
+|---|---|
+| `Think` (client), `Tick` (server) | a volume has a parent |
+| `RenderScene`, `PreDrawTranslucentRenderables`, `PostDrawTranslucentRenderables` | there is a volume or a preview |
+| `RenderScreenspaceEffects` | there is a volume and the warp is on |
+| `PreRender` (preview) | the tool gun is set to this tool (`gmod_toolmode`) |
+| `SetupMove`, `FinishMove` | `waterleveler_mp_effects` is on, never in singleplayer |
+
+Measured in the game where they run (gm_construct, Windows dev branch, singleplayer, µs per frame or tick, all hooks of the addon):
+
+| | Before | After |
+|---|---|---|
+| Client, no volumes | 20 | 0 |
+| Client, no volumes, the tool selected but not held | 19 | 3 |
+| Server, no parented volumes | 1 | 0 |
+| Client, 32 volumes, drawing | 400 | 377 |
+| Client, 32 on one parent, `Think` | 54 | 31 |
+| Server, 32 on one parent, `Tick` | 34 | 33 |
+| Client, the preview's `PreRender` | 74 | 44 |
+| Client, a volume in sight on a map with water (`RenderScene`) | 6 | 990 |
+
+The differences for `Think`, `Tick` and the preview are mostly noise: that code is the same. The last row is new work, not overhead: the scene drawn apart for the volume ([RENDERING.md](RENDERING.md)). A volume made and removed every tick adds nothing measurable.
+
+Left as they were:
+
+- The fluid's locks (`CanTool`, `PhysgunPickup`, `EntityTakeDamage` and so on), `PostCleanupMap`, `PlayerInitialSpawn` and `InitPostEntity`: they run on events, not per frame.
+- Removing the preview's hook while another weapon is held: nothing tells the client of every change of weapon in singleplayer, so it would take a poll. That is the 3 µs.
+- The module's vtable hooks: with no volume they are two uncontended locks a view. `touches` takes none for the map's water. Choosing the view's water looked at every volume for each volume; now only for the ones that are closer.
+
+The splash hooks go by a message from the server when `waterleveler_mp_effects` changes, and by the convar when the client starts. Checked on a listen server; not with a client on a dedicated server (it did not connect here).
 
 ## Collision brushes
 
