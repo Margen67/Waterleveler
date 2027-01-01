@@ -56,6 +56,46 @@ pub(crate) fn fleck_patches_go_in_and_out_of_client_dll() {
     unsafe { fleck_patches_round_trip(map_image_exec(&d, &parse_pe(&d)), FLECK_SIG, &add) };
 }
 
+/// Every switch between the three modes, and the modes that cannot be had.
+#[test]
+pub(crate) fn fleck_modes_switch_and_fall_back_to_the_games_own() {
+    let _g = TEST_LOCK.lock_unpoisoned();
+    let Some(d) = client_dll() else {
+        eprintln!("CLIENT_DLL_X64 not set; skipping");
+        return;
+    };
+    unsafe {
+        assert!(set_flecks(Flecks::Enhanced).is_err(), "nothing installed");
+        let base = map_image_exec(&d, &parse_pe(&d));
+        let (check, _) = find_fleck_patch(base, FLECK_SIG).unwrap();
+        install_fleck_patch(base).unwrap();
+        let code = std::slice::from_raw_parts(check, 0x500);
+        let own = code.to_vec();
+        set_flecks(Flecks::Off).unwrap();
+        // Without the engine's traces there is no enhanced mode: the specks are the game's own.
+        ENGINE_TRACE.store(0, Ordering::SeqCst);
+        assert!(set_flecks(Flecks::Enhanced).is_err());
+        assert_eq!(code, own);
+        ENGINE_TRACE.store(fake_engine_trace(), Ordering::SeqCst);
+        let modes = [Flecks::Off, Flecks::On, Flecks::Enhanced];
+        let [off, _, enhanced] = modes.map(|mode| {
+            set_flecks(mode).unwrap();
+            code.to_vec()
+        });
+        assert!(off != own && enhanced != own && off != enhanced);
+        for from in modes {
+            for (to, bytes) in modes.iter().zip([&off, &own, &enhanced]) {
+                set_flecks(from).unwrap();
+                set_flecks(*to).unwrap();
+                assert_eq!(code, bytes, "{from:?} to {to:?}");
+            }
+        }
+        remove_fleck_patch();
+        assert_eq!(code, own);
+        ENGINE_TRACE.store(0, Ordering::SeqCst);
+    }
+}
+
 /// A speck is only made in water.
 #[test]
 pub(crate) fn fleck_filter_keeps_specks_in_water() {

@@ -528,7 +528,7 @@ if CLIENT then
             flecks:AddChoice(choice[1], choice[2], choice[2] == flecksNow);
         end
 
-        bindDropdown(flecks, "waterleveler_underwater_flecks", function(value) return math.floor(tonumber(value) or 1); end);
+        bindDropdown(flecks, "waterleveler_underwater_flecks", function(value) return math.floor(tonumber(value) or 2); end);
         panel:AddItem(flecksRow);
         -- Debug (minimized): these only change what this client draws, for every volume, in fixed
         -- colors (blue water, green slime) that ignore the colors above.

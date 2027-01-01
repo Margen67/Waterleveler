@@ -20,7 +20,7 @@ supported.
 | Bubble trails    | Bullets leave bubbles, kept inside the water (map water too)               |
 | Moving water     | A volume can be parented to an entity and moves and turns with it          |
 | Water or slime   | Slime has its own splashes, slower wading and physics material             |
-| Underwater view  | Screen warp and muffled sound; fleck particles can be kept in the water    |
+| Underwater view  | Screen warp and muffled sound; fleck particles only in the water           |
 | Multiplayer      | Clients that join later see every volume; undo and cleanup work            |
 | Duplicator, saves | Volumes keep their shape and settings                                     |
 
