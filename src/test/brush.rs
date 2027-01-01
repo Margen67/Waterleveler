@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 Margen67
-#![allow(clippy::suboptimal_flops)]
+#![allow(clippy::many_single_char_names, clippy::suboptimal_flops)]
 use super::*;
 use crate::shared::brush::{box_sides, brush_sides, BrushSide};
 
@@ -129,4 +129,120 @@ fn a_box_has_the_sides_of_its_hull() {
         assert_eq!(box_sides(lo, hi).unwrap()[..], brush_sides(&hull));
     }
     assert!(box_sides([0.0; 3], [8.0, 0.0, 8.0]).is_none());
+}
+
+/// The sides at `m`, as a volume that moved there has them and made there at once, against the
+/// separating axis test for boxes around the hull.
+fn check_pose(volume: &Volume, made: &Hull, m: &[f32; 12], seed: &mut u64) {
+    let mut random = |lo: f32, hi: f32| {
+        *seed ^= *seed << 13;
+        *seed ^= *seed >> 7;
+        *seed ^= *seed << 17;
+        lo + (*seed >> 40) as f32 / (1u64 << 24) as f32 * (hi - lo)
+    };
+    let (there, lo, hi) = made.transformed(m);
+    let (moved, afresh) = (volume.sides().unwrap(), brush_sides(&there));
+    for sides in [&moved[..], &afresh] {
+        for (i, side) in sides[..6].iter().enumerate() {
+            let sign = if i % 2 == 0 { -1.0 } else { 1.0 };
+            assert_eq!(side.plane[i / 2], sign, "the axial sides come first");
+        }
+        // Every side touches the hull: its distance goes with its normal.
+        for side in sides {
+            let [x, y, z, dist] = side.plane;
+            let corners = there.faces.iter().flatten();
+            let reach = corners.map(|c| dot([x, y, z], *c)).fold(f32::MIN, f32::max);
+            assert!((reach - dist).abs() < 0.12, "{side:?} {reach} at {m:?}");
+        }
+    }
+    for i in 0..400 {
+        let ext = [0; 3].map(|_| if i % 8 == 0 { 0.0 } else { random(0.0, 40.0) });
+        let at = [0, 1, 2].map(|k| random(lo[k] - ext[k] - 4.0, hi[k] + ext[k] + 4.0));
+        let apart = separation(&there, at, ext);
+        // Too close to touching to call either way.
+        if apart.abs() > 0.2 {
+            for (path, sides) in [("moved", &moved[..]), ("made there", &afresh)] {
+                assert_eq!(
+                    in_brush(sides, at, ext),
+                    apart < 0.0,
+                    "{path}: box {ext:?} at {at:?} is {apart} from the hull at {m:?}"
+                );
+            }
+        }
+    }
+}
+
+/// The distance of a side has to go with its normal, or it is wrong by the tilt times how far the
+/// volume is from the origin, and a volume that moves on takes that along.
+#[test]
+fn a_slightly_turned_volume_has_the_same_sides_wherever_it_came_from() {
+    let corners = |lo: [f32; 3], hi: [f32; 3]| -> Vec<[f32; 3]> {
+        (0..8)
+            .map(|i| [0, 1, 2].map(|k| if i >> k & 1 == 0 { lo[k] } else { hi[k] }))
+            .collect()
+    };
+    let roof = [[-900., 64.], [900., 64.]].map(|[x, y]| [[x, -y, 0.], [x, y, 0.], [x, 0., 50.]]);
+    let shapes = [
+        corners([-32.0; 3], [32.0; 3]),
+        corners([-2048.0, -96.0, -4.0], [2048.0, 32.0, 4.0]),
+        corners([700.0, -300.0, 20.0], [828.0, -236.0, 52.0]),
+        roof.concat(),
+    ];
+    // Either side of the angle (0.001414) below which a face used to count as axial, and quarter turns.
+    let quarter = std::f32::consts::FRAC_PI_2;
+    let angles = [
+        0.001, -0.001, 0.0001, 0.00141, 0.00142, 0.004, 0.0, quarter, -quarter, 0.5,
+    ];
+    let mut seed = 0x2545_f491_4f6c_dd1d_u64;
+    for points in shapes {
+        let (made, min, max) = Hull::from_points(&points).unwrap();
+        for axis in 0..3 {
+            let mut volume = Volume {
+                hull: Some(Arc::new(made.clone())),
+                ..water(1, min, max)
+            };
+            for angle in angles {
+                let (s, c) = angle.sin_cos();
+                // Far away first, then back, to the other side, and on without turning.
+                for at in [8192.0, 0.0, -8192.0, -8190.5, 15000.0, 0.0] {
+                    let (u, v) = ((axis + 1) % 3, (axis + 2) % 3);
+                    let mut m = [0.0; 12];
+                    m[axis * 5] = 1.0;
+                    (m[u * 4 + u], m[u * 4 + v], m[v * 4 + u], m[v * 4 + v]) = (c, -s, s, c);
+                    (m[3], m[7], m[11]) = (at, -at * 0.5, at * 0.25);
+                    volume.move_to(&m);
+                    check_pose(&volume, &made, &m, &mut seed);
+                }
+            }
+        }
+    }
+}
+
+/// The case the bug was found with.
+#[test]
+fn a_box_back_from_far_away_is_where_it_was() {
+    let (s, c) = 0.001_f32.sin_cos();
+    let pose = |x| [c, -s, 0.0, x, s, c, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0];
+    for from in [8192.0, -8192.0] {
+        let mut volume = water(1, [-32.0; 3], [32.0; 3]);
+        for x in [from, 0.0] {
+            volume.move_to(&pose(x));
+            let sides = volume.sides().unwrap();
+            for y in [-28.0, 28.0] {
+                let at = [x, y, 0.0];
+                assert!(volume.contains_point(at));
+                assert!(in_brush(&sides, at, [0.0; 3]) && in_brush(&sides, at, [1.0; 3]));
+                assert!(!in_brush(&sides, [x, y * 1.25, 0.0], [1.0; 3]));
+            }
+        }
+    }
+    // A quarter turn, as rounded, still gives a box its six sides.
+    let (s, c) = std::f32::consts::FRAC_PI_2.sin_cos();
+    let mut volume = water(1, [-32.0; 3], [32.0; 3]);
+    volume.move_to(&[c, -s, 0.0, 9000.0, s, c, 0.0, -9000.0, 0.0, 0.0, 1.0, 5.0]);
+    let sides = volume.sides().unwrap();
+    assert!(
+        sides.len() == 6 && sides.iter().all(|side| !side.bevel),
+        "{sides:?}"
+    );
 }

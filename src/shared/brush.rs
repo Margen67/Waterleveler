@@ -13,6 +13,9 @@ pub(crate) struct BrushSide {
     pub(crate) bevel: bool,
 }
 
+/// Lengths (in units) up to this are only rounding: near the edge of the map one step is 0.004.
+const ROUNDING: f32 = 0.01;
+
 /// What `brush_sides` gives for the box from `lo` to `hi`; `None` if it has no volume.
 pub(crate) fn box_sides(lo: [f32; 3], hi: [f32; 3]) -> Option<[BrushSide; 6]> {
     has_volume(lo, hi).then(|| {
@@ -42,29 +45,30 @@ pub(crate) fn brush_sides(hull: &Hull) -> Vec<BrushSide> {
     });
     corners.dedup();
     let mut sides = Vec::with_capacity(hull.planes.len() + 6);
+    // The faces that are axial sides. One that is tilted by more than rounding is not, however
+    // little: far from the origin its distance says nothing about the axial plane there.
+    let mut axial = vec![false; hull.planes.len()];
     for axis in 0..3 {
         for sign in [-1.0f32, 1.0] {
-            let mut normal = [0.0; 3];
-            normal[axis] = sign;
-            let face = hull
-                .planes
+            let dist = corners
                 .iter()
-                .find(|p| p[axis] * sign > 1.0 - 1e-6)
-                .map(|p| p[3]);
-            let dist = face.unwrap_or_else(|| {
-                corners
-                    .iter()
-                    .map(|c| c[axis] * sign)
-                    .fold(f32::NEG_INFINITY, f32::max)
-            });
-            sides.push(BrushSide {
-                plane: [normal[0], normal[1], normal[2], dist],
-                bevel: face.is_none(),
-            });
+                .map(|c| c[axis] * sign)
+                .fold(f32::NEG_INFINITY, f32::max);
+            let mut bevel = true;
+            for ((plane, face), axial) in hull.planes.iter().zip(&hull.faces).zip(&mut axial) {
+                if plane[axis] * sign > 1.0 - 1e-6
+                    && face.iter().all(|c| dist - c[axis] * sign <= ROUNDING)
+                {
+                    (bevel, *axial) = (false, true);
+                }
+            }
+            let mut plane = [0.0, 0.0, 0.0, dist];
+            plane[axis] = sign;
+            sides.push(BrushSide { plane, bevel });
         }
     }
-    for &plane in &hull.planes {
-        if !plane[..3].iter().any(|n| n.abs() > 1.0 - 1e-6) {
+    for (&plane, axial) in hull.planes.iter().zip(axial) {
+        if !axial {
             sides.push(BrushSide {
                 plane,
                 bevel: false,
@@ -85,7 +89,7 @@ pub(crate) fn brush_sides(hull: &Hull) -> Vec<BrushSide> {
             let edge = [0, 1, 2].map(|k| b[k] - a[k]);
             let len = edge[0].hypot(edge[1]).hypot(edge[2]);
             // An edge along an axis only leads to axial planes, which are all there.
-            if len < 0.5 || edge.iter().any(|e| (e / len).abs() > 1.0 - 1e-5) {
+            if len < 0.5 || edge.iter().filter(|e| e.abs() <= ROUNDING).count() > 1 {
                 continue;
             }
             for axis in 0..3 {
@@ -100,18 +104,20 @@ pub(crate) fn brush_sides(hull: &Hull) -> Vec<BrushSide> {
                         continue;
                     }
                     let normal = normal.map(|n: f32| n / across);
-                    let along = |p: &[f32; 3]| {
-                        normal[2].mul_add(p[2], normal[1].mul_add(p[1], normal[0] * p[0]))
+                    let along = |n: &[f32], p: &[f32; 3]| {
+                        n[2].mul_add(p[2], n[1].mul_add(p[1], n[0] * p[0]))
                     };
-                    let dist = along(a);
+                    let dist = along(&normal, a);
                     // It is a side of the brush only if the whole hull is behind it.
-                    let beyond = |c: &[f32; 3]| along(c) - dist > 0.1;
+                    let beyond = |c: &[f32; 3]| along(&normal, c) - dist > 0.1;
                     if beyond(&corners[last]) {
                         continue;
                     }
+                    // (Compared at the edge: the distances of two planes that differ by less than
+                    // rounding in their normals can be far apart.)
                     let known = sides.iter().any(|s| {
-                        (s.plane[3] - dist).abs() < 0.01
-                            && (0..3).all(|k| (s.plane[k] - normal[k]).abs() < 1e-4)
+                        (0..3).all(|k| (s.plane[k] - normal[k]).abs() < 1e-4)
+                            && (along(&s.plane, a) - s.plane[3]).abs() < ROUNDING
                     });
                     if known {
                         continue;
