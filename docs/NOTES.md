@@ -290,7 +290,10 @@ The four numbers of a look (`WLWater.LookNumbers`) are optional: one that is mis
 The copies are made from the material's file. Parameters in blocks for some systems (`">=dx90"`) are taken if the loaded material has them (`nature/water_canals_water2` was black without), and water that reflects only a cubemap is drawn without it (a mesh has none, and it was black).
 
 Checked live (dev branch, Windows client): a listen server, and a client that joined the Linux dedicated server with 101
-volumes there (in three messages) and then got a parented one and its copy. Missing and explicit 0 values arrived as they were. Not checked: a saved game with the new fields (it uses the duplicator's data, which was), and the x86-64 branch.
+volumes there (in three messages) and then got a parented one and its copy. Missing and explicit 0 values arrived as they were. In singleplayer a save keeps them, and one without them loads with the material's own. Not checked in a game: the x86-64 branch.
+
+Without the client module, upright boxes are drawn as plain colored faces. Tilted volumes, other shapes and groups are not
+drawn, since the module works out their faces.
 
 The "Fleck particles" option (`waterleveler_underwater_flecks`, a client setting) is about the floating specks while you are underwater. They are `fleck_cement` particles that `C_BasePlayer::CreateWaterEffects` spawns while the water level is 3, in a cube around you and only kept below the water surface, so beside a wall of water they appear outside it.
 - **Enabled** (1): the game's own.
