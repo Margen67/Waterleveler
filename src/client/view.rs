@@ -1,0 +1,583 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 Margen67
+
+//! Volumes as the water of the client's views, so that the game draws its reflections, refraction
+//! and fog for them as for a map's water (see docs/RENDERING.md).
+//!
+//! For each view the client asks `IVRenderView::GetVisibleFogVolume` which water there is, and
+//! chooses what to draw from the answer. Here the answer names a volume when one with a flat
+//! surface is the closest water. Its index is one past the map's own list of waters, where a copy
+//! of that list has an entry for it, with a material that a copy of the map's texture list
+//! has for it: the fog is looked up there.
+//!
+//! The engine draws the world below a water's surface by the map's water leaves, and a volume has
+//! none, so for those views the rest of the world is asked for too. They are cut at the
+//! surface anyway. That goes through vtable entries of one interface. For the same reason the client
+//! would leave out what is in such a part of the map, like props: its calls of the function that does
+//! that (`PRUNE_SIG`) go to `prune`.
+
+use crate::*;
+use gmod::lua::State;
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+/// What `GetVisibleFogVolume` fills in.
+#[repr(C)]
+pub(crate) struct FogVolume {
+    /// The water's place in the map's list, or -1.
+    index: i32,
+    leaf: i32,
+    eye_inside: bool,
+    distance: f32,
+    height: f32,
+    material: usize,
+}
+
+/// A water of the map.
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct Water {
+    height: f32,
+    lowest: f32,
+    texture: i16,
+    leaf: i16,
+}
+
+/// A texture of the map, with its material.
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct Texture {
+    axes: [u64; 10],
+    material: usize,
+}
+
+/// The part of the loaded world that is used here.
+#[repr(C)]
+struct World {
+    unknown0: [u8; 0x20],
+    water_count: i32,
+    waters: *mut Water,
+    unknown1: [u8; 0x78],
+    texture_count: i32,
+    textures: *mut Texture,
+}
+
+const _: () = {
+    assert!(std::mem::offset_of!(FogVolume, material) == 0x18);
+    assert!(size_of::<Water>() == 12 && size_of::<Texture>() == 0x58);
+    assert!(std::mem::offset_of!(World, waters) == 0x28);
+    assert!(std::mem::offset_of!(World, texture_count) == 0xa8);
+    assert!(std::mem::offset_of!(World, textures) == 0xb0);
+};
+
+/// The lists the engine reads instead of the map's, each with one entry more.
+struct Lists {
+    world: *mut World,
+    map_waters: *mut Water,
+    map_textures: *mut Texture,
+    waters: Vec<Water>,
+    textures: Vec<Texture>,
+}
+
+/// The volume the last view was given as its water.
+#[derive(Clone, Copy)]
+struct Shown {
+    id: u32,
+    inside: bool,
+}
+
+struct View {
+    /// The vtable, and the address of the engine's pointer to the world.
+    vtable: *mut usize,
+    world: *const *mut World,
+    lists: Option<Lists>,
+    shown: Option<Shown>,
+    /// The client's calls that go to `prune`, and the code that takes them there.
+    prune: Vec<(CodePatch, NearCode)>,
+}
+
+// The pointers are to the engine's data; only the main thread uses them.
+#[allow(clippy::non_send_fields_in_send_ty)]
+unsafe impl Send for View {}
+
+static VIEW: Mutex<Option<View>> = Mutex::new(None);
+/// Whether a volume is the water of the view that is being drawn.
+static SHOWN: AtomicBool = AtomicBool::new(false);
+/// Whether only the world above the water is being drawn: from below, that is what shows through
+/// the surface.
+static ABOVE_ONLY: AtomicBool = AtomicBool::new(false);
+/// Whether volumes have no fog.
+static NO_FOG: AtomicBool = AtomicBool::new(false);
+
+/// `DRAWWORLDLISTS_DRAW_STRICTLYABOVEWATER` and `..._STRICTLYUNDERWATER`.
+const ABOVE: u32 = 1;
+const UNDER: u32 = 2;
+
+const GET_FOG_VOLUME: usize = 0;
+const DRAW_WORLD: usize = 1;
+const DRAW_TRANSLUCENT: usize = 2;
+const HAS_TRANSLUCENT: usize = 3;
+const SET_FOG: usize = 4;
+/// The functions of `IVRenderView` that are replaced: slot and replacement.
+const HOOKS: [(usize, *const ()); 5] = [
+    (10, get_fog_volume as *const ()),
+    (13, draw_world as *const ()),
+    (18, draw_translucent as *const ()),
+    (33, has_translucent as *const ()),
+    (30, set_fog as *const ()),
+];
+/// The client's `PruneWorldListInfo`.
+static PRUNE: AtomicUsize = AtomicUsize::new(0);
+static ORIGINALS: [AtomicUsize; HOOKS.len()] = [const { AtomicUsize::new(0) }; HOOKS.len()];
+
+/// The engine's function that hook `i` replaced.
+unsafe fn original<F: Copy>(i: usize) -> F {
+    unsafe { std::mem::transmute_copy(&ORIGINALS[i].load(Ordering::Relaxed)) }
+}
+
+/// From `IVRenderView::SetFogVolumeState`: the address of the engine's pointer to the world.
+/// The function reads the list of waters from it, and a function it calls the textures.
+pub(crate) unsafe fn world_pointer_of(set_fog: *const u8) -> Option<usize> {
+    use iced_x86::{Code, FlowControl, Register};
+    /// What a register holds: an address in the module, or what was read from one.
+    enum Value {
+        Address(usize),
+        ReadFrom(usize),
+    }
+    let target = |code: &[iced_x86::Instruction], kind| {
+        code.iter()
+            .find(|i| i.flow_control() == kind)
+            .map(|i| i.near_branch_target() as *const u8)
+    };
+    unsafe {
+        let body = target(&decode_at(set_fog, 0x10), FlowControl::UnconditionalBranch)?;
+        let code = decode_at(body, 0x80);
+        let material_of = decode_at(target(&code, FlowControl::Call)?, 0x80);
+        let reads = |offset: usize| {
+            material_of
+                .iter()
+                .any(|i| i.memory_displacement64() as usize == offset)
+        };
+        if ![
+            std::mem::offset_of!(World, water_count),
+            std::mem::offset_of!(World, textures),
+            std::mem::offset_of!(Texture, material),
+        ]
+        .into_iter()
+        .all(reads)
+        {
+            return None;
+        }
+        let mut held = HashMap::<Register, Value>::new();
+        for i in &code {
+            let at = i.memory_displacement64() as usize;
+            let value = match i.code() {
+                Code::Lea_r64_m if i.is_ip_rel_memory_operand() => Some(Value::Address(at)),
+                Code::Mov_r64_rm64 if i.is_ip_rel_memory_operand() => Some(Value::ReadFrom(at)),
+                Code::Mov_r64_rm64 if i.memory_index() == Register::None => {
+                    match held.get(&i.memory_base()) {
+                        Some(Value::Address(base)) => Some(Value::ReadFrom(base + at)),
+                        Some(Value::ReadFrom(world))
+                            if at == std::mem::offset_of!(World, waters) =>
+                        {
+                            return Some(*world)
+                        }
+                        _ => None,
+                    }
+                }
+                _ => None,
+            };
+            let register = i.op0_register().full_register();
+            match value {
+                Some(value) => drop(held.insert(register, value)),
+                None => drop(held.remove(&register)),
+            }
+        }
+        None
+    }
+}
+
+/// The water of a view from `eye`: the volume the eye is in, else the one whose surface is the
+/// closest below it. Only flat surfaces: the game's water has one height.
+/// Gives the volume, its height, and the point of its surface closest to the eye.
+pub(crate) fn water_for(
+    volumes: &[Volume],
+    eye: [f32; 3],
+) -> Option<(&Volume, f32, [f32; 3], bool)> {
+    let height = |v: &Volume| {
+        v.hull
+            .as_ref()
+            .map_or(Some(v.max[2]), |hull| hull.flat_height())
+    };
+    // All the pieces of a volume have to be equally high.
+    let level = |v: &&Volume| {
+        let h = height(v)?;
+        volumes
+            .iter()
+            .filter(|o| o.id == v.id)
+            .all(|o| height(o).is_some_and(|o| (o - h).abs() < 0.1))
+            .then_some(h)
+    };
+    let closest = |v: &Volume, h| {
+        [
+            eye[0].clamp(v.min[0], v.max[0]),
+            eye[1].clamp(v.min[1], v.max[1]),
+            h,
+        ]
+    };
+    if let Some(v) = volumes.iter().find(|v| v.contains_point(eye)) {
+        let h = v.materials.and_then(|_| level(&v))?;
+        return Some((v, h, closest(v, h), true));
+    }
+    volumes
+        .iter()
+        .filter(|v| v.materials.is_some())
+        .filter_map(|v| {
+            let h = level(&v).filter(|h| eye[2] > *h)?;
+            Some((v, h, closest(v, h), false))
+        })
+        .min_by(|a, b| distance(eye, a.2).total_cmp(&distance(eye, b.2)))
+}
+
+fn distance(a: [f32; 3], b: [f32; 3]) -> f32 {
+    (0..3).map(|i| (a[i] - b[i]).powi(2)).sum::<f32>().sqrt()
+}
+
+impl Lists {
+    /// Puts copies of the map's lists in the world, with room for the volume.
+    unsafe fn install(world: *mut World) -> Option<Self> {
+        unsafe {
+            let w = &mut *world;
+            let water_count = usize::try_from(w.water_count).ok()?;
+            let texture_count = i16::try_from(w.texture_count).ok().filter(|n| *n > 0)?;
+            if w.textures.is_null() || (water_count > 0 && w.waters.is_null()) {
+                return None;
+            }
+            let mut waters = Vec::with_capacity(water_count + 1);
+            if water_count > 0 {
+                waters.extend_from_slice(std::slice::from_raw_parts(w.waters, water_count));
+            }
+            waters.push(Water {
+                height: 0.0,
+                lowest: 0.0,
+                texture: texture_count,
+                leaf: 0,
+            });
+            let map = std::slice::from_raw_parts(w.textures, texture_count as usize);
+            let textures = map.iter().chain(map.first()).copied().collect();
+            let mut lists = Self {
+                world,
+                map_waters: w.waters,
+                map_textures: w.textures,
+                waters,
+                textures,
+            };
+            // The counts stay: the engine allows an index that is equal to the count.
+            w.waters = lists.waters.as_mut_ptr();
+            w.textures = lists.textures.as_mut_ptr();
+            Some(lists)
+        }
+    }
+
+    /// Gives the map its own lists back. The copies are not freed: the thread that draws may still
+    /// be reading the textures.
+    unsafe fn remove(self, world: *mut World) {
+        unsafe {
+            if world == self.world && (*world).textures.cast_const() == self.textures.as_ptr() {
+                (*world).waters = self.map_waters;
+                (*world).textures = self.map_textures;
+            }
+        }
+        std::mem::forget(self);
+    }
+}
+
+impl View {
+    /// Makes the volume that `found` may be overruled by the answer, if there is one.
+    unsafe fn answer(&mut self, eye: [f32; 3], found: &mut FogVolume) -> Option<Shown> {
+        unsafe {
+            let volumes = VOLUMES.try_lock().ok()?;
+            let (v, height, closest, inside) = water_for(&volumes, eye)?;
+            let away = distance(eye, closest);
+            // The map's own water wins where the eye is in it or it is closer.
+            if !inside && found.index >= 0 && (found.eye_inside || found.distance < away) {
+                return None;
+            }
+            let world = self.world.read();
+            if world.is_null() {
+                return None;
+            }
+            let current = self.lists.as_ref().is_some_and(|l| {
+                l.world == world && (*world).textures.cast_const() == l.textures.as_ptr()
+            });
+            if !current {
+                // Another map: its world has the old lists no more.
+                std::mem::forget(self.lists.take());
+                self.lists = Lists::install(world);
+            }
+            let lists = self.lists.as_mut()?;
+            let index = lists.waters.len() - 1;
+            lists.waters[index].height = height;
+            lists.waters[index].lowest = v.min[2];
+            let materials = v.materials?;
+            // The fog underwater is that of its `$bottommaterial`.
+            lists.textures.last_mut()?.material = materials[0];
+            let above = [closest[0], closest[1], height + 1.0];
+            *found = FogVolume {
+                index: index as i32,
+                leaf: engine_brushes::leaf_at(if inside { eye } else { above })
+                    .or_else(|| engine_brushes::leaf_at(eye))?,
+                eye_inside: inside,
+                distance: if inside { 0.0 } else { away },
+                height,
+                material: materials[usize::from(inside)],
+            };
+            Some(Shown { id: v.id, inside })
+        }
+    }
+}
+
+// The lock is held until the answer is complete.
+#[allow(clippy::significant_drop_tightening)]
+unsafe extern "C" fn get_fog_volume(this: *mut c_void, eye: *const f32, found: *mut FogVolume) {
+    unsafe {
+        let original: unsafe extern "C" fn(*mut c_void, *const f32, *mut FogVolume) =
+            original(GET_FOG_VOLUME);
+        original(this, eye, found);
+        let mut view = VIEW.lock_unpoisoned();
+        let Some(view) = view.as_mut() else { return };
+        view.shown = view.answer(eye.cast::<[f32; 3]>().read_unaligned(), &mut *found);
+        SHOWN.store(view.shown.is_some(), Ordering::Relaxed);
+    }
+}
+
+/// The world below the water with that above it, for a volume's view.
+fn with_all_of_the_world(flags: u32) -> u32 {
+    if flags & UNDER != 0 && SHOWN.load(Ordering::Relaxed) {
+        flags | ABOVE
+    } else {
+        flags
+    }
+}
+
+unsafe extern "C" fn draw_world(
+    this: *mut c_void,
+    list: *mut c_void,
+    flags: u32,
+    water_adjust: f32,
+    context: *mut c_void,
+) {
+    unsafe {
+        let original: unsafe extern "C" fn(*mut c_void, *mut c_void, u32, f32, *mut c_void) =
+            original(DRAW_WORLD);
+        ABOVE_ONLY.store(flags & (ABOVE | UNDER) == ABOVE, Ordering::Relaxed);
+        original(
+            this,
+            list,
+            with_all_of_the_world(flags),
+            water_adjust,
+            context,
+        );
+    }
+}
+
+unsafe extern "C" fn draw_translucent(
+    this: *mut c_void,
+    list: *mut c_void,
+    leaf: i32,
+    flags: u32,
+    shadow: bool,
+    context: *mut c_void,
+) {
+    unsafe {
+        let original: unsafe extern "C" fn(*mut c_void, *mut c_void, i32, u32, bool, *mut c_void) =
+            original(DRAW_TRANSLUCENT);
+        original(
+            this,
+            list,
+            leaf,
+            with_all_of_the_world(flags),
+            shadow,
+            context,
+        );
+    }
+}
+
+unsafe extern "C" fn has_translucent(
+    this: *mut c_void,
+    list: *mut c_void,
+    leaf: i32,
+    flags: u32,
+) -> bool {
+    unsafe {
+        let original: unsafe extern "C" fn(*mut c_void, *mut c_void, i32, u32) -> bool =
+            original(HAS_TRANSLUCENT);
+        original(this, list, leaf, with_all_of_the_world(flags))
+    }
+}
+
+unsafe extern "C" fn set_fog(this: *mut c_void, index: i32, by_height: bool) {
+    unsafe {
+        let original: unsafe extern "C" fn(*mut c_void, i32, bool) = original(SET_FOG);
+        let none = NO_FOG.load(Ordering::Relaxed) && SHOWN.load(Ordering::Relaxed);
+        // There is no water -1: the engine turns the fog off.
+        original(this, if none { -1 } else { index }, by_height);
+    }
+}
+
+/// Called instead of `CRendering3dView::PruneWorldListInfo`, which leaves out the parts of the map
+/// that are not on the side of the water that a pass draws, going by the map's water.
+unsafe extern "C" fn prune(view: *mut c_void) {
+    /// The view's flags, where `PRUNE_SIG` reads them, and the two sides.
+    const FLAGS: usize = 0xe8;
+    const SIDES: u32 = 0x30;
+    unsafe {
+        let sides = view.byte_add(FLAGS).cast::<u32>().read() & SIDES;
+        // Nothing of the world is drawn for neither side.
+        if sides != 0 && SHOWN.load(Ordering::Relaxed) {
+            return;
+        }
+        let original: unsafe extern "C" fn(*mut c_void) =
+            std::mem::transmute(PRUNE.load(Ordering::Relaxed));
+        original(view);
+    }
+}
+
+/// The client's calls of the function that `sig` (`PRUNE_SIG`) finds, and the function.
+pub(crate) unsafe fn prune_calls(
+    client: *const u8,
+    sig: &str,
+) -> Result<(Vec<*const u8>, usize), &'static str> {
+    unsafe {
+        let function = scan_sig(client, sig)? as usize;
+        let mut calls = Vec::new();
+        for (va, size) in executable_regions(client)? {
+            let code = std::slice::from_raw_parts(client.add(va), size);
+            calls.extend(code.windows(5).filter_map(|w| {
+                let offset = i32::from_le_bytes([w[1], w[2], w[3], w[4]]) as isize;
+                let to = w.as_ptr().wrapping_add(5).wrapping_offset(offset);
+                (w[0] == 0xE8 && to as usize == function).then_some(w.as_ptr())
+            }));
+        }
+        if calls.is_empty() {
+            return Err("the calls that choose the visible parts of the map were not found");
+        }
+        Ok((calls, function))
+    }
+}
+
+/// Replaces the functions of the engine's `view` (`VEngineRenderView014`), and the calls in `client`.
+pub(crate) unsafe fn install_view(
+    client: *const u8,
+    view: *mut c_void,
+) -> Result<(), &'static str> {
+    unsafe {
+        let mut installed = VIEW.lock_unpoisoned();
+        if installed.is_some() {
+            return Ok(());
+        }
+        let vtable = view.cast::<*mut usize>().read();
+        let set_fog = vtable.add(HOOKS[SET_FOG].0).read() as *const u8;
+        let world = world_pointer_of(set_fog).ok_or("the engine's water list was not found")?;
+        let (calls, function) = prune_calls(client, PRUNE_SIG)?;
+        PRUNE.store(function, Ordering::Relaxed);
+        let prune = calls
+            .into_iter()
+            .map(|call| {
+                let jump = near_jump(call, prune as *const ())?;
+                Ok((jump.redirect(call)?, jump))
+            })
+            .collect::<Result<Vec<_>, &'static str>>()?;
+        for (patch, _) in &prune {
+            patch.write(true)?;
+        }
+        *installed = Some(View {
+            vtable,
+            world: world as *const *mut World,
+            lists: None,
+            shown: None,
+            prune,
+        });
+        for ((slot, hook), original) in HOOKS.iter().zip(&ORIGINALS) {
+            let at = vtable.add(*slot);
+            original.store(at.read(), Ordering::Relaxed);
+            write_entry(at, *hook as usize)?;
+        }
+        drop(installed);
+        Ok(())
+    }
+}
+
+/// Gives the engine its functions and lists back.
+pub(crate) unsafe fn remove_view() {
+    unsafe {
+        let Some(view) = VIEW.lock_unpoisoned().take() else {
+            return;
+        };
+        SHOWN.store(false, Ordering::Relaxed);
+        for (patch, _) in &view.prune {
+            let _ = patch.write(false);
+        }
+        for ((slot, hook), original) in HOOKS.iter().zip(&ORIGINALS) {
+            let at = view.vtable.add(*slot);
+            let original = original.load(Ordering::Relaxed);
+            if original != 0 && at.read() == *hook as usize {
+                let _ = write_entry(at, original);
+            }
+        }
+        if let Some(lists) = view.lists {
+            let world = view.world.read();
+            lists.remove(world);
+        }
+    }
+}
+
+/// The `IMaterial` at stack index `idx`.
+unsafe fn material_at(l: State, idx: i32) -> Option<usize> {
+    unsafe {
+        // GMod userdata block: { void *data; u8 type }, IMaterial is type 21.
+        let ud = l.to_userdata(idx) as *const *mut c_void;
+        (!ud.is_null() && ud.add(1).cast::<u8>().read() == 21)
+            .then(|| ud.read() as usize)
+            .filter(|m| *m != 0)
+    }
+}
+
+/// `waterlevelercore.SetVolumeWater(id [, above, below])` -> bool: draws the volume as the
+/// game's own water, with these materials (Lua has to keep them). Without them it is not.
+/// False if there is no such volume or this is not possible here.
+#[gmod::lua_function]
+pub(crate) unsafe fn l_set_volume_water(l: State) -> i32 {
+    unsafe {
+        let materials = material_at(l, 2).zip(material_at(l, 3));
+        let known = VIEW.lock_unpoisoned().is_some()
+            && volumes().set_materials(l.to_number(1) as u32, materials.map(Into::into));
+        l.push_boolean(known);
+        1
+    }
+}
+
+/// `waterlevelercore.SetWaterFog(on)`: whether volumes drawn as the game's own water have fog.
+#[gmod::lua_function]
+pub(crate) unsafe fn l_set_water_fog(l: State) -> i32 {
+    unsafe {
+        NO_FOG.store(!l.get_boolean(1), Ordering::Relaxed);
+        0
+    }
+}
+
+/// `waterlevelercore.ViewWater()` -> id, inside, through: the volume that is the water of the view
+/// that is being drawn, whether the view is from inside, and whether it is what shows through the
+/// surface from there. Nothing if there is none.
+#[gmod::lua_function]
+pub(crate) unsafe fn l_view_water(l: State) -> i32 {
+    unsafe {
+        let shown = VIEW.lock_unpoisoned().as_ref().and_then(|v| v.shown);
+        shown.map_or(0, |shown| {
+            l.push_number(f64::from(shown.id));
+            l.push_boolean(shown.inside);
+            l.push_boolean(shown.inside && ABOVE_ONLY.load(Ordering::Relaxed));
+            3
+        })
+    }
+}

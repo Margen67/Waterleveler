@@ -19,6 +19,7 @@ local boxes = {}; -- every volume (unordered: a removed one's place goes to the 
 local drawDirty = true;
 local byId = {};
 local parented = {}; -- by id, those that follow an entity
+local applyNative; -- defined with the materials below
 local destroyBuilt; -- defined with the drawing code below
 local modeReset, modeAdd, modeRemove = 0, 1, 2;
 local function readVector()
@@ -154,6 +155,7 @@ net.Receive("wl_volumes", function()
                     b.moduleId = waterlevelercore.AddVolume(b.mins.x, b.mins.y, b.mins.z, b.maxs.x, b.maxs.y, b.maxs.z, b.liquid);
                 end
 
+                applyNative(b);
                 if b.current and b.moduleId then waterlevelercore.SetVolumeCurrent(b.moduleId, b.current[1], b.current[2], b.current[3]); end
             end
         end);
@@ -201,24 +203,6 @@ end);
 -- not resolve falls back to a translucent blue so the volume never disappears.
 local fallback = Material("color"); -- plain white, tinted by the color below
 local cache = {};
--- Whether the view is under water, looked up once a frame: the water materials then ignore
--- depth, so the world does not hide a volume's inside faces, and the screen warps. It is a flag
--- of the material and not cam.IgnoreZ, which draws the mesh in front of the viewmodel.
-local underwater = false;
-local ignoreZFlag = 32768; -- MATERIAL_VAR_IGNOREZ
-local function setIgnoreZ(entry, on)
-    if entry.shared then -- not ours: the rest of the map draws with it too
-        return;
-    end
-
-    local m = entry.mat;
-    local flags = m:GetInt("$flags");
-    local wanted = on and bit.bor(flags, ignoreZFlag) or bit.band(flags, bit.bnot(ignoreZFlag));
-    if wanted == flags then return; end
-    m:SetInt("$flags", wanted);
-    m:Recompute();
-end
-
 local unlitCount = 0;
 -- World textures (LightmappedGeneric etc.) need lightmap data a dynamic
 -- mesh does not have, which renders as black faces and blocky garbage.
@@ -526,9 +510,105 @@ local function mat(name)
         end
 
         cache[name] = entry;
-        setIgnoreZ(entry, underwater);
     end
     return entry;
+end
+
+-- Volumes as the game's own water: with the client module the engine treats a volume with a level
+-- surface as the water of the view, and draws reflections, refraction and fog for it. Its surface
+-- is then drawn with the real Water material, looked at from above or from below.
+local nativeWater = CreateClientConVar("waterleveler_native_water", "0", true, false, "Draw the closest volume with a level surface as the game's own water", 0, 1);
+local waterFog = CreateClientConVar("waterleveler_water_fog", "1", true, false, "Fog in volumes that are drawn as the game's own water", 0, 1);
+-- The parameters a material was written with. A map's own copy of one only names what it changes.
+local function readMaterial(name)
+    local params = {};
+    local path = "materials/" .. name .. ".vmt";
+    for _ = 1, 4 do
+        local read = util.KeyValuesToTable(file.Read(path, "GAME") or "");
+        for _, part in ipairs({read, read.insert or {}, read.replace or {}}) do
+            for key, value in pairs(part) do
+                if (key:sub(1, 1) == "$" or key == "proxies") and params[key] == nil then params[key] = value; end
+            end
+        end
+
+        if not read.include then break; end
+        path = read.include;
+    end
+    return params;
+end
+
+local nativeCount = 0;
+-- A copy of a Water material, so that the fog can be switched without changing the map's water.
+local function copyWater(name, m, bottom)
+    nativeCount = nativeCount + 1;
+    local params = readMaterial(name);
+    for key, value in pairs(params) do
+        -- What the game made of it: colors and numbers that depend on the system, map changes.
+        local own = not istable(value) and m:GetString(key);
+        if own and own ~= "" then params[key] = own; end
+    end
+
+    params["$abovewater"] = bottom and 1 or 0;
+    -- The engine takes the fog underwater from this one, and only finds those that are files.
+    params["$bottommaterial"] = bottom;
+    -- The warp is drawn by this script.
+    params["$underwateroverlay"], params["$fallbackmaterial"] = nil, nil;
+    return CreateMaterial("wl_native_" .. nativeCount, "Water", params);
+end
+
+local nativeCache = {}; -- by name: the materials from above and from below, or false
+local function isWater(m)
+    return not m:IsError() and m:GetShader():lower():find("^water") ~= nil;
+end
+
+local function nativeFor(name)
+    local native = nativeCache[name];
+    if native ~= nil then return native; end
+    native = false;
+    local m = Material(name);
+    if isWater(m) then
+        local bottom = m:GetString("$bottommaterial") or "";
+        local below = bottom ~= "" and Material(bottom);
+        if not (below and isWater(below)) then bottom, below = name, m; end
+        native = {copyWater(name, m, bottom), copyWater(bottom, below)};
+    end
+
+    nativeCache[name] = native;
+    return native;
+end
+
+-- Tells the module which materials the volume's surface has, if it is to be drawn that way.
+applyNative = function(b)
+    if not (waterlevelercore and waterlevelercore.SetVolumeWater and b.moduleId) then return; end
+    b.native = nativeWater:GetBool() and not b.solid and b.material ~= "" and nativeFor(b.material) or nil;
+    if b.native then
+        waterlevelercore.SetVolumeWater(b.moduleId, b.native[1], b.native[2]);
+    else
+        waterlevelercore.SetVolumeWater(b.moduleId);
+    end
+end;
+
+cvars.AddChangeCallback("waterleveler_native_water", function()
+    for _, b in ipairs(boxes) do
+        applyNative(b);
+    end
+end, "wl_volumes_native");
+
+local function applyWaterFog()
+    if waterlevelercore and waterlevelercore.SetWaterFog then waterlevelercore.SetWaterFog(waterFog:GetBool()); end
+end
+
+cvars.AddChangeCallback("waterleveler_water_fog", applyWaterFog, "wl_volumes_fog");
+applyWaterFog();
+-- The volume that is the water of this view, and whether the view is from inside it. In the
+-- reflection and refraction views it is not drawn: its surface is where they end up.
+local viewWater, viewInside, viewHidden;
+local function findViewWater()
+    viewWater, viewInside, viewHidden = nil, nil, false;
+    if waterlevelercore and waterlevelercore.ViewWater then viewWater, viewInside, viewHidden = waterlevelercore.ViewWater(); end
+    if not viewWater or viewHidden then return; end
+    local target = render.GetRenderTarget();
+    viewHidden = target ~= nil and target:GetName():lower():find("^_rt_water") ~= nil;
 end
 
 concommand.Add("waterleveler_material_info", function(_, _, args)
@@ -702,7 +782,8 @@ local function boxFaces(bx)
             b = p[side[2]],
             c = p[side[3]],
             d = p[side[4]],
-            outward = side[5]
+            outward = side[5],
+            surface = i == #boxSides
         };
     end
     return faces;
@@ -729,7 +810,8 @@ local function hullFaces(bx)
         local list = isSurface and surface or sides;
         list[#list + 1] = {
             corners = corners,
-            outward = n
+            outward = n,
+            surface = isSurface
         };
     end
 
@@ -741,6 +823,7 @@ local function hullFaces(bx)
             both[#both + 1] = {
                 corners = f.corners,
                 outward = -f.outward,
+                surface = f.surface,
                 back = true
             };
         end
@@ -763,7 +846,10 @@ destroyBuilt = function(bx)
     end
 
     if bx.built then
-        if bx.built.mesh then bx.built.mesh:Destroy(); end
+        for _, key in ipairs({"mesh", "sides", "surface"}) do
+            if bx.built[key] then bx.built[key]:Destroy(); end
+        end
+
         bx.built = nil;
     end
 end;
@@ -1061,6 +1147,13 @@ local function fanTriangles(f)
     return #f.corners - 2;
 end
 
+-- The surface of the volume that is the water of the view: its material is set as it is drawn.
+local nativeEntry = {
+    mat = fallback,
+    color = color_white,
+    vcol = false
+};
+
 local drawFill;
 -- True while the draw hook draws the volumes in one go, and whether the flat lighting is
 -- already set in that pass.
@@ -1074,16 +1167,6 @@ local function settleFaceState()
         resetFaceState();
     end
 end
-
-hook.Add("PreRender", "wl_volumes_underwater", function()
-    local ply = LocalPlayer();
-    local now = IsValid(ply) and ply:WaterLevel() >= 3;
-    if now == underwater then return; end
-    underwater = now;
-    for _, entry in pairs(cache) do
-        setIgnoreZ(entry, now);
-    end
-end);
 
 local function drawVolume(bx)
     if bx.hull and not bx.faces then -- a hull without the client module
@@ -1207,12 +1290,11 @@ drawFill = function(bx, fill)
     local built = owner.built;
     if not built or built.material ~= material or built.pack ~= pack or built.shapeKey ~= owner.shapeKey or built.faces ~= owner.faces or built.sizeX ~= sizeX or built.sizeY ~= sizeY or built.sizeZ ~= sizeZ then
         destroyBuilt(owner);
-        local m;
-        if owner.faces then
-            -- A group draws only its outer boundary, once each way (see hullFaces).
-            m = buildMesh(top, hullFaces(owner), MATERIAL_TRIANGLES, emitHullFace, fanTriangles, not owner.grouped);
-        else
-            m = buildMesh(top, boxFaces(owner), MATERIAL_QUADS, emitBoxFace, oneQuad, true);
+        -- A group draws only its outer boundary, once each way (see hullFaces).
+        local faces = owner.faces and hullFaces(owner) or boxFaces(owner);
+        local function build(entry, list)
+            if owner.faces then return buildMesh(entry, list, MATERIAL_TRIANGLES, emitHullFace, fanTriangles, not owner.grouped); end
+            return buildMesh(entry, list, MATERIAL_QUADS, emitBoxFace, oneQuad, true);
         end
 
         built = {
@@ -1222,18 +1304,45 @@ drawFill = function(bx, fill)
             sizeX = sizeX,
             sizeY = sizeY,
             sizeZ = sizeZ,
-            mesh = m,
+            mesh = build(top, faces),
             entry = top,
             faces = owner.faces
         };
+
+        -- Made when the volume is first the water of a view: its surface apart from the rest.
+        built.split = function()
+            local sides, surface = {}, {};
+            for _, f in ipairs(faces) do
+                local list = f.surface and surface or sides;
+                list[#list + 1] = f;
+            end
+
+            built.split = nil;
+            built.sides, built.surface = build(top, sides), build(nativeEntry, surface);
+        end;
 
         owner.built = built;
     end
 
     if built.mesh then
-        setFaceState(built.entry);
         if bx.matrix then cam.PushModelMatrix(bx.matrix); end
-        built.mesh:Draw();
+        if bx.native and viewWater and viewWater == bx.moduleId and not fill then
+            nativeEntry.mat = bx.native[viewInside and 2 or 1];
+            if built.split then built.split(); end
+            -- A map's water has nothing at its sides: from inside, what is outside shows in its fog.
+            if built.sides and not viewInside then
+                setFaceState(built.entry);
+                built.sides:Draw();
+            end
+
+            lastFaceEntry = nil;
+            setFaceState(nativeEntry);
+            built.surface:Draw();
+        else
+            setFaceState(built.entry);
+            built.mesh:Draw();
+        end
+
         if bx.matrix then cam.PopModelMatrix(); end
     end
 
@@ -1345,9 +1454,11 @@ hook.Add("PreDrawTranslucentRenderables", "wl_volumes_draw", function(depth, sky
         drawCount = count;
     end
 
+    findViewWater();
     batching, lightMode, passTime = true, 0, CurTime();
     for i = 1, drawCount do
-        drawVolume(drawOrder[i].box);
+        local bx = drawOrder[i].box;
+        if not (viewHidden and viewWater == bx.moduleId) then drawVolume(bx); end
     end
 
     settleFaceState();
@@ -1403,60 +1514,26 @@ end
 
 cvars.AddChangeCallback("waterleveler_underwater_flecks", applyFlecks, "wl_volumes_flecks");
 applyFlecks();
--- The warp a material asks for: the normal map and refract amount of its $bottommaterial (what
--- a map's water shows from below), else its own; the engine's water warp for what neither has.
-local warps, warpCount = {}, 0;
+-- The overlay a map's water asks for, with its own strength. Most water materials name none: they
+-- get the one the game's water has.
+local warps = {};
 local function warpFor(name)
     local warp = warps[name];
     if warp then return warp; end
-    local own = name ~= "" and Material(name) or nil;
-    if own and own:IsError() then own = nil; end
-    local below;
-    local bottom = own and own:GetString("$bottommaterial");
-    if bottom and bottom ~= "" then
-        below = Material(bottom);
-        if below:IsError() then below = nil; end
-    end
-
-    local function param(key)
-        local value = below and below:GetString(key);
-        if value and value ~= "" then return value; end
-        value = own and own:GetString(key);
-        if value and value ~= "" then return value; end
-        return nil; -- tonumber needs a value
-    end
-
-    warp = {
-        material = "effects/water_warp01",
-        amount = tonumber(param("$refractamount")) or 0.1
-    };
-
-    local normal = param("$normalmap") or param("$bumpmap");
-    if normal then
-        warpCount = warpCount + 1;
-        local made = "wl_warp_" .. warpCount;
-        CreateMaterial(made, "Refract", {
-            ["$normalmap"] = normal,
-            ["$bumpframe"] = 0,
-            ["$refractamount"] = warp.amount,
-            ["$bluramount"] = 0,
-            Proxies = {
-                AnimatedTexture = animated("$normalmap", 21)
-            },
-        });
-
-        warp.material = "!" .. made;
-    end
-
+    local own = Material(name);
+    local below = Material(own:GetString("$bottommaterial") or "");
+    warp = Material(below:GetString("$underwateroverlay") or own:GetString("$underwateroverlay") or "effects/water_warp01");
+    if warp:IsError() then warp = Material("effects/water_warp01"); end
     warps[name] = warp;
     return warp;
 end
 
 hook.Add("RenderScreenspaceEffects", "wl_volumes_overlay", function()
     local ply = LocalPlayer();
-    if not (warpEnabled and underwater and ply:Alive()) then return; end
+    if not (warpEnabled and ply:WaterLevel() >= 3 and ply:Alive()) then return; end
     local i = volumeAt(ply:EyePos());
     if not i then return; end
-    local warp = warpFor(boxes[i].material or "");
-    DrawMaterialOverlay(warp.material, warp.amount);
+    render.UpdateScreenEffectTexture();
+    render.SetMaterial(warpFor(boxes[i].material or ""));
+    render.DrawScreenQuad(true);
 end);

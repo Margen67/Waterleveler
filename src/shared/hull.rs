@@ -448,6 +448,12 @@ impl Hull {
         })
     }
 
+    /// How high the hull's surface is, if it is level.
+    #[cfg(feature = "client")]
+    pub(crate) fn flat_height(&self) -> Option<f32> {
+        (self.surface[2] > 0.99999).then_some(self.surface[3])
+    }
+
     /// The most upward-facing plane of a group of hulls: one connected body of water has
     /// one surface plane.
     pub(crate) fn group_surface<'a>(hulls: impl IntoIterator<Item = &'a Self>) -> Option<[f32; 4]> {

@@ -82,7 +82,7 @@ no brushes of its own (`SetBrushes`, told by the server's reset message).
 
 Limits (read these):
 - **No real water surface.** Rendering water needs map data compiled into the BSP; a brush
-  added at run time has no faces. [RENDERING.md](RENDERING.md) looks into what it would take. `autorun/client/waterleveler_volumes.lua` draws a
+  added at run time has no faces. One volume at a time can have the views of a map's water ([RENDERING.md](RENDERING.md)). `autorun/client/waterleveler_volumes.lua` draws a
   translucent mesh instead.
 - **Player prediction.** The client predicts with its own collision data. Without the client
   module a player on a dedicated server sees prediction corrections (stutter).
@@ -272,7 +272,9 @@ biggest size, buoyancy, density and material; an outline previews the volume whe
 are looking).
 A volume whose material is empty is not drawn at all (no mesh); it still works for the engine, unless it has a solid color or an outline. "Draw as a solid color" (`waterleveler_solid`, with `waterleveler_color_r/g/b/a`) draws the volume as one translucent color instead of the material, and "Draw an outline" (`waterleveler_outline`, `waterleveler_outline_r/g/b/a`) draws its edges; both are per volume, and the colors default to blue for water and green for slime (picking the liquid in the tool resets them). The tool's collapsed Debug section (client-only) draws every volume as a solid color and/or outlined (`waterleveler_debug_fill`; `waterleveler_debug_outline`: 0 disabled, 1 always visible, 2 fades behind geometry, 3 hidden when blocked), in fixed colors (blue water, green slime) that ignore the colors above. Volumes are drawn with the material on both sides.
 
-The "Underwater screen warp" option (`waterleveler_underwater_warp`, a client setting) turns off the screen overlay that the script draws while you are fully submerged in a volume. Its normal map (`$normalmap`, else `$bumpmap`) and `$refractamount` come from the volume material's `$bottommaterial`, else from the material itself; for what neither sets, `effects/water_warp01` and 0.1. While you are submerged the materials the script creates get `$ignorez`, so the world does not hide a volume's inside faces (not `cam.IgnoreZ`, which draws over the viewmodel; a material used as it is keeps depth testing). World-water style materials reflect `engine/defaultcubemap`, as a mesh has no cubemap of its own.
+The "Underwater screen warp" option (`waterleveler_underwater_warp`, a client setting) turns off the screen overlay that the script draws while you are fully submerged in a volume. It is what the game uses: the `$underwateroverlay` of the volume material's `$bottommaterial`, else of the material itself, else `effects/water_warp01`, each with its own strength. (A surface's `$refractamount` is for the surface's shader: as an overlay's it is far too strong.) Volumes are depth-tested underwater too, like a map's water. World-water style materials reflect `engine/defaultcubemap`, as a mesh has no cubemap of its own.
+
+"Draw as the game's own water" (`waterleveler_native_water`, a client setting, off by default) gives the closest volume with a level surface the reflections, refraction and fog of a map's water, if its material has the `Water` shader (the default `nature/water_movingplane` does not). "Water fog" (`waterleveler_water_fog`) turns the fog of such volumes off. [RENDERING.md](RENDERING.md) has how it works and its limits.
 
 The "Fleck particles" option (`waterleveler_underwater_flecks`, a client setting) is about the floating specks while you are underwater. They are `fleck_cement` particles that `C_BasePlayer::CreateWaterEffects` spawns while the water level is 3, in a cube around you and only kept below the water surface, so beside a wall of water they appear outside it.
 - **Enabled** (1): the game's own.
@@ -330,8 +332,7 @@ Not verified:
 - The Enhanced specks (now the default) against a side wall, and box traces at a slightly turned volume as a
   real client predicts them: the client module has the same code, but only servers and the tests ran it.
 - The latest changes on the x86-64 branch in a running game; the tests pass with its files.
-- Moving a parented fluid as a physics shadow, destroying the object of a removed one, and the
-  `$ignorez` underwater flag. (The earlier crash fix, which rebuilt the fluid, was confirmed.)
+- Moving a parented fluid as a physics shadow, and destroying the object of a removed one. (The earlier crash fix, which rebuilt the fluid, was confirmed.)
 - A dedicated server with several clients at once.
 - Since the explosion, trace and contents hooks were removed: the water explosion from
   barrels, RPGs, grenades and SLAMs, left to the engine now.
@@ -415,7 +416,7 @@ underwater fleck patch (`waterleveler_underwater_flecks`) stays.
   chunk-relative and sends the chunk; the client reads it. Pending: occupancy gating
   (`PropUpdateChunk`), client view-chunk placement and shift drawing, `AnyInBox` for the same
   chunk only, ocean replacement, docs. All new Lua must be a no-op without Infinite Map.
-- **Water rendering** like the map's: see [RENDERING.md](RENDERING.md) for a first step to try.
+- **Water rendering** like the map's: fog that ends at a volume's sides ([RENDERING.md](RENDERING.md), approach 2).
 - **Set aside:** the envmap on the fake water flashed on a pistol shot (not rechecked with the
   default cubemap).
 

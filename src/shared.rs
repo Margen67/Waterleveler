@@ -7,7 +7,8 @@
 mod abi;
 pub(crate) mod brush;
 pub(crate) mod collision;
-#[cfg(feature = "server")]
+// The client reads only one address from the code.
+#[cfg_attr(not(feature = "server"), allow(dead_code))]
 mod decode;
 #[cfg(feature = "server")]
 mod detours;
@@ -32,7 +33,6 @@ mod windows;
 
 #[cfg(feature = "server")]
 pub(crate) use abi::vfn;
-#[cfg(feature = "server")]
 pub(crate) use decode::*;
 #[cfg(feature = "server")]
 pub(crate) use detours::*;

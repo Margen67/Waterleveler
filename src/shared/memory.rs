@@ -59,6 +59,18 @@ pub(crate) unsafe fn near_code(from: *const u8, code: &[u8]) -> Result<NearCode,
     Err("no free memory near the code to patch")
 }
 
+/// Near code that jumps to `function`.
+#[cfg(feature = "client")]
+pub(crate) unsafe fn near_jump(
+    from: *const u8,
+    function: *const (),
+) -> Result<NearCode, &'static str> {
+    // jmp [rip+0], then the address
+    let mut code = vec![0xFF, 0x25, 0, 0, 0, 0];
+    code.extend_from_slice(&(function as u64).to_le_bytes());
+    unsafe { near_code(from, &code) }
+}
+
 /// How code memory is made writable; a test swaps in its own.
 pub(crate) struct Platform {
     /// Returns the old protection, or `None` if the memory cannot be made writable.

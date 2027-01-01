@@ -14,6 +14,13 @@ pub(crate) mod linux_sigs {
     /// ptr [rdi+disp32]; cmp eax, 2; jg create`).
     pub(crate) const FLECK_SIG: &str = "48 83 EC ?? 80 BF ?? ?? ?? ?? 02 0F 86 ?? ?? ?? ?? \
         | 48 83 EC ?? 0F B6 87 ?? ?? ?? ?? 83 F8 02 7F ??";
+    /// `client.so`: `CRendering3dView::PruneWorldListInfo`, from its start to its check of the draw
+    /// flags: the dev branch, then the x86-64 one.
+    pub(crate) const PRUNE_SIG: &str =
+        "55 48 89 E5 41 57 41 56 41 55 41 54 53 48 83 EC 08 44 8B B7 E8 00 00 00 \
+        45 89 F7 41 83 E7 30 41 83 FF 30 0F 84 \
+        | 55 48 89 E5 41 56 41 55 49 89 FD 41 54 53 44 8B B7 E8 00 00 00 \
+        45 89 F4 41 83 E4 30 41 83 FC 30 0F 84";
     /// `UTIL_BubbleTrail`. The four wildcards in a row are two instructions in either order.
     pub(crate) const BUBBLE_TRAIL_SIG: &str =
         "55 48 89 E5 41 57 41 56 41 ?? ?? ?? ?? 41 54 49 89 F4 53 48 89 FB 48 83 EC 68 \

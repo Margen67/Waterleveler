@@ -508,7 +508,10 @@ if CLIENT then
         showWhen(colorMixer("color"), solid);
         local outline = panel:CheckBox("Outline", "waterleveler_outline");
         showWhen(colorMixer("outline"), function() return flag("outline"); end);
-        local warp = panel:CheckBox("Underwater screen warp", "waterleveler_underwater_warp");
+        local native = panel:CheckBox("Draw as the game's own water", "waterleveler_native_water");
+        native:SetTooltip("Reflections, refraction and fog like a map's water, for the closest volume with a level surface. Needs a water material, such as nature/water_canals03.");
+        panel:CheckBox("Water fog", "waterleveler_water_fog"):SetTooltip("Fog in volumes that are drawn as the game's own water");
+        panel:CheckBox("Underwater screen warp", "waterleveler_underwater_warp");
         local flecksRow, flecks = comboRow("Fleck particles");
         flecks:SetTooltip("The specks that float around you underwater. Enhanced: none outside the water.");
         local flecksNow = GetConVar("waterleveler_underwater_flecks"):GetInt();
@@ -567,7 +570,7 @@ if CLIENT then
                 GetConVar("waterleveler_" .. name):Revert();
             end
 
-            for _, name in ipairs({"underwater_warp", "underwater_flecks", "envmap_strength", "envmap_contrast", unpack(debugOptions)}) do
+            for _, name in ipairs({"native_water", "water_fog", "underwater_warp", "underwater_flecks", "envmap_strength", "envmap_contrast", unpack(debugOptions)}) do
                 GetConVar("waterleveler_" .. name):Revert();
             end
 
@@ -593,9 +596,9 @@ if CLIENT then
             if IsValid(item) then item:DockPadding(10, 2, 10, 0); end
         end
 
-        -- A little more room above the Liquid and Material rows, the Outline checkbox, the screen warp, the
-        -- Debug section and the reset button.
-        for _, ctrl in ipairs({liquidRow, materialRow, outline, warp, debugForm, reset}) do
+        -- A little more room above the Liquid and Material rows, the Outline checkbox, the
+        -- water options, the Debug section and the reset button.
+        for _, ctrl in ipairs({liquidRow, materialRow, outline, native, debugForm, reset}) do
             local row = ctrl:GetParent();
             if IsValid(row) then row:DockPadding(10, 8, 10, 0); end
         end

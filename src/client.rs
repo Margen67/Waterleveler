@@ -4,12 +4,14 @@
 mod fleck;
 #[cfg(not(any(windows, test)))]
 mod linux;
+mod view;
 #[cfg(any(windows, test))]
 mod windows;
 
 pub(crate) use fleck::*;
 #[cfg(not(any(windows, test)))]
 pub(crate) use linux::*;
+pub(crate) use view::*;
 #[cfg(any(windows, test))]
 pub(crate) use windows::*;
 
@@ -72,9 +74,20 @@ pub(crate) unsafe fn open_client(l: State) -> i32 {
             {
                 warn("currents are not predicted for players", why);
             }
+            if let Err(why) = interface!(ENGINE, c"VEngineRenderView014")
+                .and_then(|view| install_view(os::module_base(os::CLIENT), view))
+            {
+                warn("volumes cannot be drawn as the game's own water", why);
+            }
             set_library(
                 l,
-                &[(c"SetFlecks", l_set_flecks), (c"SetBrushes", l_set_brushes)],
+                &[
+                    (c"SetFlecks", l_set_flecks),
+                    (c"SetBrushes", l_set_brushes),
+                    (c"SetVolumeWater", l_set_volume_water),
+                    (c"SetWaterFog", l_set_water_fog),
+                    (c"ViewWater", l_view_water),
+                ],
             );
             l.set_top(base);
             0
@@ -88,6 +101,7 @@ pub(crate) unsafe fn close_client(l: State) -> i32 {
         let base = l.get_top();
         remove_fleck_patch();
         remove_currents();
+        remove_view();
         volumes().clear();
         engine_brushes::close();
         l.push_nil();

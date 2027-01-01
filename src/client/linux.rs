@@ -3,5 +3,7 @@
 
 use crate::*;
 
+/// `CRendering3dView::PruneWorldListInfo` (see `linux_sigs::PRUNE_SIG`).
+pub(crate) const PRUNE_SIG: &str = linux_sigs::PRUNE_SIG;
 /// `C_BasePlayer::CreateWaterEffects`' water level check (see `linux_sigs::FLECK_SIG`).
 pub(crate) const FLECK_SIG: &str = linux_sigs::FLECK_SIG;

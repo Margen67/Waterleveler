@@ -14,6 +14,8 @@
 --                               explosion path
 --   waterleveler_client_status  (client) client status, where your eyes are
 --   waterleveler_material_info [material]  (client) how a material is wrapped for drawing
+--   waterleveler_native_water / waterleveler_water_fog  (client convars) the closest volume
+--                               with a level surface drawn as the game's own water, and its fog
 --   waterleveler_envmap_strength / waterleveler_envmap_contrast  (client convars) the
 --                               reflection of world-water style materials
 --

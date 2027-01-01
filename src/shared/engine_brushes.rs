@@ -4,6 +4,8 @@
 // queries and traces for them itself. Each realm does this for its own volume list, except the
 // client of a listen server's host, which shares the server's collision data.
 
+#[cfg(feature = "client")]
+use super::collision::leaf_at as leaf_of;
 use super::collision::{
     add_brushes, collision_data_of, point_contents_of, AddedBrushes, CollisionData,
     POINT_CONTENTS_LEN,
@@ -78,6 +80,14 @@ pub(crate) fn enable(on: bool) {
 pub(crate) fn close() {
     enable(false);
     *ENGINE.lock_unpoisoned() = None;
+}
+
+/// The leaf of the world that `p` is in, if it is not solid.
+#[cfg(feature = "client")]
+pub(crate) fn leaf_at(p: [f32; 3]) -> Option<i32> {
+    let engine = ENGINE.lock_unpoisoned();
+    // SAFETY: the data was found in the loaded engine.
+    unsafe { leaf_of(&*engine.as_ref()?.data, p) }
 }
 
 /// How many brushes are in the engine now.

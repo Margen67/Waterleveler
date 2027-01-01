@@ -255,6 +255,25 @@ unsafe fn leafs_in(
     Ok(found)
 }
 
+/// The leaf of the world that `p` is in, unless that is the solid leaf 0.
+#[cfg(feature = "client")]
+#[allow(clippy::suboptimal_flops)]
+pub(crate) unsafe fn leaf_at(data: &CollisionData, p: [f32; 3]) -> Option<i32> {
+    let nodes = unsafe { data.nodes.as_slice() };
+    let mut at = 0;
+    for _ in 0..nodes.len() {
+        let node = nodes.get(usize::try_from(at).ok()?)?;
+        let plane = unsafe { &*node.plane };
+        let n = plane.normal;
+        let behind = n[0] * p[0] + n[1] * p[1] + n[2] * p[2] < plane.dist;
+        at = node.children[usize::from(behind)];
+        if at < 0 {
+            return (at != -1).then_some(-1 - at);
+        }
+    }
+    None
+}
+
 /// A list of leaf brushes, and the places in it (first and count) of the leaves that change.
 type Layout = (Vec<u16>, Vec<(usize, u16, u16)>);
 

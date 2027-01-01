@@ -554,6 +554,7 @@ fn a_group_is_inside_wherever_any_of_its_hulls_is() {
         rest: None,
         current: [0.0; 3],
         flow: [0.0; 3],
+        materials: None,
     })
     .collect();
     let mut list = VolumeList::new();

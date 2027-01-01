@@ -296,3 +296,54 @@ pub(crate) fn find_all_agrees_with_the_naive_matcher_on_the_real_server_dll() {
         assert_eq!(find_all(text, &pat), find_all_naive(text, &pat), "{sig}");
     }
 }
+
+/// The calls of the client's function that `sig` finds, each followed by its use.
+pub(crate) unsafe fn prune_calls_are_found(base: *const u8, sig: &str) {
+    unsafe {
+        let (calls, function) = prune_calls(base, sig).expect("the calls");
+        assert_eq!(calls.len(), 2);
+        for call in calls {
+            let to = call
+                .add(5)
+                .offset(call.add(1).cast::<i32>().read_unaligned() as isize);
+            assert_eq!(to as usize, function);
+        }
+    }
+}
+
+#[test]
+pub(crate) fn prune_calls_are_found_in_client_dll() {
+    let Some(d) = client_dll() else {
+        eprintln!("CLIENT_DLL_X64 not set; skipping");
+        return;
+    };
+    unsafe { prune_calls_are_found(map_image_exec(&d, &parse_pe(&d)), PRUNE_SIG) };
+}
+
+/// A view's water is the volume the eye is in, else the closest level surface below it, and only
+/// volumes with materials count.
+#[test]
+pub(crate) fn a_view_gets_the_right_water() {
+    let pool = |id, x: f32, top: f32, drawn: bool| {
+        let mut v = water(id, [x, 0.0, 0.0], [x + 100.0, 100.0, top]);
+        v.materials = drawn.then_some([1, 2]);
+        v
+    };
+    let volumes = [
+        pool(1, 0.0, 50.0, true),
+        pool(2, 200.0, 80.0, true),
+        pool(3, 400.0, 50.0, false),
+        // Two pieces that are not equally high have no one surface.
+        pool(4, 600.0, 50.0, true),
+        pool(4, 700.0, 60.0, true),
+    ];
+    let seen = |eye| water_for(&volumes, eye).map(|(v, height, _, inside)| (v.id, height, inside));
+    assert_eq!(seen([50.0, 50.0, 20.0]), Some((1, 50.0, true)));
+    assert_eq!(seen([50.0, 50.0, 90.0]), Some((1, 50.0, false)));
+    assert_eq!(seen([250.0, 50.0, 90.0]), Some((2, 80.0, false)));
+    // Below the surface beside a pool: that one cannot be seen from above.
+    assert_eq!(seen([190.0, 50.0, 70.0]), Some((1, 50.0, false)));
+    assert_eq!(seen([190.0, 50.0, 10.0]), None);
+    assert_eq!(seen([450.0, 50.0, 20.0]), None);
+    assert_eq!(seen([650.0, 50.0, 20.0]), None);
+}

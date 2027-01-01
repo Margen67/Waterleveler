@@ -1,8 +1,8 @@
 # Rendering volumes as the game's own water
 
-An investigation only: nothing here is implemented. It answers what it would take to draw a volume made at run time, and the view from inside it, with the same systems as a map's water.
+How a volume made at run time, and the view from inside it, are drawn with the same systems as a map's water. Approach 1 below is implemented (`src/client/view.rs`, `waterleveler_native_water`); the rest is what was looked into before.
 
-How each statement is known: **[binary]** was read in the dev branch's Windows `engine.dll` and `client.dll`, **[SDK]** is how the public Source SDK 2013 does it and has not been checked in Garry's Mod, and **[idea]** is a proposal that nothing has tested. No game client was run for this.
+How each statement is known: **[binary]** was read in the dev branch's Windows `engine.dll` and `client.dll`, **[SDK]** is how the public Source SDK 2013 does it and has not been checked in Garry's Mod, and **[idea]** is a proposal that nothing has tested. **[game]** was seen in the running game (Windows, dev branch).
 
 ## How the engine draws water
 
@@ -11,12 +11,23 @@ How each statement is known: **[binary]** was read in the dev branch's Windows `
 3. The water data is a table of 12-byte entries: surface height, lowest height, and a texinfo index that gives the material. Its count and pointer are at `+0x20` and `+0x28` of the world's brush data. **[binary]**
 4. The answer has the water's index and leaf, whether the eye is in it, the distance to the nearest water (from a per-leaf table), the surface height and the material. **[binary]**
 5. From that one answer the client chooses the views. It reads the material's settings, the cheap-water distance and the `r_WaterDraw*` convars, and then draws the scene from above water (`CAboveWaterView`: reflection, refraction and intersection views) or from under it (`CUnderWaterView`). **[binary]** for the choice and the classes, **[SDK]** for the order.
-6. Under water, the material's `$underwateroverlay` becomes the screen overlay, which is the warp. **[binary]** The fog comes from the material's `$fogcolor`, `$fogstart` and `$fogend`, through the same table. **[SDK]**
+6. Under water, the material's `$underwateroverlay` becomes the screen overlay, which is the warp. **[binary]** The fog comes from the material's `$fogenable`, `$fogcolor`, `$fogstart` and `$fogend`, through the same table; underwater from its `$bottommaterial`, which has to be a file. **[binary]**
 7. The reflection and refraction views are cut by a horizontal plane at the surface height and drawn to `_rt_WaterReflection` and `_rt_WaterRefraction`. `Water` materials such as `dev/dev_water2` sample those two textures. The depth fog seen from above is worked out by the world's own shaders, against that same height. **[SDK]**
 
 `dev/dev_water2` asks for all of it: both textures, fog from 1 to 400 units, and `$bottommaterial` `dev/dev_waterbeneath2` for the surface seen from below. It has no `$underwateroverlay` of its own.
 
-## What that means for a volume
+## How a volume is drawn this way
+
+- **The answer.** The vtable entry of `GetVisibleFogVolume` names the volume the eye is in, else the one with the closest level surface below the eye, unless the map's own water is closer. Only volumes whose material has the `Water` shader.
+- **The table entry.** The map's list of waters and its list of textures are replaced by copies with one entry more. The counts stay: the engine allows an index equal to the count. The address of the world comes from decoding `SetFogVolumeState` (slot 30).
+- **The world below the surface.** The engine sorts world surfaces into above and below by the map's water leaves, and a volume has none: the pool's floor would be missing. `DrawWorldLists` (slot 13), `DrawTranslucentSurfaces` (18) and the question whether a leaf has any (33) are asked for both when they are asked for what is below. The views are cut at the surface anyway.
+- **Props below the surface.** The client's `CRendering3dView::PruneWorldListInfo` leaves out the leaves on the other side, with everything in them. Its two calls go to a function that keeps them all while a volume is the view's water.
+- **The surface.** The addon's mesh, with a copy of the material. It is not drawn in the reflection and refraction views: it would end up in the texture it is made from. From above those have their own render target; from below the refraction view is drawn on the screen and then copied, and is known by asking only for the world above.
+- **No fog.** `SetFogVolumeState` with the index -1 turns it off.
+
+**[game]** Compared with the lake of `gm_construct`, with the same material: the same from above, at the surface and from below. Also on `gm_flatgrass`, which has no water, with two and eight volumes, a tilted one (drawn the old way), removing one while inside it, and a change of map. About 1 ms per frame on `gm_construct` at 1280x720, with and without it. Not run: the x86-64 branch and Linux. There the signature matches, but on Linux x86-64 the vtable entries were not checked; what is not found is reported and leaves the old drawing.
+
+## What was known to be needed
 
 A volume needs four things the map does not have for it: an entry in the water table, an answer that names it, a surface that is drawn, and a surface material of the `Water` shader.
 
@@ -58,25 +69,15 @@ Its way of measuring the water along each pixel is worth keeping in mind for con
 
 | | Native look | Containment | Needs | Main risk |
 |---|---|---|---|---|
-| 1. Native view (answer and table entry) | Yes, one flat surface at a time | No | 1 vtable entry, 1 table swap, client only | The table is used in more places than were read |
+| 1. Native view (implemented) | Yes, one flat surface at a time | No | 5 vtable entries, 2 redirected calls, 2 lists, client only | The lists are used in more places than were read |
 | 2. As 1, with per-pixel fog on top | Yes | Yes | 1, plus a shader that runs on every renderer | Two fogs have to agree |
 | 3. Own shaders only (the experiment) | No | Yes | DX12 and shader files | Few players can use it |
 | 4. World surfaces at run time | Yes | No | Vertex buffers, sort groups, lightmaps, leaves | Crashes, and breaks with updates |
 
-Costs of 1, by what is drawn and not measured: the reflection view and the refraction view each draw the scene again, up to three times the scene in all, only while a volume with such a material is in view. The game's own water settings (`r_WaterDrawReflection`, `r_WaterDrawRefraction`, `r_cheapwaterend`) keep working and turn it down.
+1 draws the scene up to three times, only while a volume with such a material is the view's water. The game's own water settings (`r_WaterDrawReflection`, `r_WaterDrawRefraction`, `r_cheapwaterend`) keep working and turn it down.
 
 Risks of 1:
-- Maps with no water at all have an empty table, and may never have made the two textures.
 - Other users of the table (the fog state of each view, visibility, shadows) must accept an entry that no leaf refers to.
 - On a listen server, or with several addons drawing extra views (mirrors, cameras), the question is asked for each view, so the answer must depend only on the eye.
 
-## Recommended next step
-
-Prototype approach 1 behind a client convar that is off by default, in this order. Stop at the first that fails:
-
-1. Replace the vtable entry and, on a map **with** water, give that water's own index and material at a volume's height. This shows whether the client's views follow the answer, with no table change.
-2. Draw a flat box's top with `dev/dev_water2` as it is, and compare with the map's water.
-3. Extend the table, and repeat on a map without water (`gm_flatgrass`).
-4. Then measure frame time with none, one and several volumes in view, and look at the sides from inside to decide whether approach 2 is needed.
-
-Keep the present drawing for everything else: sides, slopes, and all volumes but the chosen one.
+Next would be 2, for the sides: from inside a pool in the open, the ground outside is in the fog too.

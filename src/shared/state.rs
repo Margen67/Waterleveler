@@ -39,6 +39,10 @@ pub(crate) struct Volume {
     /// as a fluid controller's does), in units/s.
     pub(crate) current: [f32; 3],
     pub(crate) flow: [f32; 3],
+    /// The `IMaterial`s of its surface, from above and from below, if it is to be drawn as the
+    /// game's own water.
+    #[cfg(feature = "client")]
+    pub(crate) materials: Option<[usize; 2]>,
 }
 
 /// What a moving volume starts every move from, so that rounding does not add up.
@@ -273,6 +277,20 @@ impl VolumesGuard {
             }
         }
         self.note_currents();
+        known
+    }
+
+    /// Sets the materials of the volumes with this id, which the brushes do not depend on.
+    /// Returns whether there are any.
+    #[cfg(feature = "client")]
+    pub(crate) fn set_materials(&mut self, id: u32, materials: Option<[usize; 2]>) -> bool {
+        let list = &mut *self.guard;
+        let mut known = false;
+        for v in list.list.iter_mut().chain(&mut list.dormant) {
+            if v.id == id {
+                (v.materials, known) = (materials, true);
+            }
+        }
         known
     }
 

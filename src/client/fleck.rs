@@ -143,10 +143,7 @@ pub(crate) unsafe fn redirect_specks(
 ) -> Result<(CodePatch, NearCode), &'static str> {
     unsafe {
         let (call, add) = add_particle_of(check).ok_or("the specks' AddParticle call not found")?;
-        // jmp [rip+0], then the address
-        let mut code = vec![0xFF, 0x25, 0, 0, 0, 0];
-        code.extend_from_slice(&(spawn_speck as *const () as u64).to_le_bytes());
-        let jump = near_code(call, &code)?;
+        let jump = near_jump(call, spawn_speck as *const ())?;
         ADD_PARTICLE.store(add as usize, Ordering::Relaxed);
         Ok((jump.redirect(call)?, jump))
     }
