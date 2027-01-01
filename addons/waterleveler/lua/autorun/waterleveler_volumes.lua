@@ -97,6 +97,17 @@ end
 --- The colors a volume can have instead of its material's, and the limit of its fog's distances.
 WLWater.LookColors = {"fogColor", "refractColor", "reflectColor"};
 WLWater.MaxFog = 32768;
+--- The numbers a volume can have instead of its material's, in the order they are sent, and their limits. The
+--- amounts are the shader's ($refractamount, $reflectamount; those of the games' materials are up to 10),
+--- and the size and speed of the ripples are multiples of the material's own.
+WLWater.LookNumbers = {"refractAmount", "reflectAmount", "rippleSize", "rippleSpeed"};
+WLWater.LookLimits = {
+    refractAmount = {0, 10},
+    reflectAmount = {0, 10},
+    rippleSize = {0.1, 10},
+    rippleSpeed = {0, 10}
+};
+
 --- What the tool starts with: the fog and colors of gm_construct/water_13.
 WLWater.DefaultLook = {
     fogColor = Color(7, 58, 66),
@@ -107,26 +118,36 @@ WLWater.DefaultLook = {
 };
 
 --- The fog and colors from a source that may hold anything: `fogColor`, `refractColor` and `reflectColor`
---- (Colors), `fogStart` and `fogEnd` (units). What is missing is as in the default material. Nil for none.
+--- (Colors), `fogStart` and `fogEnd` (units): what is missing is as in the default material. Those of
+--- `WLWater.LookNumbers` stay missing: the volume's own material decides. Nil for none.
 ---@param look any
 ---@return table?
 function WLWater.CleanLook(look)
     if not istable(look) then return; end
     local default = WLWater.DefaultLook;
+    ---@param value any
+    ---@param other number?
+    ---@param min number
+    ---@param max number
+    ---@return any
     local function number(value, other, min, max)
-        value = tonumber(value) or other;
-        return value == value and math.Clamp(value, min, max) or other;
+        value = tonumber(value);
+        return value and math.abs(value) < math.huge and math.Clamp(value, min, max) or other;
     end
 
     ---@type table<string, number|Color>
     local clean = {
-        fogStart = number(look.fogStart, default.fogStart, -WLWater.MaxFog, WLWater.MaxFog),
+        fogStart = number(look.fogStart, default.fogStart, -WLWater.MaxFog, WLWater.MaxFog - 1),
         fogEnd = number(look.fogEnd, default.fogEnd, -WLWater.MaxFog, WLWater.MaxFog)
     };
 
     for _, name in ipairs(WLWater.LookColors) do
         local c = istable(look[name]) and look[name] or default[name];
         clean[name] = Color(number(c.r, 255, 0, 255), number(c.g, 255, 0, 255), number(c.b, 255, 0, 255));
+    end
+
+    for name, limit in pairs(WLWater.LookLimits) do
+        clean[name] = number(look[name], nil, limit[1], limit[2]);
     end
 
     -- The shader divides by the distance between them.

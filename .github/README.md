@@ -59,7 +59,7 @@ Tools tab > Construction > **Water Volume**.
 | Liquid         | Water or slime                                                        |
 | Buoyancy and currents | Props float and currents carry props and players; density (set by the liquid you choose), damping, friction, torque, viscosity, viscosity input, ball spin damping, aerodynamics and the current on each axis. Off hides them and keeps their values |
 | Material       | A text box and a `...` button that opens a window: a list of materials (a preview and the name) for all games or one chosen in its dropdown, by default the ones that suit the liquid, or every material with `Show all`. A click shows the material in the tool at once, a double-click keeps it, closing the window any other way puts the old one back. Starts with a few usual materials and `Nothing` |
-| Water customization | Closed at first. While it is open, its fog color, fog distance (where the fog starts and ends), refraction color and reflection color replace the material's. For materials that are real water |
+| Water customization | Closed at first. While it is open, its fog color, fog distance (where the fog starts and ends), refraction and reflection color, refraction and reflection distortion (0-10), ripple size (0.1-10x) and ripple speed (0-10x) replace the material's. The arrow beside a slider goes back to the material's own value. Settings a material has no use for are hidden, and the whole section is for materials that are not real water |
 
 A box with no pitch, yaw or roll is the plain box volume. Any other shape is a hull (see `AddHull` below): it is placed as if it were its box (the Size box, resting against what you aim at), then turned (pitch, yaw, roll, like an `Angle`) around the middle of that box, so a turned shape can reach slightly past the surface it rests on. `WLWater.ShapeHull(shape, size, pitch, yaw, roll)` (shared) returns the points, faces, box and surface plane of a preset around the origin. Shapes that need more than these presets are made with `WLWater.SpawnHull`.
 
@@ -85,6 +85,8 @@ local id = WLWater.Spawn(ply, mins, maxs, {
     look = {                                -- default nil: the fog and colors of the material
         fogColor = Color(7, 58, 66), fogStart = 0, fogEnd = 1024,
         refractColor = Color(255, 255, 255), reflectColor = Color(255, 255, 255),
+        refractAmount = 1, reflectAmount = 0.4, -- 0-10, default: the material's $refractamount and $reflectamount
+        rippleSize = 1, rippleSpeed = 1,        -- 0.1-10 and 0-10 times the material's own
     },
     fluidOptions = { density = 900, currentx = 100 },
     parent = ent,                           -- default nil: the volume follows this entity

@@ -25,6 +25,21 @@ local function readVector()
     return Vector(net.ReadFloat(), net.ReadFloat(), net.ReadFloat());
 end
 
+--- What tells one look from another: all its values, and which are missing.
+---@param look table
+---@return string
+function WLWater.LookKey(look)
+    local parts = {look.fogStart, look.fogEnd};
+    for _, name in ipairs(WLWater.LookColors) do
+        parts[#parts + 1] = tostring(look[name]);
+    end
+
+    for _, name in ipairs(WLWater.LookNumbers) do
+        parts[#parts + 1] = look[name] or "-";
+    end
+    return table.concat(parts, " ");
+end
+
 local function readBox()
     local id = net.ReadUInt(32);
     local mins, maxs = readVector(), readVector();
@@ -65,11 +80,14 @@ local function readBox()
         local look = {};
         for _, name in ipairs(WLWater.LookColors) do
             look[name] = Color(net.ReadUInt(8), net.ReadUInt(8), net.ReadUInt(8));
-            look[#look + 1] = tostring(look[name]);
         end
 
         look.fogStart, look.fogEnd = net.ReadFloat(), net.ReadFloat();
-        look.key = table.concat(look, " ") .. " " .. look.fogStart .. " " .. look.fogEnd;
+        for _, name in ipairs(WLWater.LookNumbers) do
+            if net.ReadBool() then look[name] = net.ReadFloat(); end
+        end
+
+        look.key = WLWater.LookKey(look);
         b.look = look;
     end
     return b;
@@ -142,7 +160,7 @@ net.Receive("wl_volumes", function()
         -- The module rebuilds its index once for the whole message, not once per volume.
         if waterlevelercore then waterlevelercore.BeginBatch(); end
         local ok, err = pcall(function()
-            for _ = 1, net.ReadUInt(8) do
+            repeat
                 local b = readBox();
                 if byId[b.id] then removeBox(byId[b.id]); end
                 boxes[#boxes + 1] = b;
@@ -159,7 +177,7 @@ net.Receive("wl_volumes", function()
 
                 applyNative(b);
                 if b.current and b.moduleId then waterlevelercore.SetVolumeCurrent(b.moduleId, b.current[1], b.current[2], b.current[3]); end
-            end
+            until not net.ReadBool()
         end);
 
         if waterlevelercore then waterlevelercore.EndBatch(); end
@@ -405,42 +423,173 @@ end
 -- Volumes as the game's own water: with the client module the engine treats a volume with a level
 -- surface as the water of the view, and draws reflections, refraction and fog for it. The surface
 -- is then drawn with the real Water material, looked at from above or from below.
--- The parameters a material was written with. A map's own copy of one only names what it changes.
-local function readMaterial(name)
+-- The parameters the material `m` was written with. A map's own copy of one only names what it changes.
+local function readMaterial(name, m)
     local params = {};
+    local function add(values, conditional)
+        for key, value in pairs(values) do
+            if key == "proxies" then
+                params[key] = params[key] or value;
+            elseif key:sub(1, 1) == "$" then
+                -- What the game made of it: colors and numbers that depend on the system, map changes.
+                local own = m:GetString(key);
+                if own and own ~= "" then
+                    params[key] = own;
+                elseif not conditional and params[key] == nil then
+                    params[key] = value;
+                end
+            elseif istable(value) then
+                -- "insert" and "replace", or what is for some systems (">=dx90"): the material knows if for this one.
+                add(value, conditional or key ~= "insert" and key ~= "replace");
+            end
+        end
+    end
+
     local path = "materials/" .. name .. ".vmt";
     for _ = 1, 4 do
         local read = util.KeyValuesToTable(file.Read(path, "GAME") or "");
-        for _, part in ipairs({read, read.insert or {}, read.replace or {}}) do
-            for key, value in pairs(part) do
-                if (key:sub(1, 1) == "$" or key == "proxies") and params[key] == nil then params[key] = value; end
-            end
-        end
-
+        add(read);
         if not read.include then break; end
         path = read.include;
     end
     return params;
 end
 
+-- A Water material as it is written, with what its ripples move by:
+--   scroll  the TextureScroll proxy, if it moves (and then sets) the first layer's $bumptransform
+--   rate, scale  that proxy's numbers
+--   transform, pivot  $bumptransform when nothing sets it
+--   layers  $scroll1 and $scroll2, by which the shader moves two more layers, unless the first is 0
+-- A proxy can read its numbers from parameters, so those of the copies do, and are changed there.
+local function readWater(name, m)
+    local params = readMaterial(name, m);
+    params["$fallbackmaterial"] = nil;
+    local cheap = (m:GetInt("$forcecheap") or 0) ~= 0;
+    local water = {
+        params = params,
+        refractAmount = m:GetFloat("$refractamount") or 0,
+        reflectAmount = m:GetFloat("$reflectamount") or 0,
+        ripples = (m:GetString("$normalmap") or "") ~= "",
+        cheap = cheap,
+        -- (As the shader decides it: without $forceexpensive it is on.)
+        reflects = (m:GetString("$reflecttexture") or "") ~= "" and not cheap and m:GetInt("$forceexpensive") ~= 0
+    };
+
+    local owned = false;
+    for proxy, values in pairs(istable(params.proxies) and params.proxies or {}) do
+        for key, value in pairs(istable(values) and values or {}) do
+            if tostring(value):lower() == "$bumptransform" then
+                owned = true;
+                local rate, scale = tonumber(values.texturescrollrate or 1), tonumber(values.texturescale or 1);
+                if proxy == "texturescroll" and key == "texturescrollvar" and rate and scale then
+                    water.scroll, water.rate, water.scale = true, rate, scale;
+                    params["$wl_rate"], params["$wl_scale"] = rate, scale;
+                    values.texturescrollrate, values.texturescale = "$wl_rate", "$wl_scale";
+                end
+            end
+        end
+    end
+
+    if not owned then
+        local written = params["$bumptransform"] or "center .5 .5 scale 1 1 rotate 0 translate 0 0";
+        params["$bumptransform"] = written;
+        local x, y = written:match("center%s+(%S+)%s+(%S+)");
+        water.transform, water.pivot = m:GetMatrix("$bumptransform") or Matrix(), Vector(tonumber(x) or 0.5, tonumber(y) or 0.5);
+    end
+
+    local first, second = m:GetVector("$scroll1"), m:GetVector("$scroll2");
+    if first and first.x ~= 0 then
+        water.layers = {
+            ["$scroll1"] = first,
+            ["$scroll2"] = second
+        };
+    end
+    return water;
+end
+
+-- Loads a material by the name a volume has.
+local function load(name)
+    -- "smooth mips noclamp" only applies to image files (png/jpg). VMT
+    -- materials get their filtering and mipmaps from their VTF, so
+    -- they are loaded as-is and the draw call forces filtering below.
+    local lower = name:lower();
+    if lower:match("%.png$") or lower:match("%.jpe?g$") then return Material(name, "smooth mips noclamp"); end
+    return Material(name);
+end
+
+-- The shader of a material, without the DX level ("Refract_DX90", "Water_DX9_HDR").
+local function shaderOf(m)
+    return m:GetShader():lower():gsub("_dx%d+.*$", "");
+end
+
 local function isWater(m)
-    return not m:IsError() and m:GetShader():lower():find("^water") ~= nil;
+    return not m:IsError() and shaderOf(m) == "water";
+end
+
+-- A Water material and the one it has from below, as they are written: read once.
+local sources = {};
+local function sourceOf(name)
+    local source = sources[name];
+    if source then return source; end
+    local m = load(name);
+    if not isWater(m) then return; end
+    -- Some name it with the extension (water/water_well).
+    local bottom = (m:GetString("$bottommaterial") or ""):lower():gsub("%.vmt$", "");
+    local below = bottom ~= "" and Material(bottom);
+    local above = readWater(name, m);
+    source = {
+        above = above,
+        below = below and isWater(below) and readWater(bottom, below) or above,
+        fogStart = m:GetFloat("$fogstart") or 0,
+        fogEnd = m:GetFloat("$fogend") or 0
+    };
+
+    sources[name] = source;
+    return source;
+end
+
+--- Which fields of a look (WLWater.CleanLook) change what a volume with this material looks like, each with
+--- what the material itself has (true for a color or distance). Nil if none does.
+---@param name string
+---@return table?
+function WLWater.LookSupport(name)
+    local source = name ~= "" and sourceOf(name);
+    if not source then return; end
+    if source.support then return source.support; end
+    local above, below = source.above, source.below;
+    local function either(key)
+        return above[key] or below[key];
+    end
+
+    -- Any water refracts: its sides are always drawn that way.
+    local ripples, reflects = either("ripples"), either("reflects");
+    local moves = either("layers") or above.rate and above.rate ~= 0 or below.rate and below.rate ~= 0;
+    source.support = {
+        fogColor = true,
+        fogStart = true,
+        fogEnd = true,
+        refractColor = true,
+        reflectColor = reflects and true or nil,
+        refractAmount = ripples and above.refractAmount or nil,
+        reflectAmount = ripples and reflects and above.reflectAmount or nil,
+        rippleSize = ripples and (either("scroll") or either("transform")) and 1 or nil,
+        rippleSpeed = ripples and moves and 1 or nil
+    };
+    return source.support;
 end
 
 local nativeCount = 0;
 -- A copy of a Water material, with `changes` (false takes a parameter away).
-local function copyWater(name, m, changes)
+local function copyWater(source, changes)
     nativeCount = nativeCount + 1;
-    local params = readMaterial(name);
-    for key, value in pairs(params) do
-        -- What the game made of it: colors and numbers that depend on the system, map changes.
-        local own = not istable(value) and m:GetString(key);
-        if own and own ~= "" then params[key] = own; end
-    end
-
     -- The engine takes the fog underwater from the bottom material, which is the copy itself.
     local own = "wl_native_" .. nativeCount;
-    params["$fallbackmaterial"], params["$bottommaterial"] = nil, "!" .. own;
+    local params = {};
+    for key, value in pairs(source.params) do
+        params[key] = value;
+    end
+
+    params["$bottommaterial"] = "!" .. own;
     for key, value in pairs(changes) do
         params[key] = value or nil;
     end
@@ -473,36 +622,41 @@ local function setStrength(material, strength)
     material:SetFloat("$fogend", (1 - strength) * 1e6);
 end
 
+-- What is on the screen has its place already: much refraction only scatters what is far away.
+local maxScreenRefract = 0.1;
 -- The copies of a Water material that a volume is drawn with. The reflection and refraction the
 -- game draws for a view are for one level surface: whatever they are not for refracts what is on
 -- the screen.
-local function waterFor(name, m)
-    -- Some name it with the extension (water/water_well).
-    local bottom = (m:GetString("$bottommaterial") or ""):lower():gsub("%.vmt$", "");
-    local below = bottom ~= "" and Material(bottom);
-    if not (below and isWater(below)) then bottom, below = name, m; end
+local function waterFor(source)
+    local copies = {};
     -- `above`: of the material from above, else of the one from below. `reflects` and `fogged` are
     -- whether it does that. `onScreen`: it refracts the screen.
     local function from(above, reflects, fogged, onScreen)
+        local side = above and source.above or source.below;
         local changes = {
             ["$abovewater"] = above and fogged and 1 or 0
         };
 
-        -- What is on the screen has its place already: much refraction only scatters what is far away.
-        if onScreen then changes["$refracttexture"], changes["$refractamount"] = frameTexture, math.min((above and m or below):GetFloat("$refractamount") or 0, 0.1); end
+        if onScreen then changes["$refracttexture"], changes["$refractamount"] = frameTexture, math.min(side.refractAmount, maxScreenRefract); end
         -- Without the reflection texture the shader takes the cheap look of water far away for the whole
         -- face, if there is a cubemap for it: black on a mesh, which has none.
-        if not reflects then changes["$reflecttexture"], changes["$envmap"], changes["$forcecheap"], changes["$forceexpensive"] = false, false, false, 1; end
-        local copy = copyWater(above and name or bottom, above and m or below, changes);
+        if not reflects or not (side.reflects or side.cheap) then changes["$reflecttexture"], changes["$envmap"], changes["$forcecheap"], changes["$forceexpensive"] = false, false, false, 1; end
+        local copy = copyWater(side, changes);
         -- Only a surface seen from above over fog can tell from it how deep the water is. Any other is
         -- fogged by how far away it is, but what it refracts has the fog it needs.
         if not fogged then setStrength(copy, 0); end
+        copies[#copies + 1] = {
+            material = copy,
+            side = side,
+            onScreen = onScreen
+        };
         return copy;
     end
 
     local water = {
-        fogStart = m:GetFloat("$fogstart") or 0,
-        fogEnd = m:GetFloat("$fogend") or 0,
+        copies = copies,
+        fogStart = source.fogStart,
+        fogEnd = source.fogEnd,
         -- The surface of the view's water, and the same without fog.
         above = from(true, true, true),
         below = from(false, true, true),
@@ -524,7 +678,7 @@ local function waterFor(name, m)
     return water;
 end
 
--- Gives the copies the fog and colors of `look` (WLWater.CleanLook).
+-- Gives the copies the fog, colors and ripples of `look` (WLWater.CleanLook), and their own of what it lacks.
 local lookColors = {
     ["$fogcolor"] = "fogColor",
     ["$refracttint"] = "refractColor",
@@ -533,18 +687,43 @@ local lookColors = {
 
 local function applyLook(water, look)
     water.fogStart, water.fogEnd = look.fogStart, look.fogEnd;
-    for _, material in pairs(water) do
-        if type(material) == "IMaterial" then
-            for key, name in pairs(lookColors) do
-                local c = look[name];
-                material:SetVector(key, Vector(c.r / 255, c.g / 255, c.b / 255));
-            end
+    local size, speed = look.rippleSize or 1, look.rippleSpeed or 1;
+    local colors = {};
+    for key, name in pairs(lookColors) do
+        local c = look[name];
+        colors[key] = Vector(c.r / 255, c.g / 255, c.b / 255);
+    end
 
-            if not strengths[material] then
-                material:SetInt("$fogenable", 1);
-                material:SetFloat("$fogstart", look.fogStart);
-                material:SetFloat("$fogend", look.fogEnd);
-            end
+    for _, copy in ipairs(water.copies) do
+        local material, side = copy.material, copy.side;
+        for key, color in pairs(colors) do
+            material:SetVector(key, color);
+        end
+
+        if not strengths[material] then
+            material:SetInt("$fogenable", 1);
+            material:SetFloat("$fogstart", look.fogStart);
+            material:SetFloat("$fogend", look.fogEnd);
+        end
+
+        local amount = look.refractAmount or side.refractAmount;
+        material:SetFloat("$refractamount", copy.onScreen and math.min(amount, maxScreenRefract) or amount);
+        material:SetFloat("$reflectamount", look.reflectAmount or side.reflectAmount);
+        -- Larger ripples repeat less often.
+        if side.scroll then
+            material:SetFloat("$wl_rate", side.rate * speed);
+            material:SetFloat("$wl_scale", side.scale / size);
+        elseif side.transform then
+            local scaled = Matrix();
+            scaled:SetScale(Vector(1 / size, 1 / size, 1));
+            scaled:SetTranslation(side.pivot * (1 - 1 / size));
+            material:SetMatrix("$bumptransform", side.transform * scaled);
+        end
+
+        -- Never quite 0: the shader has another pattern for that.
+        for key, scroll in pairs(side.layers or {}) do
+            local by = math.max(speed, 1e-6);
+            material:SetVector(key, Vector(scroll.x * by, scroll.y * by, scroll.z));
         end
     end
 end
@@ -552,42 +731,33 @@ end
 -- The entry of a material, with the fog and colors of `look` if there is one and it is water.
 local mat;
 mat = function(name, look)
-    if look then
-        local plain = mat(name);
-        if not plain.water then return plain; end
-    end
-
-    local id = look and name .. "|" .. look.key or name;
+    if look and not sourceOf(name) then look = nil; end
+    -- The preview has one of its own, which changes with its look.
+    local id = look and name .. "|" .. (look.preview and "preview" or look.key) or name;
     local entry = cache[id];
     if entry == nil then
-        -- "smooth mips noclamp" only applies to image files (png/jpg). VMT
-        -- materials get their filtering and mipmaps from their VTF, so
-        -- they are loaded as-is and the draw call forces filtering below.
-        local lower = name:lower();
-        local isImage = lower:match("%.png$") or lower:match("%.jpe?g$");
-        local m = isImage and Material(name, "smooth mips noclamp") or Material(name);
-        if m:IsError() then
+        local source, m = sourceOf(name), load(name);
+        if source then
+            local water = waterFor(source);
+            entry = {
+                mat = water.side,
+                color = color_white,
+                vcol = false,
+                water = water
+            };
+        elseif m:IsError() then
             entry = {
                 mat = fallback,
                 color = Color(40, 120, 220, 90),
                 vcol = false
             };
         else
-            -- GetShader() reports the DX level too ("Refract_DX90", "Water_DX90").
-            local shader = m:GetShader():lower():gsub("_dx%d+$", "");
+            local shader = shaderOf(m);
             -- Texture parameters are read as strings: GetTexture() warns
             -- ("not a texture value") for vars a shader does not declare.
             local nm, dudv = m:GetString("$normalmap"), m:GetString("$dudvmap");
             local bump = m:GetString("$bumpmap");
-            if isWater(m) then
-                local water = waterFor(name, m);
-                entry = {
-                    mat = water.side,
-                    color = color_white,
-                    vcol = false,
-                    water = water
-                };
-            elseif shader == "refract" and m:GetInt("$model") == 1 and nm and nm ~= "" then
+            if shader == "refract" and m:GetInt("$model") == 1 and nm and nm ~= "" then
                 -- Refract materials flagged "$model 1"
                 -- are built for model vertex data and an env_cubemap; on a plain
                 -- mesh they come out pink with holes. Same refraction, minus those.
@@ -639,8 +809,8 @@ mat = function(name, look)
         cache[id] = entry;
     end
 
-    if look and entry.look ~= look then
-        entry.look = look;
+    if look and entry.look ~= look.key then
+        entry.look = look.key;
         applyLook(entry.water, look);
     end
     return entry;

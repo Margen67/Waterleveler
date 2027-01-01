@@ -44,7 +44,11 @@ local lookConvars = {
     refractColor = "refract",
     reflectColor = "reflect",
     fogStart = "fog_start",
-    fogEnd = "fog_end"
+    fogEnd = "fog_end",
+    refractAmount = "refract_amount",
+    reflectAmount = "reflect_amount",
+    rippleSize = "ripple_size",
+    rippleSpeed = "ripple_speed"
 };
 
 local channels = {"r", "g", "b"};
@@ -59,6 +63,9 @@ for name, value in pairs(WLWater.DefaultLook) do
     end
 end
 
+-- Below 0: the material's own.
+TOOL.ClientConVar.refract_amount, TOOL.ClientConVar.reflect_amount = "-1", "-1";
+TOOL.ClientConVar.ripple_size, TOOL.ClientConVar.ripple_speed = "1", "1";
 local defaults = TOOL.ClientConVar; -- the menu's reset button needs them after TOOL is gone
 local debugOptions = {"debug_fill", "debug_outline"};
 local minSize, maxSize = 1, 32768;
@@ -87,6 +94,11 @@ if CLIENT then
         for _, channel in ipairs(channels) do
             limits[color .. "_" .. channel] = {0, 255};
         end
+    end
+
+    for name, limit in pairs(WLWater.LookLimits) do
+        local convar = lookConvars[name];
+        limits[convar] = {math.min(limit[1], tonumber(defaults[convar])), limit[2]};
     end
 
     for _, axis in ipairs({"x", "y", "z"}) do
@@ -134,6 +146,11 @@ local function readLook(get)
         local convar = lookConvars[name];
         look[name] = isnumber(default) and get(convar) or Color(get(convar .. "_r"), get(convar .. "_g"), get(convar .. "_b"));
     end
+
+    for _, name in ipairs(WLWater.LookNumbers) do
+        local value = get(lookConvars[name]);
+        if value >= 0 then look[name] = value; end
+    end
     return WLWater.CleanLook(look);
 end
 
@@ -148,6 +165,13 @@ local function readShape(shape, size, pitch, yaw, roll)
     return points, ("%s|%s|%s|%s|%s|%s|%s"):format(shape, pitch, yaw, roll, size.x, size.y, size.z), faces, mins, maxs, surface, hulls;
 end
 
+-- Reads the numbers of the tool's user.
+---@param tool Tool
+---@return fun(name: string): number
+local function reader(tool)
+    return function(name) return tool:GetClientNumber(name, tonumber(defaults[name])); end;
+end
+
 -- Where the tool puts a volume: mins, maxs, and its size (without ContactDepth).
 ---@param tool Tool
 ---@param trace TraceResult
@@ -155,10 +179,7 @@ end
 ---@return Vector maxs
 ---@return Vector size
 local function place(tool, trace)
-    local function get(name)
-        return tool:GetClientNumber(name);
-    end
-
+    local get = reader(tool);
     local size = readSize(get);
     local mins, maxs = WLWater.Placement(trace, size, readOffset(get, size));
     return mins, maxs, size;
@@ -221,10 +242,7 @@ local function create(tool, trace, parent)
         return false;
     end
 
-    local function get(name)
-        return tool:GetClientNumber(name);
-    end
-
+    local get = reader(tool);
     local mins, maxs, size = place(tool, trace);
     local points, _, _, _, _, _, hulls = readShape(tool:GetClientInfo("shape"), size, get("pitch"), get("yaw"), get("roll"));
     ---@type table<string, any>
@@ -450,14 +468,26 @@ if CLIENT then
             };
         end
 
+        -- What the selected material can have instead of its own (WLWater.LookSupport), and what shows it.
+        local support = {};
+        local syncs = {};
+        local lookForm = vgui.Create("DForm", panel);
         local function refresh()
             if not IsValid(panel) then return; end
+            support = WLWater.LookSupport(GetConVar("waterleveler_material"):GetString()) or {};
+            for _, sync in ipairs(syncs) do
+                sync();
+            end
+
             for _, t in ipairs(toggled) do
                 local row = t.ctrl:GetParent();
                 if IsValid(row) and row ~= panel then row:SetVisible(t.visible()); end
             end
 
-            panel:InvalidateLayout(true);
+            -- A form takes the height its rows had before they moved: once to move them, once to fit.
+            for _, form in ipairs({lookForm, lookForm, panel}) do
+                form:InvalidateLayout(true);
+            end
         end
 
         local function flag(convar)
@@ -588,7 +618,6 @@ if CLIENT then
         bindDropdown(flecks, "waterleveler_underwater_flecks", function(value) return math.floor(tonumber(value) or 2); end);
         panel:AddItem(flecksRow);
         -- While this section is open, its values replace those of the material.
-        local lookForm = vgui.Create("DForm", panel);
         lookForm:SetLabel("Water customization");
         lookForm:SetExpanded(flag("look"));
         local toggleLook = lookForm.Toggle;
@@ -598,9 +627,15 @@ if CLIENT then
             RunConsoleCommand("waterleveler_look", self:GetExpanded() and "1" or "0");
         end;
 
-        cvars.AddChangeCallback("waterleveler_look", function(_, _, value) if IsValid(lookForm) then lookForm:SetExpanded(tobool(value)); end end, "waterleveler_panel_look");
-        local function colorMixer(text, prefix)
-            lookForm:Help(text);
+        cvars.AddChangeCallback("waterleveler_look", function(_, _, value) if IsValid(lookForm) then lookForm:DoExpansion(tobool(value)); end end, "waterleveler_panel_look");
+        showWhen(lookForm, function() return next(support) ~= nil; end);
+        local function supported(ctrl, name)
+            showWhen(ctrl, function() return support[name] ~= nil; end);
+        end
+
+        local function colorMixer(text, name)
+            local prefix = lookConvars[name];
+            supported(lookForm:Help(text), name);
             local mixer = vgui.Create("DColorMixer");
             mixer:SetPalette(false);
             mixer:SetAlphaBar(false);
@@ -610,13 +645,54 @@ if CLIENT then
             end
 
             lookForm:AddItem(mixer);
+            supported(mixer, name);
         end
 
-        colorMixer("Fog color", "fog");
-        lookForm:AddItem(rangeRow("Fog distance", "waterleveler_fog_start", "waterleveler_fog_end", WLWater.MaxFog));
-        colorMixer("Refraction", "refract");
-        colorMixer("Reflection", "reflect");
-        lookForm:ControlHelp("While this is open, it replaces the fog and colors of the material. Only materials that are real water have them.");
+        -- A slider that shows what the material has until it is moved, and a button that goes back to it.
+        local function lookSlider(text, name)
+            local var, limit = GetConVar("waterleveler_" .. lookConvars[name]), WLWater.LookLimits[name];
+            local slider = lookForm:NumSlider(text, "", limit[1], limit[2], 3);
+            slider:SetTall(rowHeight);
+            local revert = vgui.Create("DImageButton", slider);
+            revert:SetImage("icon16/arrow_undo.png");
+            revert:SetTooltip("Back to the material's own");
+            revert:Dock(RIGHT);
+            revert:DockMargin(4, 2, 0, 2);
+            revert:SetWide(16);
+            local syncing = false;
+            local function sync(force)
+                if not IsValid(slider) then return; end
+                revert:SetEnabled(var:GetString() ~= var:GetDefault());
+                if slider:IsEditing() and not force then return; end
+                syncing = true;
+                local value = var:GetFloat();
+                slider:SetValue(value < 0 and support[name] or value);
+                syncing = false;
+            end
+
+            ---@diagnostic disable-next-line: inject-field
+            slider.OnValueChanged = function(_, value) if not syncing then RunConsoleCommand(var:GetName(), math.Round(value, 3)); end end;
+            ---@diagnostic disable-next-line: inject-field
+            revert.DoClick = function()
+                var:Revert();
+                sync(true);
+            end;
+
+            cvars.AddChangeCallback(var:GetName(), function() sync(); end, "waterleveler_panel_look");
+            syncs[#syncs + 1] = sync;
+            supported(slider, name);
+        end
+
+        colorMixer("Fog color", "fogColor");
+        local distance = rangeRow("Fog distance", "waterleveler_fog_start", "waterleveler_fog_end", WLWater.MaxFog);
+        lookForm:AddItem(distance);
+        supported(distance, "fogStart");
+        colorMixer("Refraction", "refractColor");
+        lookSlider("Refraction distortion", "refractAmount");
+        colorMixer("Reflection", "reflectColor");
+        lookSlider("Reflection distortion", "reflectAmount");
+        lookSlider("Ripple size", "rippleSize");
+        lookSlider("Ripple speed", "rippleSpeed");
         panel:AddItem(lookForm);
         -- Debug (minimized): these only change what this client draws, for every volume, in fixed
         -- colors (blue water, green slime).
@@ -673,7 +749,10 @@ if CLIENT then
             all:SetValue(tonumber(defaults.size_x) or 128);
         end;
 
-        cvars.AddChangeCallback("waterleveler_fluid", function() timer.Simple(0, refresh); end, "waterleveler_panel_fluid");
+        for _, name in ipairs({"fluid", "material"}) do
+            cvars.AddChangeCallback("waterleveler_" .. name, function() timer.Create("waterleveler_panel", 0, 1, refresh); end, "waterleveler_panel");
+        end
+
         ---@diagnostic disable-next-line: undefined-field
         for _, item in ipairs(debugForm.Items or {}) do
             if IsValid(item) then item:DockPadding(10, 2, 10, 0); end
@@ -760,11 +839,14 @@ if CLIENT then
     -- Read again only when one of its convars has changed.
     local function updateLook()
         previewVolume.look = readLook(convar);
-        if previewVolume.look then previewVolume.look.key = "preview"; end
+        if previewVolume.look then previewVolume.look.preview, previewVolume.look.key = true, WLWater.LookKey(previewVolume.look); end
     end
 
-    for name in pairs(defaults) do
-        if name == "look" or name:find("^fog_") or name:find("^ref") then cvars.AddChangeCallback("waterleveler_" .. name, updateLook, "waterleveler_preview_look"); end
+    cvars.AddChangeCallback("waterleveler_look", updateLook, "waterleveler_preview_look");
+    for name, var in pairs(lookConvars) do
+        for _, suffix in ipairs(IsColor(WLWater.DefaultLook[name]) and {"_r", "_g", "_b"} or {""}) do
+            cvars.AddChangeCallback("waterleveler_" .. var .. suffix, updateLook, "waterleveler_preview_look");
+        end
     end
 
     updateLook();

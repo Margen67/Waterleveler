@@ -141,7 +141,6 @@ local boxes = {}; -- id -> { mins = Vector, maxs = Vector }
 -- (a new volume is a batch of one), and the ids of removed volumes. Nothing is resent when one
 -- volume changes, and a message never gets near the net size limit.
 local modeReset, modeAdd, modeRemove = 0, 1, 2;
-local batchSize = 128;
 local function send(ply)
     if IsValid(ply) then
         net.Send(ply);
@@ -201,30 +200,30 @@ local function writeBox(id, b)
 
         net.WriteFloat(b.look.fogStart);
         net.WriteFloat(b.look.fogEnd);
+        for _, name in ipairs(WLWater.LookNumbers) do
+            local value = b.look[name];
+            net.WriteBool(value ~= nil);
+            if value then net.WriteFloat(value); end
+        end
     end
 end
 
--- A batch ends at batchSize volumes or when its hull points (12 bytes each) reach this many,
--- so it stays well under the 64 KB net message limit.
-local batchPoints = 2000;
+-- A message ends when it is this long: another volume (at most 2000 points of 12 bytes each) still fits
+-- in the 64 KB that one can have.
+local batchBytes = 32000;
 local function sendAdded(ids, ply)
-    local from = 1;
-    while from <= #ids do
-        local to, points = from, boxes[ids[from]].points or 0;
-        while to < #ids and to - from + 1 < batchSize and points + (boxes[ids[to + 1]].points or 0) <= batchPoints do
-            to = to + 1;
-            points = points + (boxes[ids[to]].points or 0);
-        end
-
+    local i, count = 1, #ids;
+    while i <= count do
         net.Start("wl_volumes");
         net.WriteUInt(modeAdd, 2);
-        net.WriteUInt(to - from + 1, 8);
-        for i = from, to do
+        repeat
             writeBox(ids[i], boxes[ids[i]]);
-        end
+            i = i + 1;
+            local more = i <= count and net.BytesWritten() < batchBytes;
+            net.WriteBool(more);
+        until not more
 
         send(ply);
-        from = to + 1;
     end
 end
 
@@ -659,6 +658,7 @@ function WLWater.Spawn(ply, mins, maxs, opts)
     }, opts);
 end
 
+local maxPoints = 2000;
 --- Create a convex volume: the hull of `points` (a table of Vectors, at most 256), which has
 --- at most 128 faces like a Hammer brush. Any shape the Vertex tool can make is a hull. The
 --- surface plane (what the engine treats as the water's surface, and where props'
@@ -686,7 +686,7 @@ function WLWater.SpawnHullGroup(ply, hulls, opts, caller)
     for h, points in ipairs(hulls) do
         if not istable(points) then return nil, caller .. " needs a table of Vectors"; end
         total = total + #points;
-        if total > batchPoints then return nil, caller .. " takes at most " .. batchPoints .. " points in all"; end
+        if total > maxPoints then return nil, caller .. " takes at most " .. maxPoints .. " points in all"; end
         local list = {};
         for i, p in ipairs(points) do
             if not isvector(p) then return nil, caller .. " points must be Vectors"; end
@@ -722,7 +722,6 @@ function WLWater.SpawnHullGroup(ply, hulls, opts, caller)
         chunk = chunk,
         shift = shift,
         hulls = lists,
-        points = total, -- what the net message holds (see sendAdded)
         surface = {nx, ny, nz, d}
     }, opts);
 end
