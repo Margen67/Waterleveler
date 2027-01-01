@@ -3,7 +3,8 @@
 
 use crate::shared::engine_brushes;
 use crate::*;
-use gmod::lua::{State, LUA_TNUMBER, LUA_TTABLE, LUA_TUSERDATA};
+use gmod::lua::{LuaFunction, State, LUA_TNUMBER, LUA_TTABLE, LUA_TUSERDATA};
+use std::borrow::Cow;
 use std::ffi::{c_void, CStr};
 
 pub(crate) const HOOK_ID: &CStr = c"gmsv_waterlevel";
@@ -58,28 +59,27 @@ unsafe fn write_level(l: State, level: u8) {
 #[gmod::lua_function]
 pub(crate) unsafe fn l_set(l: State) -> i32 {
     unsafe {
-        let Some(idx) = ent_index(l, 1) else {
-            return fail(l, "invalid entity");
-        };
-        if l.lua_type(2) != LUA_TNUMBER {
-            return fail(l, "level must be a number");
-        }
-        let level = l.to_number(2);
-        if !level.is_finite() || level.fract() != 0.0 || !(0.0..=3.0).contains(&level) {
-            return fail(l, "level must be an integer from 0 to 3");
-        }
-        let level = level as u8;
-        // The hook goes in with the first override.
-        if let Err(why) = hook_state::install() {
-            return fail(l, &format!("the engine's water level is not hooked: {why}"));
-        }
-        if !override_set(idx, level) {
-            return fail(l, "entity index out of range");
-        }
-        // At once, not only when the engine next sets the level.
-        write_level(l, level);
-        l.push_boolean(true);
-        1
+        or_fail(l, || {
+            let idx = ent_index(l, 1).ok_or("invalid entity")?;
+            if l.lua_type(2) != LUA_TNUMBER {
+                return Err("level must be a number".into());
+            }
+            let level = l.to_number(2);
+            if level.fract() != 0.0 || !(0.0..=3.0).contains(&level) {
+                return Err("level must be an integer from 0 to 3".into());
+            }
+            let level = level as u8;
+            // The hook goes in with the first override.
+            hook_state::install()
+                .map_err(|why| format!("the engine's water level is not hooked: {why}"))?;
+            if !override_set(idx, level) {
+                return Err("entity index out of range".into());
+            }
+            // At once, not only when the engine next sets the level.
+            write_level(l, level);
+            l.push_boolean(true);
+            Ok(1)
+        })
     }
 }
 
@@ -141,36 +141,34 @@ pub(crate) unsafe fn l_hook_hits(l: State) -> i32 {
 /// Defaults are those of a map's water brush (see `FluidSettings`).
 #[gmod::lua_function]
 pub(crate) unsafe fn l_attach_fluid(l: State) -> i32 {
-    unsafe { attach_fluid(l) }
+    unsafe { or_fail(l, || attach_fluid(l)) }
 }
 
 // The body is a separate function: the `lua_function` macro cannot parse the `c"..."` literals.
-unsafe fn attach_fluid(l: State) -> i32 {
+unsafe fn attach_fluid(l: State) -> Result<i32, Cow<'static, str>> {
     unsafe {
         if l.lua_type(1) != LUA_TUSERDATA {
-            return fail(l, "AttachFluid needs a PhysObj as its first argument");
+            return Err("AttachFluid needs a PhysObj as its first argument".into());
         }
         // GMod userdata block: { void *data; u8 type }, PhysObj is type 12.
         let ud = l.to_userdata(1) as *const *mut c_void;
         if ud.is_null() || *ud.add(1).cast::<u8>() != 12 {
-            return fail(l, "first argument is not a PhysObj");
+            return Err("first argument is not a PhysObj".into());
         }
         let obj = ud.read();
         if obj.is_null() {
-            return fail(l, "PhysObj is invalid");
+            return Err("PhysObj is invalid".into());
         }
         let mut v = [0f32; 4];
-        for (i, slot) in v.iter_mut().enumerate() {
-            let idx = i as i32 + 2;
+        for (idx, slot) in (2..).zip(&mut v) {
             if l.lua_type(idx) != LUA_TNUMBER {
-                return fail(
-                    l,
-                    "AttachFluid needs 4 numbers after the PhysObj: nx, ny, nz, dist",
+                return Err(
+                    "AttachFluid needs 4 numbers after the PhysObj: nx, ny, nz, dist".into(),
                 );
             }
             let n = l.to_number(idx);
             if !n.is_finite() {
-                return fail(l, "plane values must be finite");
+                return Err("plane values must be finite".into());
             }
             *slot = n as f32;
         }
@@ -207,25 +205,16 @@ unsafe fn attach_fluid(l: State) -> i32 {
             l.get_field(opts, c"contents".as_ptr());
             let liquid = parse_liquid(l, -1);
             l.set_top(-2);
-            match liquid {
-                Ok(c) => fluid.contents = c,
-                Err(msg) => return fail(l, msg),
-            }
+            fluid.contents = liquid?;
             if fluid.contents == Contents::SLIME {
                 fluid.density = SLIME_DENSITY;
             }
             num(c"density", &mut fluid.density);
         }
-        match fluid
-            .check()
-            .and_then(|()| hook_state::fluid_attach(obj as usize, v, &fluid))
-        {
-            Ok(id) => {
-                l.push_number(f64::from(id));
-                1
-            }
-            Err(why) => fail(l, why),
-        }
+        fluid.check()?;
+        let id = hook_state::fluid_attach(obj as usize, v, &fluid)?;
+        l.push_number(f64::from(id));
+        Ok(1)
     }
 }
 
@@ -270,34 +259,19 @@ pub(crate) unsafe fn l_entity_removed(l: State) {
     }
 }
 
-pub(crate) unsafe fn set_nil(l: State, table: i32, name: &CStr) {
-    unsafe {
-        l.push_nil();
-        l.set_field(table, name.as_ptr());
-    }
-}
-
-pub(crate) unsafe fn hook_add(l: State, event: &CStr, f: gmod::lua::LuaFunction) {
+/// `hook.Add`, or without a function `hook.Remove`.
+unsafe fn set_hook(l: State, event: &CStr, f: Option<LuaFunction>) {
     unsafe {
         let base = l.get_top();
         l.get_global(c"hook".as_ptr());
-        l.get_field(base + 1, c"Add".as_ptr());
+        let method = if f.is_some() { c"Add" } else { c"Remove" };
+        l.get_field(-1, method.as_ptr());
         push_cstr(l, event);
         push_cstr(l, HOOK_ID);
-        l.push_function(f);
-        let _ = l.pcall(3, 0, 0);
-        l.set_top(base);
-    }
-}
-
-pub(crate) unsafe fn hook_remove(l: State, event: &CStr) {
-    unsafe {
-        let base = l.get_top();
-        l.get_global(c"hook".as_ptr());
-        l.get_field(base + 1, c"Remove".as_ptr());
-        push_cstr(l, event);
-        push_cstr(l, HOOK_ID);
-        let _ = l.pcall(2, 0, 0);
+        if let Some(f) = f {
+            l.push_function(f);
+        }
+        let _ = l.pcall(2 + i32::from(f.is_some()), 0, 0);
         l.set_top(base);
     }
 }
@@ -317,56 +291,43 @@ pub(crate) unsafe fn push_entity_meta(l: State) -> bool {
     }
 }
 
+/// The Entity methods.
+const OVERRIDES: [(&CStr, LuaFunction); 3] = [
+    (c"SetWaterLevelOverride", l_set),
+    (c"GetWaterLevelOverride", l_get),
+    (c"ClearWaterLevelOverride", l_clear),
+];
+
 /// Loaded as `gmsv_waterlevelercore`: the server's water, the overrides and the fluids.
 pub(crate) unsafe fn open_server(l: State) -> i32 {
     unsafe {
         let base = l.get_top();
 
-        // Global `waterleveler` table.
-        l.create_table(0, 30);
-        let t = base + 1;
-        set_fn(l, t, c"AddVolume", l_add_volume);
-        set_fn(l, t, c"RemoveVolume", l_remove_volume);
-        set_fn(l, t, c"SetVolumeActive", l_set_volume_active);
-        set_fn(l, t, c"AddHull", l_add_hull);
-        set_fn(l, t, c"AddHullGroup", l_add_hull_group);
-        set_fn(l, t, c"GroupFaces", l_group_faces);
-        set_fn(l, t, c"HullFaces", l_hull_faces);
-        set_fn(l, t, c"HullPieces", l_hull_pieces);
-        set_fn(l, t, c"ClearVolumes", l_clear_volumes);
-        set_fn(l, t, c"BeginBatch", l_begin_batch);
-        set_fn(l, t, c"EndBatch", l_end_batch);
-        set_fn(l, t, c"VolumeCount", l_volume_count);
-        set_fn(l, t, c"PointInVolume", l_point_in_volume);
-        set_fn(l, t, c"HasBrushes", l_has_brushes);
-        set_fn(l, t, c"MoveVolume", l_move_volume);
-        set_fn(l, t, c"SetVolumeCurrent", l_set_volume_current);
-        set_fn(l, t, c"BubbleClips", l_bubble_clips);
-        set_fn(l, t, c"SetMPEffects", l_set_mp_effects);
-        set_fn(l, t, c"AttachFluid", l_attach_fluid);
-        set_fn(l, t, c"DetachFluid", l_detach_fluid);
-        set_fn(l, t, c"FluidCount", l_fluid_count);
-        set_fn(l, t, c"Set", l_set);
-        set_fn(l, t, c"Get", l_get);
-        set_fn(l, t, c"Clear", l_clear);
-        set_fn(l, t, c"ClearAll", l_clear_all);
-        set_fn(l, t, c"IsHooked", l_is_hooked);
-        set_fn(l, t, c"HookStatus", l_hook_status);
-        set_fn(l, t, c"HookHits", l_hook_hits);
-        set_fn(l, t, c"BrushCount", l_brush_count);
-        l.set_global(c"waterlevelercore".as_ptr()); // pops the table
+        set_library(
+            l,
+            &[
+                (c"HullPieces", l_hull_pieces),
+                (c"BubbleClips", l_bubble_clips),
+                (c"SetMPEffects", l_set_mp_effects),
+                (c"AttachFluid", l_attach_fluid),
+                (c"DetachFluid", l_detach_fluid),
+                (c"FluidCount", l_fluid_count),
+                (c"Set", l_set),
+                (c"Get", l_get),
+                (c"Clear", l_clear),
+                (c"ClearAll", l_clear_all),
+                (c"IsHooked", l_is_hooked),
+                (c"HookHits", l_hook_hits),
+            ],
+        );
 
         // Entity metatable: methods.
         if push_entity_meta(l) {
-            let mt = base + 1;
-
-            set_fn(l, mt, c"SetWaterLevelOverride", l_set);
-            set_fn(l, mt, c"GetWaterLevelOverride", l_get);
-            set_fn(l, mt, c"ClearWaterLevelOverride", l_clear);
+            set_fns(l, base + 1, &OVERRIDES);
             l.set_top(base);
         }
 
-        hook_add(l, c"EntityRemoved", l_entity_removed);
+        set_hook(l, c"EntityRemoved", Some(l_entity_removed));
 
         // The server's volumes are brushes whenever the engine's data is found.
         let brushes = engine_brushes::open(c"EngineTraceServer003");
@@ -412,13 +373,13 @@ pub(crate) unsafe fn close_server(l: State) -> i32 {
         volumes().clear();
         engine_brushes::close();
 
-        hook_remove(l, c"EntityRemoved");
+        set_hook(l, c"EntityRemoved", None);
 
         if push_entity_meta(l) {
-            let mt = base + 1;
-            set_nil(l, mt, c"SetWaterLevelOverride");
-            set_nil(l, mt, c"GetWaterLevelOverride");
-            set_nil(l, mt, c"ClearWaterLevelOverride");
+            for (name, _) in &OVERRIDES {
+                l.push_nil();
+                l.set_field(base + 1, name.as_ptr());
+            }
             l.set_top(base);
         }
 

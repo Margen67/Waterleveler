@@ -12,6 +12,7 @@ util.AddNetworkString("wl_volumes");
 ---@field WLVolumeId integer
 ---@field WLFluidOptions table
 ---@field WLFluid integer
+---@field WLExtras Entity[] -- the other pieces of its hulls
 ---@field WLRest Vector -- where a parented volume's entity was made
 ---@field WLPos Vector -- where the entity and fluid of a parented volume were last put
 ---@field WLAng Angle
@@ -25,6 +26,7 @@ util.AddNetworkString("wl_volumes");
 do
     local fluidEnt = {};
     fluidEnt.Type = "anim";
+    fluidEnt.WLExtras = {}; -- none, unless `finish` gives it a list of its own
     function fluidEnt:Initialize()
         -- A model (never drawn) is required: PhysicsInitBox raises a Lua error without one.
         self:SetModel("models/hunter/blocks/cube025x025x025.mdl");
@@ -109,7 +111,7 @@ do
         end
 
         -- The other pieces of a hull with several surfaces go with the first.
-        for _, extra in ipairs(self.WLExtras or {}) do
+        for _, extra in ipairs(self.WLExtras) do
             if IsValid(extra) then extra:Remove(); end
         end
 
@@ -126,9 +128,10 @@ local function isFluid(ent)
     return IsValid(ent) and ent:GetClass() == "wl_fluid";
 end
 
-hook.Add("PhysgunPickup", "wl_fluid_lock", function(_, ent) if isFluid(ent) then return false; end end);
-hook.Add("GravGunPunt", "wl_fluid_lock", function(_, ent) if isFluid(ent) then return false; end end);
-hook.Add("GravGunPickupAllowed", "wl_fluid_lock", function(_, ent) if isFluid(ent) then return false; end end);
+for _, event in ipairs({"PhysgunPickup", "GravGunPunt", "GravGunPickupAllowed"}) do
+    hook.Add(event, "wl_fluid_lock", function(_, ent) if isFluid(ent) then return false; end end);
+end
+
 hook.Add("CanTool", "wl_fluid_lock", function(_, tr) if isFluid(tr.Entity) then return false; end end);
 hook.Add("CanProperty", "wl_fluid_lock", function(_, _, ent) if isFluid(ent) then return false; end end);
 hook.Add("EntityTakeDamage", "wl_fluid_lock", function(ent) if isFluid(ent) then return true; end end);
@@ -146,15 +149,17 @@ local function send(ply)
     end
 end
 
+-- Floats: net.WriteVector drops the high bits outside +-16384.
+local function writeVector(v)
+    net.WriteFloat(v.x);
+    net.WriteFloat(v.y);
+    net.WriteFloat(v.z);
+end
+
 local function writeBox(id, b)
     net.WriteUInt(id, 32);
-    -- Floats, not vectors: net.WriteVector drops the high bits outside +-16384.
-    net.WriteFloat(b.mins.x);
-    net.WriteFloat(b.mins.y);
-    net.WriteFloat(b.mins.z);
-    net.WriteFloat(b.maxs.x);
-    net.WriteFloat(b.maxs.y);
-    net.WriteFloat(b.maxs.z);
+    writeVector(b.mins);
+    writeVector(b.maxs);
     net.WriteString(b.material or ""); -- "" = none: the client draws nothing
     net.WriteString(b.liquid);
     net.WriteBool(b.solid);
@@ -164,9 +169,7 @@ local function writeBox(id, b)
     if b.inverse then
         -- The entity followed, and where it was when the volume was made.
         net.WriteUInt(b.parentIndex, 16);
-        net.WriteFloat(b.pos0.x);
-        net.WriteFloat(b.pos0.y);
-        net.WriteFloat(b.pos0.z);
+        writeVector(b.pos0);
         net.WriteFloat(b.ang0.p);
         net.WriteFloat(b.ang0.y);
         net.WriteFloat(b.ang0.r);
@@ -181,20 +184,13 @@ local function writeBox(id, b)
     for _, points in ipairs(b.hulls or {}) do
         net.WriteUInt(#points, 9);
         for _, p in ipairs(points) do
-            net.WriteFloat(p.x);
-            net.WriteFloat(p.y);
-            net.WriteFloat(p.z);
+            writeVector(p);
         end
     end
 
     -- What carries players (the client predicts it).
     net.WriteBool(b.current ~= nil);
-    if b.current then
-        net.WriteFloat(b.current.x);
-        net.WriteFloat(b.current.y);
-        net.WriteFloat(b.current.z);
-    end
-
+    if b.current then writeVector(b.current); end
     for _, c in ipairs({b.color, b.outlineColor}) do
         net.WriteUInt(c.r, 8);
         net.WriteUInt(c.g, 8);
@@ -266,11 +262,25 @@ local function setBuoyancy(ent, on)
     end
 end
 
--- Turns the current of fluid options by the matrix `m`.
+-- A copy of fluid options with the current turned by the matrix `m`.
 local function turnCurrent(options, m)
+    options = table.Copy(options);
     local current = Vector(tonumber(options.currentx) or 0, tonumber(options.currenty) or 0, tonumber(options.currentz) or 0);
     current:Rotate(m:GetAngles());
     options.currentx, options.currenty, options.currentz = current.x, current.y, current.z;
+    return options;
+end
+
+-- Copies of the hulls, moved by the matrix `m`.
+local function moveHulls(hulls, m)
+    local moved = {};
+    for h, points in ipairs(hulls) do
+        moved[h] = {};
+        for i, p in ipairs(points) do
+            moved[h][i] = m * p;
+        end
+    end
+    return moved;
 end
 
 -- A volume as plain data: its hulls (a box's corners) moved by the matrix `m`, and the options it
@@ -279,32 +289,12 @@ end
 ---@param m VMatrix
 ---@return table
 local function describe(b, m)
-    local hulls = b.hulls;
-    if not hulls then
-        local corners = {};
-        for i = 0, 7 do
-            corners[i + 1] = Vector(bit.band(i, 1) == 0 and b.mins.x or b.maxs.x, bit.band(i, 2) == 0 and b.mins.y or b.maxs.y, bit.band(i, 4) == 0 and b.mins.z or b.maxs.z);
-        end
-
-        hulls = {corners};
-    end
-
-    local moved = {};
-    for h, points in ipairs(hulls) do
-        moved[h] = {};
-        for i, p in ipairs(points) do
-            moved[h][i] = m * p;
-        end
-    end
-
-    local fluidOptions = table.Copy(b.fluidOptions);
-    turnCurrent(fluidOptions, m);
     return {
-        hulls = moved,
+        hulls = moveHulls(b.hulls or {WLWater.Corners(b.mins, b.maxs)}, m),
         box = b.hulls == nil,
         liquid = b.liquid,
         fluid = b.fluid,
-        fluidOptions = fluidOptions,
+        fluidOptions = turnCurrent(b.fluidOptions, m),
         material = b.material,
         solid = b.solid,
         color = b.color,
@@ -385,6 +375,7 @@ function WLWater.RemoveBox(id)
     pending[#pending + 1] = id;
 end
 
+local tick = engine.TickInterval();
 -- A parented volume's entity (and with it the fluid) goes where the volume does. A fluid is
 -- moved as func_water_analog is: its object is a physics shadow that glides there, and keeps
 -- its one controller (the surface plane is relative to the object). Returns whether a fluid
@@ -399,22 +390,26 @@ local function moveFluid(e, b, ang)
         return false;
     end
 
-    e:GetPhysicsObject():UpdateShadow(pos, ang, engine.TickInterval());
+    e:GetPhysicsObject():UpdateShadow(pos, ang, tick);
     return true;
 end
 
--- Props asleep in the water would not notice the new fluid.
-local function wake(b)
+-- Props asleep in the water would not notice the new fluid. `seen` has what was dealt with this tick:
+-- the volumes of one parent wake the same things at the same time.
+local function wake(b, seen)
     local lo, hi = WLWater.Bounds(b);
     for _, ent in ipairs(ents.FindInBox(lo + b.shift, hi + b.shift)) do
-        local phys = ent:GetPhysicsObject();
-        if ent ~= b.parent and ent:GetClass() ~= "wl_fluid" and IsValid(phys) then phys:Wake(); end
+        if not seen[ent] and ent ~= b.parent then
+            seen[ent] = true;
+            local phys = ent:GetClass() ~= "wl_fluid" and ent:GetPhysicsObject();
+            if phys and IsValid(phys) then phys:Wake(); end
+        end
     end
 end
 
 hook.Add("Tick", "wl_volumes_follow", function()
     if not next(parented) then return; end
-    local now, sunk = CurTime(), nil; -- sunk: the parents that were kept from floating, once any moves
+    local now, sunk, seen = CurTime(), nil, nil; -- sunk: the parents that were kept from floating, once any moves
     for id, b in pairs(parented) do
         local e, parent = b.handle, b.parent;
         if IsValid(e) and IsValid(parent) then
@@ -435,7 +430,7 @@ hook.Add("Tick", "wl_volumes_follow", function()
 
                 local ang = b.matrix:GetAngles();
                 local moved = moveFluid(e, b, ang);
-                for _, extra in ipairs(e.WLExtras or {}) do
+                for _, extra in ipairs(e.WLExtras) do
                     if IsValid(extra) then moved = moveFluid(extra, b, ang) or moved; end
                 end
 
@@ -445,7 +440,8 @@ hook.Add("Tick", "wl_volumes_follow", function()
             -- At most four times a second while it moves, and once after it stops.
             if b.wakeAt and now >= b.wakeAt then
                 b.wakeAt = nil;
-                wake(b);
+                seen = seen or {};
+                wake(b, seen);
             end
         end
     end
@@ -469,7 +465,7 @@ local function parentVolume(id, b, e, parent)
 
     rest(e);
     e.DoNotDuplicate = true; -- the parent has it
-    for _, extra in ipairs(e.WLExtras or {}) do
+    for _, extra in ipairs(e.WLExtras) do
         rest(extra);
     end
 
@@ -537,8 +533,11 @@ local function finish(ply, id, box, opts)
     box.fluid = opts.fluid ~= false;
     box.fluidOptions = table.Copy(opts.fluidOptions or {}); -- empty = a map water brush's values
     box.fluidOptions.contents = opts.liquid;
-    local current = Vector(box.fluidOptions.currentx or 0, box.fluidOptions.currenty or 0, box.fluidOptions.currentz or 0);
-    if box.fluid and not current:IsZero() and waterleveler.SetVolumeCurrent(id, current.x, current.y, current.z) then box.current = current; end
+    if box.fluid then
+        local current = Vector(box.fluidOptions.currentx or 0, box.fluidOptions.currenty or 0, box.fluidOptions.currentz or 0);
+        if not current:IsZero() and waterleveler.SetVolumeCurrent(id, current.x, current.y, current.z) then box.current = current; end
+    end
+
     boxes[id] = box;
     local mins, maxs = box.mins, box.maxs;
     -- Every volume has a wl_fluid entity: it is what undo and cleanup remove (the volume
@@ -556,16 +555,16 @@ local function finish(ply, id, box, opts)
     -- The entity is put where the volume is in the world; with the Infinite Map addon SetPos
     -- takes global positions (and puts the entity in that chunk).
     local at = centre + box.shift;
-    if box.hulls then
-        e:SetPos(at);
+    e:SetPos(at);
+    if box.fluid then e.WLFluidOptions = box.fluidOptions; end
+    if box.fluid and box.hulls then
         -- Only the buoyancy needs the shape. A hull with more than one upward-facing face (a
         -- roof, a diamond) is split into pieces that each have one surface plane, each with its
         -- own fluid object: a single plane would put the splashes of props over the other
         -- slope at the wrong height. A group's hulls are pieces of their own (and each is
         -- split in turn).
-        local pieces = box.fluid and waterleveler.HullPieces(id) or {};
+        local pieces = waterleveler.HullPieces(id);
         if #pieces > 1 then
-            ---@diagnostic disable-next-line: inject-field
             e.WLExtras = {};
             for i, piece in ipairs(pieces) do
                 local points = {};
@@ -573,21 +572,19 @@ local function finish(ply, id, box, opts)
                     points[#points + 1] = Vector(piece[1][k], piece[1][k + 1], piece[1][k + 2]) - centre;
                 end
 
-                if i == 1 then
-                    e.WLPoints, e.WLSurface = points, piece[2];
-                else
-                    local extra = ents.Create("wl_fluid");
-                    if IsValid(extra) then
-                        extra.WLHalf = e.WLHalf;
-                        extra.WLPoints, extra.WLSurface = points, piece[2];
-                        extra.WLFluidOptions = box.fluidOptions;
-                        extra.DoNotDuplicate = true;
-                        extra:SetPos(at);
-                        e.WLExtras[#e.WLExtras + 1] = extra;
+                local part = i == 1 and e or ents.Create("wl_fluid");
+                if IsValid(part) then
+                    part.WLPoints, part.WLSurface = points, piece[2];
+                    if i > 1 then
+                        part.WLHalf = e.WLHalf;
+                        part.WLFluidOptions = box.fluidOptions;
+                        part.DoNotDuplicate = true;
+                        part:SetPos(at);
+                        e.WLExtras[#e.WLExtras + 1] = part;
                     end
                 end
             end
-        elseif box.fluid then
+        else
             e.WLPoints = {};
             for i, p in ipairs(box.hulls[1]) do
                 e.WLPoints[i] = p - centre;
@@ -597,10 +594,8 @@ local function finish(ply, id, box, opts)
         end
     end
 
-    if box.fluid then e.WLFluidOptions = box.fluidOptions; end
-    if not box.hulls then e:SetPos(at); end
     e:Spawn();
-    for _, extra in ipairs(e.WLExtras or {}) do
+    for _, extra in ipairs(e.WLExtras) do
         extra:Spawn();
     end
 
@@ -695,49 +690,39 @@ function WLWater.SpawnHullGroup(ply, hulls, opts, caller)
     opts, why = prepare(opts);
     if not opts then return nil, why; end
     if not istable(hulls) or #hulls == 0 then return nil, caller .. " needs a table of tables of Vectors"; end
-    local flats, lists = {}, {};
+    local lists = {};
     local mins, maxs;
     local total = 0;
     for h, points in ipairs(hulls) do
         if not istable(points) then return nil, caller .. " needs a table of Vectors"; end
         total = total + #points;
         if total > batchPoints then return nil, caller .. " takes at most " .. batchPoints .. " points in all"; end
-        local flat, list = {}, {};
+        local list = {};
         for i, p in ipairs(points) do
             if not isvector(p) then return nil, caller .. " points must be Vectors"; end
             list[i] = Vector(p);
-            flat[#flat + 1] = p.x;
-            flat[#flat + 1] = p.y;
-            flat[#flat + 1] = p.z;
-            if mins then
-                mins.x, mins.y, mins.z = math.min(mins.x, p.x), math.min(mins.y, p.y), math.min(mins.z, p.z);
-                maxs.x, maxs.y, maxs.z = math.max(maxs.x, p.x), math.max(maxs.y, p.y), math.max(maxs.z, p.z);
-            else
-                mins, maxs = Vector(p), Vector(p);
-            end
+            mins, maxs = WLWater.Widen(mins, maxs, p);
         end
 
-        flats[h], lists[h] = flat, list;
+        lists[h] = list;
     end
 
     -- Chunk-relative from here on (with the Infinite Map addon; else the offset is zero).
     local chunk, shift = WLWater.ChunkOfBox(mins, maxs);
     if not shift:IsZero() then
         mins, maxs = mins - shift, maxs - shift;
-        for h, list in ipairs(lists) do
-            local flat = flats[h];
-            for i, p in ipairs(list) do
+        for _, list in ipairs(lists) do
+            for _, p in ipairs(list) do
                 p:Sub(shift);
-                flat[i * 3 - 2], flat[i * 3 - 1], flat[i * 3] = p.x, p.y, p.z;
             end
         end
     end
 
     local id, nx, ny, nz, d;
-    if #flats == 1 then
-        id, nx, ny, nz, d = waterleveler.AddHull(flats[1], opts.liquid);
+    if #lists == 1 then
+        id, nx, ny, nz, d = waterleveler.CreateHull(lists[1], opts.liquid);
     else
-        id, nx, ny, nz, d = waterleveler.AddHullGroup(flats, opts.liquid);
+        id, nx, ny, nz, d = waterleveler.CreateHullGroup(lists, opts.liquid);
     end
 
     if not id then return nil, nx; end
@@ -773,27 +758,25 @@ local function restore(ply, data, pos, ang, parent)
             if not isvector(p) then return; end
             p = m * p;
             hulls[h][i] = p;
-            mins, maxs = mins or Vector(p), maxs or Vector(p);
-            mins.x, mins.y, mins.z = math.min(mins.x, p.x), math.min(mins.y, p.y), math.min(mins.z, p.z);
-            maxs.x, maxs.y, maxs.z = math.max(maxs.x, p.x), math.max(maxs.y, p.y), math.max(maxs.z, p.z);
+            mins, maxs = WLWater.Widen(mins, maxs, p);
         end
     end
 
     if not mins or not maxs then return; end
     -- A box that is still upright is a box again: every corner is one of the box around it.
     local upright = data.box == true and #hulls == 1;
-    for _, p in ipairs(hulls[1]) do
-        for _, axis in ipairs({"x", "y", "z"}) do
-            if math.min(p[axis] - mins[axis], maxs[axis] - p[axis]) > 0.01 then upright = false; end
+    for _, p in ipairs(upright and hulls[1] or {}) do
+        local a, b = p - mins, maxs - p;
+        if math.max(math.min(a.x, b.x), math.min(a.y, b.y), math.min(a.z, b.z)) > 0.01 then
+            upright = false;
+            break;
         end
     end
 
-    local fluidOptions = istable(data.fluidOptions) and data.fluidOptions or {};
-    turnCurrent(fluidOptions, m);
     local opts = {
         liquid = data.liquid,
         fluid = data.fluid ~= false,
-        fluidOptions = WLWater.CleanFluid(fluidOptions),
+        fluidOptions = WLWater.CleanFluid(turnCurrent(istable(data.fluidOptions) and data.fluidOptions or {}, m)),
         material = isstring(data.material) and data.material or "",
         solid = data.solid,
         color = data.color,
@@ -876,64 +859,16 @@ concommand.Add("waterleveler_probe", function(caller)
     end
 end);
 
--- A test shape at the aim point until the tool can make them: waterleveler_testhull [prism|diamond|slope|box|l|step|u|ring]
--- (prism: a triangular prism with the point up, diamond: a cube turned 45 degrees about X, slope: a
--- box with a sloped top).
-local testShapes = {
-    -- The same as a box volume, to tell a hull problem from a box one.
-    box = function(h) return {Vector(-h, -h, 0), Vector(h, -h, 0), Vector(-h, h, 0), Vector(h, h, 0), Vector(-h, -h, h), Vector(h, -h, h), Vector(-h, h, h), Vector(h, h, h)}; end,
-    prism = function(h) return {Vector(-h, -h, 0), Vector(h, -h, 0), Vector(-h, h, 0), Vector(h, h, 0), Vector(0, -h, h), Vector(0, h, h)}; end,
-    diamond = function(h)
-        local r = h * 1.4142;
-        return {Vector(-h, -r, 0), Vector(-h, r, 0), Vector(-h, 0, -r), Vector(-h, 0, r), Vector(h, -r, 0), Vector(h, r, 0), Vector(h, 0, -r), Vector(h, 0, r)};
-    end,
-    slope = function(h) return {Vector(-h, -h, 0), Vector(h, -h, 0), Vector(-h, h, 0), Vector(h, h, 0), Vector(-h, -h, h), Vector(h, -h, h), Vector(-h, h, 2 * h), Vector(h, h, 2 * h)}; end,
-};
-
--- Shapes that are not convex: groups of boxes. `l` is an L, `step` a staircase of three
--- levels, `u` a U (a pool with an island in the middle is `ring`).
-local function boxPoints(x1, y1, z1, x2, y2, z2)
-    return {Vector(x1, y1, z1), Vector(x2, y1, z1), Vector(x1, y2, z1), Vector(x2, y2, z1), Vector(x1, y1, z2), Vector(x2, y1, z2), Vector(x1, y2, z2), Vector(x2, y2, z2)};
-end
-
-local testGroups = {
-    l = function(h) return {boxPoints(-h, -h, 0, h, h, h), boxPoints(h, -h, 0, 3 * h, h, h), boxPoints(-h, h, 0, h, 3 * h, h)}; end,
-    step = function(h) return {boxPoints(-h, -h, 0, h, h, h), boxPoints(h, -h, 0, 3 * h, h, 2 * h), boxPoints(3 * h, -h, 0, 5 * h, h, 3 * h)}; end,
-    u = function(h) return {boxPoints(-3 * h, -h, 0, -h, h, h), boxPoints(-h, -h, 0, h, -h + h * 0.5, h), boxPoints(h, -h, 0, 3 * h, h, h)}; end,
-    ring = function(h) return {boxPoints(-2 * h, -2 * h, 0, 2 * h, -h, h), boxPoints(-2 * h, h, 0, 2 * h, 2 * h, h), boxPoints(-2 * h, -h, 0, -h, h, h), boxPoints(h, -h, 0, 2 * h, h, h)}; end,
-};
-
+-- One of the tool's shapes at the aim point, as another addon would make it.
 concommand.Add("waterleveler_testhull", function(caller, _, args)
     if not allowed(caller) then return; end
     local ply = resolve(caller);
     if not IsValid(ply) then return; end
-    local group = testGroups[args[1]];
-    if group then
-        local at = ply:GetEyeTrace().HitPos;
-        local hulls = group(64);
-        for _, points in ipairs(hulls) do
-            for i, p in ipairs(points) do
-                points[i] = p + at;
-            end
-        end
-
-        local id, err = WLWater.SpawnHullGroup(ply, hulls, {
-            material = "nature/water_movingplane",
-            outline = true
-        });
-        return print(id and "[waterleveler] group volume #" .. id or "[waterleveler] group failed: " .. tostring(err));
-    end
-
-    local shape = testShapes[args[1] or "prism"];
-    if not shape then return print("[waterleveler] shapes: prism, diamond, slope, box; groups: l, step, u, ring"); end
-    local tr = ply:GetEyeTrace();
-    local points = shape(64);
-    local at = tr.HitPos + Vector(0, 0, args[1] == "diamond" and 91 or 0);
-    for i, p in ipairs(points) do
-        points[i] = p + at;
-    end
-
-    local id, err = WLWater.SpawnHull(ply, points, {
+    local points, _, mins, _, _, hulls = WLWater.ShapeHull(args[1] or "triangle", Vector(128, 128, 128), 0, 0, 0);
+    if not points or not mins then return print("[waterleveler] shapes: " .. table.concat(WLWater.Shapes, ", ")); end
+    local m = Matrix();
+    m:SetTranslation(ply:GetEyeTrace().HitPos - Vector(0, 0, mins.z));
+    local id, err = WLWater.SpawnHullGroup(ply, moveHulls(hulls or {points}, m), {
         material = "nature/water_movingplane",
         outline = true
     });

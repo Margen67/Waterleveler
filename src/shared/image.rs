@@ -31,6 +31,18 @@ pub(crate) unsafe fn executable_regions(
     }
 }
 
+/// Where the region (of `executable_regions`) that has `address` in it ends.
+pub(crate) fn code_end(
+    base: *const u8,
+    regions: &[(usize, usize)],
+    address: usize,
+) -> Option<usize> {
+    let at = address.wrapping_sub(base as usize);
+    let mut ends = regions.iter().filter(|(va, _)| *va <= at);
+    ends.find(|(va, size)| at < va + size)
+        .map(|(va, size)| base as usize + va + size)
+}
+
 fn pe_regions(head: &[u8]) -> Result<Vec<(usize, usize)>, &'static str> {
     const BAD: &str = "module has no valid PE header";
     let dos = ImageDosHeader::parse(head).map_err(|_| BAD)?;

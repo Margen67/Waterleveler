@@ -194,12 +194,10 @@ pub(crate) unsafe fn l_set_flecks(l: State) -> i32 {
             2 => Flecks::Enhanced,
             _ => Flecks::On,
         };
-        match set_flecks(mode) {
-            Ok(()) => {
-                l.push_boolean(true);
-                1
-            }
-            Err(why) => fail(l, why),
-        }
+        or_fail(l, || {
+            set_flecks(mode)?;
+            l.push_boolean(true);
+            Ok(1)
+        })
     }
 }

@@ -59,45 +59,23 @@ pub(crate) unsafe fn open_client(l: State) -> i32 {
             // Errors always print; the all-good status only with `developer` above 0.
             log(l, report.level, &format!("[waterleveler] {status}"));
             *HOOK_STATUS.lock_unpoisoned() = status;
+            let warn = |what: &str, why: &str| {
+                let text = format!("[waterleveler] {what}: {why}");
+                log(l, LogLevel::Warning, &text);
+            };
             // The specks underwater: an optional patch, the rest works without it.
             if let Err(why) = install_fleck_patch(os::module_base(os::CLIENT)) {
-                log(
-                    l,
-                    LogLevel::Warning,
-                    &format!("[waterleveler] fleck option unavailable: {why}"),
-                );
+                warn("fleck option unavailable", why);
             }
             if let Err(why) = interface!(CLIENT, c"GameMovement001")
                 .and_then(|m| install_currents(os::module_base(os::CLIENT), m))
             {
-                log(
-                    l,
-                    LogLevel::Warning,
-                    &format!("[waterleveler] currents are not predicted for players: {why}"),
-                );
+                warn("currents are not predicted for players", why);
             }
-            l.create_table(0, 20);
-            let t = base + 1;
-            set_fn(l, t, c"AddVolume", l_add_volume);
-            set_fn(l, t, c"RemoveVolume", l_remove_volume);
-            set_fn(l, t, c"SetVolumeActive", l_set_volume_active);
-            set_fn(l, t, c"AddHull", l_add_hull);
-            set_fn(l, t, c"AddHullGroup", l_add_hull_group);
-            set_fn(l, t, c"GroupFaces", l_group_faces);
-            set_fn(l, t, c"HullFaces", l_hull_faces);
-            set_fn(l, t, c"ClearVolumes", l_clear_volumes);
-            set_fn(l, t, c"BeginBatch", l_begin_batch);
-            set_fn(l, t, c"EndBatch", l_end_batch);
-            set_fn(l, t, c"VolumeCount", l_volume_count);
-            set_fn(l, t, c"PointInVolume", l_point_in_volume);
-            set_fn(l, t, c"HasBrushes", l_has_brushes);
-            set_fn(l, t, c"MoveVolume", l_move_volume);
-            set_fn(l, t, c"SetVolumeCurrent", l_set_volume_current);
-            set_fn(l, t, c"SetFlecks", l_set_flecks);
-            set_fn(l, t, c"SetBrushes", l_set_brushes);
-            set_fn(l, t, c"BrushCount", l_brush_count);
-            set_fn(l, t, c"HookStatus", l_hook_status);
-            l.set_global(c"waterlevelercore".as_ptr());
+            set_library(
+                l,
+                &[(c"SetFlecks", l_set_flecks), (c"SetBrushes", l_set_brushes)],
+            );
             l.set_top(base);
             0
         }

@@ -327,6 +327,9 @@ Known game bugs (not caused by this module): crowbar hit splashes and bubble tra
 missing in multiplayer (see Multiplayer effects).
 
 Not verified:
+- The Enhanced specks (now the default) against a side wall, and box traces at a slightly turned volume as a
+  real client predicts them: the client module has the same code, but only servers and the tests ran it.
+- The latest changes on the x86-64 branch in a running game; the tests pass with its files.
 - Moving a parented fluid as a physics shadow, destroying the object of a removed one, and the
   `$ignorez` underwater flag. (The earlier crash fix, which rebuilt the fluid, was confirmed.)
 - A dedicated server with several clients at once.
@@ -514,10 +517,74 @@ Tried or measured, and left alone:
 - The per-volume scratch memory and the copied map arrays in `add_brushes`: 7 µs in all for one box.
 - Attaching hulls: 32 hulls of 32 points in one place take 2.9 s, nearly all of it vphysics making
   about 1000 overlapping convex objects. 8 apart take 63 ms.
-- Not measured: water queries of long bubble trails and shotguns.
 
-The largest cost left is a turning complex hull (0.14 ms for 64 points, in `brush_sides`), then the
-physics shadows of its pieces.
+### Slightly turned volumes
+
+A box trace could stop up to 17 units (random shapes, offline) before a volume that was turned by less than
+half a degree: a face nearly along an axis was taken for the side of the box around the volume, and the
+distance of a bevel was compared with that of another plane, both measured at the world's origin. Far from
+it, or on a wide volume, a tiny turn moves such a distance by many units. Now a face counts as a side of the box
+only if all its corners are on it, and planes are compared where the edge is. To reproduce: a box of
+1000 x 1000 x 100 units turned by 0.03 to 0.6 degrees, and a box swept down to it from above.
+
+| | Before | After |
+|---|---|---|
+| Live, 10080 swept traces at 336 poses: a box stopped too early by at most | 5.3 units | 0.002 |
+| the same: a moved volume and one made there differ by at most | 0.2 units | 0.03 |
+| Offline, 359160 boxes against the separating axis test: wrong by more than 0.15 units | 89 | 0 |
+
+Live is both dev dedicated servers (`gm_flatgrass`), water and slime, up to 14000 units out. Point contents were
+right before too. The sides are the same with and without FMA instructions.
+
+### Turning volumes and the scripts
+
+`2513fc6` against the version after it, as in Moving volumes (Windows dev server; medians of two runs each).
+The fix alone costs nothing that can be measured.
+
+| Per tick, live | Before | After |
+|---|---|---|
+| 8 hulls of 64 points, turning | 1.35 ms | 0.67 ms |
+| the same, moving only | 0.50 ms | 0.46 ms |
+| 32 on 1 parent, turning | 167 µs | 117 µs |
+| 32 on 1 parent, moving only | 103 µs | 105 µs |
+| 1 moving among 256 | 54 µs | 48 µs |
+| 256 `MoveVolume` in a batch | 200 µs | 135 µs |
+| 128 on 1 parent, a tick that wakes props | 3.6 ms (at most 8.6) | 1.1 ms (at most 1.4) |
+| 8 hulls of 64 points, a tick that wakes props | 1.4 ms | 0.8 ms |
+
+| Rust, offline | Before | After |
+|---|---|---|
+| `brush_sides`, 64 points | 107 µs | 28 µs |
+| `brush_sides`, 32 points | 41 µs | 12 µs |
+| `brush_sides`, a box | 2.5 µs | 0.85 µs |
+| Turning a hull of 64 points | 5.2 µs, 126 allocations | 1.6 µs, 2 allocations |
+| Memory per pose of a hull of 64 points | 9.4 KB | 2.8 KB |
+| Making a hull (`from_points`), 64 points / a box | 0.49 ms / 2.2 µs | 0.48 ms / 2.6 µs |
+
+- All poses of a hull share its faces and edges, kept as the numbers of its corners (`Shape`).
+- `brush_sides` asks first whether the whole hull is behind a plane, and whether it has the plane only then.
+  The corner that ruled out the last one is tried first.
+- The volumes of one parent wake the props around them in the same tick: each prop once, not once per volume.
+- A volume that is removed or switched off twice, or does not exist, no longer has the brushes rebuilt.
+- Data that is restored more than once (`duplicator.RegisterEntityClass`) had its current turned again each time,
+  since the saved table itself was changed. It is copied now.
+
+The old and new scripts were run side by side in the server's Lua: the same shapes (4000, within 0.001 units), net
+messages, buoyancy pieces, menu, tool options and previews, and the same 63747 drawing calls, with the
+game's drawing functions recorded. The preview costs 2.6 µs per frame as before, and 34 instead of 39 KB of garbage when
+the shape changes. In all, production source went from 413711 to 399653 characters.
+
+Measured and left alone:
+
+- Physics shadows: 6 to 9 of 150 µs per tick for 32 boxes, 100 of 620 µs for the 488 pieces of 8 hulls.
+- Bubble trails: the engine keeps a shot's trail to some hundred units, so a bullet costs 2.5 µs more in 500 units
+  of water and in 16000.
+- Remembering a corner per direction, and testing eight corners at once in `brush_sides`: 1 to 2% faster, or slower.
+- Not tried: SIMD by hand and a maths crate.
+- Not copying a new volume's empty options: too little to measure, and longer.
+
+The largest cost left is a turning complex hull (0.08 ms for 64 points, a third of it in `brush_sides`), then the
+physics shadows of its pieces. Once, it is making the convex objects of overlapping hulls in vphysics.
 
 There are no older benchmark notes in the repository. The commits before the volumes were engine brushes
 sped up trace hooks that no longer exist; `f03b53a` (signature scans 15 to 25 times faster) still holds.

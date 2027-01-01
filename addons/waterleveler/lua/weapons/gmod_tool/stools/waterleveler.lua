@@ -56,6 +56,11 @@ local function isSolid(material)
 end
 
 local fluidLimits = WLWater.FluidLimits;
+-- The convar of a fluid option (`currentx` is fluid_current_x), without the tool's prefix.
+local function fluidConvar(name)
+    return "fluid_" .. name:gsub("^current", "current_");
+end
+
 -- The numeric convars have limits: the console can't set a value outside them.
 -- (Created here, before the tool registers TOOL.ClientConVar, which would
 -- otherwise create them without limits.)
@@ -64,34 +69,24 @@ if CLIENT then
         pitch = {-180, 180},
         yaw = {-180, 180},
         roll = {-180, 180},
-        size_x = {minSize, maxSize},
-        size_y = {minSize, maxSize},
-        size_z = {minSize, maxSize},
-        offset_x = {-maxSize, maxSize},
-        offset_y = {-maxSize, maxSize},
-        offset_z = {-maxSize, maxSize},
         fluid = {0, 1},
-        fluid_density = fluidLimits.density,
-        fluid_damping = fluidLimits.damping,
-        fluid_friction = fluidLimits.friction,
-        fluid_torque = fluidLimits.torque,
-        fluid_viscosity = fluidLimits.viscosity,
-        fluid_viscosityinput = fluidLimits.viscosityinput,
-        fluid_balldamping = fluidLimits.balldamping,
         fluid_aero = {0, 1},
-        fluid_current_x = fluidLimits.currentx,
-        fluid_current_y = fluidLimits.currenty,
-        fluid_current_z = fluidLimits.currentz,
-        color_r = {0, 255},
-        color_g = {0, 255},
-        color_b = {0, 255},
-        color_a = {0, 255},
         outline = {0, 1},
-        outline_r = {0, 255},
-        outline_g = {0, 255},
-        outline_b = {0, 255},
-        outline_a = {0, 255},
     };
+
+    for _, axis in ipairs({"x", "y", "z"}) do
+        limits["size_" .. axis] = {minSize, maxSize};
+        limits["offset_" .. axis] = {-maxSize, maxSize};
+    end
+
+    for _, channel in ipairs({"r", "g", "b", "a"}) do
+        limits["color_" .. channel] = {0, 255};
+        limits["outline_" .. channel] = {0, 255};
+    end
+
+    for name, limit in pairs(fluidLimits) do
+        limits[fluidConvar(name)] = limit;
+    end
 
     for name, l in pairs(limits) do
         CreateClientConVar("waterleveler_" .. name, defaults[name], true, true, "", l[1], l[2]);
@@ -138,6 +133,22 @@ local function readColor(get, prefix)
     return Color(byte("r"), byte("g"), byte("b"), byte("a"));
 end
 
+-- Where the tool puts a volume: mins, maxs, and its size (without ContactDepth).
+---@param tool Tool
+---@param trace TraceResult
+---@return Vector mins
+---@return Vector maxs
+---@return Vector size
+local function place(tool, trace)
+    local function get(name)
+        return tool:GetClientNumber(name);
+    end
+
+    local size = readSize(get);
+    local mins, maxs = WLWater.Placement(trace, size, readOffset(get, size));
+    return mins, maxs, size;
+end
+
 if CLIENT then
     language.Add("tool.waterleveler.name", "Water Volume");
     language.Add("tool.waterleveler.desc", "Create a water volume that behaves like real water");
@@ -163,16 +174,11 @@ TOOL.Information = {
 
 function TOOL:Reload(trace)
     if not trace.Hit then return false; end
-    if CLIENT then
-        -- Only respond when something is in reach (the server removes it).
-        if not WLWater or not WLWater.AnyInBox then return true; end
-        local size = readSize(function(name) return self:GetClientNumber(name); end);
-        local mins, maxs = WLWater.Placement(trace, size, readOffset(function(name) return self:GetClientNumber(name); end, size));
-        return WLWater.AnyInBox(mins, maxs);
-    end
-
+    local mins, maxs = place(self, trace);
+    -- Only respond when something is in reach (the server removes it).
+    if CLIENT then return WLWater.AnyInBox(mins, maxs); end
     local ply = self:GetOwner();
-    if not WLWater or not WLWater.RemoveInBox then
+    if not WLWater.RemoveInBox then
         ply:ChatPrint("[waterleveler] the water module is not loaded");
         return false;
     end
@@ -181,13 +187,6 @@ function TOOL:Reload(trace)
         ply:ChatPrint("[waterleveler] only superadmins can remove water volumes");
         return false;
     end
-
-    local function get(name)
-        return self:GetClientNumber(name);
-    end
-
-    local size = readSize(get);
-    local mins, maxs = WLWater.Placement(trace, size, readOffset(get, size));
     return WLWater.RemoveInBox(mins, maxs) > 0;
 end
 
@@ -197,7 +196,7 @@ end
 ---@return boolean
 local function create(tool, trace, parent)
     local ply = tool:GetOwner();
-    if not WLWater or not WLWater.Spawn then
+    if not WLWater.Spawn then
         ply:ChatPrint("[waterleveler] the water module is not loaded");
         return false;
     end
@@ -211,57 +210,45 @@ local function create(tool, trace, parent)
         return tool:GetClientNumber(name);
     end
 
-    local size = readSize(get);
-    local mins, maxs = WLWater.Placement(trace, size, readOffset(get, size));
-    local localPoints, _, _, _, _, _, localHulls = readShape(tool:GetClientInfo("shape"), size, get("pitch"), get("yaw"), get("roll"));
+    local mins, maxs, size = place(tool, trace);
+    local points, _, _, _, _, _, hulls = readShape(tool:GetClientInfo("shape"), size, get("pitch"), get("yaw"), get("roll"));
     local material = tool:GetClientInfo("material");
     local solid = isSolid(material);
+    ---@type table<string, any>
+    local fluidOptions = {
+        aerodynamics = get("fluid_aero") ~= 0
+    };
+
+    for name in pairs(fluidLimits) do
+        -- As text: an older client has none of some, which leaves the fluid its default.
+        fluidOptions[name] = tool:GetClientInfo(fluidConvar(name));
+    end
+
     local opts = {
         tool = true,
         parent = parent,
         liquid = tool:GetClientInfo("liquid"), -- the spawn functions normalize it
         fluid = tool:GetClientNumber("fluid", 1) ~= 0,
-        fluidOptions = WLWater.CleanFluid({
-            density = tool:GetClientInfo("fluid_density"), -- "" (the liquid's) from an older client
-            damping = tool:GetClientNumber("fluid_damping", 0.01),
-            friction = tool:GetClientNumber("fluid_friction", 0.05),
-            torque = tool:GetClientNumber("fluid_torque", 0.01),
-            viscosity = tool:GetClientNumber("fluid_viscosity"),
-            viscosityinput = tool:GetClientNumber("fluid_viscosityinput", 0.1),
-            balldamping = tool:GetClientNumber("fluid_balldamping", 0.01),
-            aerodynamics = tool:GetClientNumber("fluid_aero") ~= 0,
-            currentx = tool:GetClientNumber("fluid_current_x"),
-            currenty = tool:GetClientNumber("fluid_current_y"),
-            currentz = tool:GetClientNumber("fluid_current_z"),
-        }),
+        fluidOptions = WLWater.CleanFluid(fluidOptions),
         material = solid and "" or material,
         solid = solid,
         color = readColor(get, "color"),
-        outline = tool:GetClientNumber("outline") ~= 0,
+        outline = get("outline") ~= 0,
         outlineColor = readColor(get, "outline"),
     };
 
     local id, err;
-    if localHulls then
-        -- A group of hulls under one id.
+    if points then
         local centre = (mins + maxs) * 0.5;
-        local hulls = {};
-        for h, list in ipairs(localHulls) do
-            hulls[h] = {};
+        local moved = {};
+        for h, list in ipairs(hulls or {points}) do
+            moved[h] = {};
             for i, p in ipairs(list) do
-                hulls[h][i] = p + centre;
+                moved[h][i] = p + centre;
             end
         end
 
-        id, err = WLWater.SpawnHullGroup(ply, hulls, opts);
-    elseif localPoints then
-        local centre = (mins + maxs) * 0.5;
-        local points = {};
-        for i, p in ipairs(localPoints) do
-            points[i] = p + centre;
-        end
-
-        id, err = WLWater.SpawnHull(ply, points, opts);
+        id, err = WLWater.SpawnHullGroup(ply, moved, opts);
     else
         id, err = WLWater.Spawn(ply, mins, maxs, opts);
     end
@@ -293,9 +280,8 @@ end
 if CLIENT then
     local rowHeight = 20;
     local controlHeight = 22; -- the Liquid and Material rows
-    -- A full row: a label and a dropdown (not the form's label and control pair, which sizes the
-    -- control itself).
-    local function comboRow(text)
+    -- A full row with a label (not the form's label and control pair, which sizes the control itself).
+    local function labelledRow(text)
         local row = vgui.Create("DPanel");
         row:SetPaintBackground(false);
         row:SetTall(controlHeight);
@@ -304,6 +290,11 @@ if CLIENT then
         label:SetDark(true);
         label:Dock(LEFT);
         label:SetWide(100);
+        return row;
+    end
+
+    local function comboRow(text)
+        local row = labelledRow(text);
         local combo = vgui.Create("DComboBox", row);
         combo:Dock(FILL);
         combo:SetSortItems(false);
@@ -399,9 +390,13 @@ if CLIENT then
             return mixer;
         end
 
+        local function largest()
+            return math.max(GetConVar("waterleveler_size_x"):GetFloat(), GetConVar("waterleveler_size_y"):GetFloat(), GetConVar("waterleveler_size_z"):GetFloat());
+        end
+
         local offsets = {};
         local function updateOffsetRange()
-            local max = math.max(GetConVar("waterleveler_size_x"):GetFloat(), GetConVar("waterleveler_size_y"):GetFloat(), GetConVar("waterleveler_size_z"):GetFloat());
+            local max = largest();
             for axis, sl in pairs(offsets) do
                 if IsValid(sl) then
                     sl:SetMin(-max);
@@ -423,7 +418,7 @@ if CLIENT then
         panel:AddItem(shapeRow);
         -- Sets all three axes at once.
         local all = numSlider("All axes", "", minSize, maxSize, 0);
-        all:SetValue(math.max(GetConVar("waterleveler_size_x"):GetFloat(), GetConVar("waterleveler_size_y"):GetFloat(), GetConVar("waterleveler_size_z"):GetFloat()));
+        all:SetValue(largest());
         ---@diagnostic disable-next-line: inject-field
         all.OnValueChanged = function(_, value)
             value = math.Round(value);
@@ -454,23 +449,24 @@ if CLIENT then
             return flag("fluid");
         end
 
-        local function fluidSlider(label, convar, limit, decimals)
-            showWhen(numSlider(label, "waterleveler_fluid_" .. convar, limit[1], limit[2], decimals), buoyant);
+        local function fluidSlider(label, name, decimals)
+            local limit = fluidLimits[name];
+            showWhen(numSlider(label, "waterleveler_" .. fluidConvar(name), limit[1], limit[2], decimals or 3), buoyant);
         end
 
-        fluidSlider("Density (kg/m³)", "density", fluidLimits.density, 1);
+        fluidSlider("Density (kg/m³)", "density", 1);
         showWhen(panel:ControlHelp("Denser water floats props higher. 0 leaves them alone, and less pushes them down."), buoyant);
-        fluidSlider("Damping (drag)", "damping", fluidLimits.damping, 3);
-        fluidSlider("Friction (skin drag)", "friction", fluidLimits.friction, 3);
-        fluidSlider("Torque factor", "torque", fluidLimits.torque, 3);
-        fluidSlider("Viscosity factor", "viscosity", fluidLimits.viscosity, 3);
-        fluidSlider("Viscosity input", "viscosityinput", fluidLimits.viscosityinput, 3);
+        fluidSlider("Damping (drag)", "damping");
+        fluidSlider("Friction (skin drag)", "friction");
+        fluidSlider("Torque factor", "torque");
+        fluidSlider("Viscosity factor", "viscosity");
+        fluidSlider("Viscosity input", "viscosityinput");
         showWhen(panel:ControlHelp("Water that props drag along. An input below 0 needs a viscosity factor at least as large."), buoyant);
-        fluidSlider("Ball spin damping", "balldamping", fluidLimits.balldamping, 3);
+        fluidSlider("Ball spin damping", "balldamping");
         showWhen(panel:CheckBox("Aerodynamic drag", "waterleveler_fluid_aero"), buoyant);
-        fluidSlider("Current (X)", "current_x", fluidLimits.currentx, 0);
-        fluidSlider("Current (Y)", "current_y", fluidLimits.currenty, 0);
-        fluidSlider("Current (Z)", "current_z", fluidLimits.currentz, 0);
+        fluidSlider("Current (X)", "currentx", 0);
+        fluidSlider("Current (Y)", "currenty", 0);
+        fluidSlider("Current (Z)", "currentz", 0);
         local liquidRow, liquid = comboRow("Liquid");
         local isSlime = WLWater.IsSlime(GetConVar("waterleveler_liquid"):GetString());
         liquid:AddChoice("Water", "water", not isSlime);
@@ -478,15 +474,7 @@ if CLIENT then
         bindDropdown(liquid, "waterleveler_liquid", function(value) return WLWater.IsSlime(value) and "slime" or "water"; end);
         panel:AddItem(liquidRow);
         -- Material: a text entry and a button for the window with the materials of every game.
-        -- One full row (not the form's label and control pair, which sizes the control itself).
-        local materialRow = vgui.Create("DPanel");
-        materialRow:SetPaintBackground(false);
-        materialRow:SetTall(controlHeight);
-        local label = vgui.Create("DLabel", materialRow);
-        label:SetText("Material");
-        label:SetDark(true);
-        label:Dock(LEFT);
-        label:SetWide(100);
+        local materialRow = labelledRow("Material");
         -- The text sits inside a padded holder that draws the field's background.
         local holder = vgui.Create("DPanel", materialRow);
         holder:Dock(FILL);
@@ -554,9 +542,8 @@ if CLIENT then
             cvars.AddChangeCallback("waterleveler_" .. name, function() timer.Simple(0, function() if IsValid(debugForm) and debugActive() then debugForm:SetExpanded(true); end end); end, "waterleveler_debug_panel_" .. name);
         end
 
-        for _, slider in ipairs({{"Reflection strength", "waterleveler_envmap_strength", 0, 1, 2}, {"Reflection contrast", "waterleveler_envmap_contrast", 0, 1, 2}}) do
-            local sl = debugForm:NumSlider(slider[1], slider[2], slider[3], slider[4], slider[5]);
-            sl:SetTall(rowHeight);
+        for _, name in ipairs({"strength", "contrast"}) do
+            debugForm:NumSlider("Reflection " .. name, "waterleveler_envmap_" .. name, 0, 1, 2):SetTall(rowHeight);
         end
 
         debugForm:CheckBox("Draw every volume as a solid color", "waterleveler_debug_fill");
@@ -580,11 +567,7 @@ if CLIENT then
                 GetConVar("waterleveler_" .. name):Revert();
             end
 
-            GetConVar("waterleveler_underwater_warp"):Revert();
-            GetConVar("waterleveler_underwater_flecks"):Revert();
-            GetConVar("waterleveler_envmap_strength"):Revert();
-            GetConVar("waterleveler_envmap_contrast"):Revert();
-            for _, name in ipairs(debugOptions) do
+            for _, name in ipairs({"underwater_warp", "underwater_flecks", "envmap_strength", "envmap_contrast", unpack(debugOptions)}) do
                 GetConVar("waterleveler_" .. name):Revert();
             end
 
@@ -633,18 +616,12 @@ if CLIENT then
         return cv;
     end
 
-    local function convar(name, default)
+    -- Runs every frame: a default is read only when the convar is missing.
+    ---@param name string
+    ---@return number
+    local function convar(name)
         local cv = handle(name);
-        return cv and cv:GetFloat() or default;
-    end
-
-    -- Hooks that run every frame: no closures or tables are made in them.
-    local function sizeConvar(name)
-        return convar(name, 128);
-    end
-
-    local function offsetConvar(name)
-        return convar(name, 0);
+        return cv and cv:GetFloat() or tonumber(defaults[name]) or 0;
     end
 
     local previewFill, previewOutline = Color(0, 0, 0), Color(0, 0, 0); -- reused each draw
@@ -680,16 +657,16 @@ if CLIENT then
         ---@type Weapon|{GetMode: fun(self: Weapon): string}
         local wep = ply:GetActiveWeapon();
         if not IsValid(wep) or wep:GetClass() ~= "gmod_tool" or wep:GetMode() ~= "waterleveler" then return; end
-        if not WLWater or toolgunBusy(ply) then return; end
+        if toolgunBusy(ply) then return; end
         local tr = ply:GetEyeTrace();
         if not tr.Hit or holdingProp(ply, tr) then return; end
-        local size = readSize(sizeConvar, previewSize);
-        local mins, maxs = WLWater.Placement(tr, size, readOffset(offsetConvar, size, previewOffset));
+        local size = readSize(convar, previewSize);
+        local mins, maxs = WLWater.Placement(tr, size, readOffset(convar, size, previewOffset));
         -- A shape other than an upright box: its faces (around the origin) and the box around it.
         -- Only the shape, size and angles decide them, so they are worked out again only when one
         -- of those changes; the preview itself follows the aim point every frame.
         local shapeCvar = handle("shape");
-        local shapeName, pitch, yaw, roll = shapeCvar and shapeCvar:GetString() or "box", convar("pitch", 0), convar("yaw", 0), convar("roll", 0);
+        local shapeName, pitch, yaw, roll = shapeCvar and shapeCvar:GetString() or "box", convar("pitch"), convar("yaw"), convar("roll");
         local c = shapeCache;
         if c.shapeName ~= shapeName or c.sx ~= size.x or c.sy ~= size.y or c.sz ~= size.z or c.pitch ~= pitch or c.yaw ~= yaw or c.roll ~= roll then
             c.shapeName, c.sx, c.sy, c.sz, c.pitch, c.yaw, c.roll = shapeName, size.x, size.y, size.z, pitch, yaw, roll;
@@ -708,7 +685,7 @@ if CLIENT then
             local material = materialCvar and materialCvar:GetString() or "";
             if material ~= lastMaterial then lastMaterial, lastSolid = material, isSolid(material); end
             -- Only a solid-color preview uses the fill color.
-            if lastSolid then previewFill.r, previewFill.g, previewFill.b, previewFill.a = convar("color_r", 90), convar("color_g", 190), convar("color_b", 255), convar("color_a", 110); end
+            if lastSolid then previewFill.r, previewFill.g, previewFill.b, previewFill.a = convar("color_r"), convar("color_g"), convar("color_b"), convar("color_a"); end
             local v = previewVolume;
             v.mins, v.maxs, v.origin, v.shapeKey = mins, maxs, origin, shapeKey;
             v.material, v.solid = lastSolid and "" or material, lastSolid;
@@ -718,7 +695,7 @@ if CLIENT then
 
         -- The guide outline uses the outline color picker's color: hidden by whatever is in front of
         -- it, with a fainter copy (a quarter of the opacity) showing through everything.
-        previewOutline.r, previewOutline.g, previewOutline.b, previewOutline.a = convar("outline_r", 90), convar("outline_g", 190), convar("outline_b", 255), convar("outline_a", 255);
+        previewOutline.r, previewOutline.g, previewOutline.b, previewOutline.a = convar("outline_r"), convar("outline_g"), convar("outline_b"), convar("outline_a");
         if WLWater.DrawOutline then WLWater.DrawOutline(mins, maxs, previewOutline, points and faces or nil, hullMins, shapeKey); end
     end);
 end

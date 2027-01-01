@@ -58,13 +58,8 @@ pub(crate) unsafe fn find_gates(
     unsafe {
         let regions = executable_regions(base)?;
         // How far code can be read from `at`, up to `len` bytes.
-        let readable = |at: usize, len: usize| {
-            regions
-                .iter()
-                .map(|&(va, size)| (base as usize + va, base as usize + va + size))
-                .find(|&(start, end)| (start..end).contains(&at))
-                .map_or(0, |(_, end)| len.min(end - at))
-        };
+        let readable =
+            |at: usize, len: usize| code_end(base, &regions, at).map_or(0, |end| len.min(end - at));
         let gates: Vec<BubbleGate> = scan_sig_all(base, SINGLEPLAYER_SIG)?
             .into_iter()
             .filter_map(|at| {
@@ -164,10 +159,7 @@ pub(crate) unsafe fn unsuppressed(send: impl FnOnce()) {
 
 unsafe fn install() -> Result<Effects, &'static str> {
     unsafe {
-        let base = os::module_base(os::SERVER);
-        if base.is_null() {
-            return Err("the server module is not loaded");
-        }
+        let base = hook_state::server_base()?;
         // Find everything before changing anything.
         let (gates, found) = find_gates(base, SHOOTER.as_ptr() as usize)?;
         let fire = find_fire_bullets(base, FIRE_BULLETS_SIG)?;
@@ -239,12 +231,10 @@ pub(crate) unsafe fn remove_effects() {
 #[gmod::lua_function]
 pub(crate) unsafe fn l_set_mp_effects(l: gmod::lua::State) -> i32 {
     unsafe {
-        match set_effects(l.get_boolean(1)) {
-            Ok(()) => {
-                l.push_boolean(true);
-                1
-            }
-            Err(why) => fail(l, why),
-        }
+        or_fail(l, || {
+            set_effects(l.get_boolean(1))?;
+            l.push_boolean(true);
+            Ok(1)
+        })
     }
 }

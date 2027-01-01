@@ -115,6 +115,7 @@ function WLWater.ChunkOfBox(mins, maxs)
     return chunk, InfMap.unlocalize_vector(Vector(), chunk);
 end
 
+local axes = {"x", "y", "z"};
 --- Where a volume of `size` (Vector) goes for the trace `tr`: it rests against the surface the
 --- trace hit (floor, wall or ceiling), then moves by `offset` (a Vector, optional).
 --- Returns mins, maxs, center. Shared by the tool's preview (client) and the spawn (server).
@@ -130,24 +131,39 @@ function WLWater.Placement(tr, size, offset)
     -- decides whether it is "in the water" (and so whether there is a splash). The face that
     -- touches the surface reaches ContactDepth into it instead, like a brush.
     local depth = WLWater.ContactDepth;
-    if n.x > 0.01 then
-        mins.x = mins.x - depth;
-    elseif n.x < -0.01 then
-        maxs.x = maxs.x + depth;
-    end
-
-    if n.y > 0.01 then
-        mins.y = mins.y - depth;
-    elseif n.y < -0.01 then
-        maxs.y = maxs.y + depth;
-    end
-
-    if n.z > 0.01 then
-        mins.z = mins.z - depth;
-    elseif n.z < -0.01 then
-        maxs.z = maxs.z + depth;
+    for _, axis in ipairs(axes) do
+        if n[axis] > 0.01 then
+            mins[axis] = mins[axis] - depth;
+        elseif n[axis] < -0.01 then
+            maxs[axis] = maxs[axis] + depth;
+        end
     end
     return mins, maxs, center;
+end
+
+--- Widens the box mins..maxs, in place, to hold `p`; a new one for the first point. Returns it.
+---@param mins Vector?
+---@param maxs Vector?
+---@param p Vector
+---@return Vector mins
+---@return Vector maxs
+function WLWater.Widen(mins, maxs, p)
+    if not mins or not maxs then return Vector(p), Vector(p); end
+    mins.x, mins.y, mins.z = math.min(mins.x, p.x), math.min(mins.y, p.y), math.min(mins.z, p.z);
+    maxs.x, maxs.y, maxs.z = math.max(maxs.x, p.x), math.max(maxs.y, p.y), math.max(maxs.z, p.z);
+    return mins, maxs;
+end
+
+--- The eight corners of a box: the bits of (index - 1) say where x, y and z are at the maximum.
+---@param mins Vector
+---@param maxs Vector
+---@return Vector[]
+function WLWater.Corners(mins, maxs)
+    local corners = {};
+    for i = 0, 7 do
+        corners[i + 1] = Vector(bit.band(i, 1) == 0 and mins.x or maxs.x, bit.band(i, 2) == 0 and mins.y or maxs.y, bit.band(i, 4) == 0 and mins.z or maxs.z);
+    end
+    return corners;
 end
 
 ---@class Entity
@@ -234,6 +250,10 @@ local lastShape = {
     key = ""
 };
 
+local function rectangle(x1, y1, x2, y2)
+    return {{x1, y1}, {x2, y1}, {x2, y2}, {x1, y2}};
+end
+
 --- A preset shape of `size` (Vector) turned by `pitch`, `yaw` and `roll` degrees (the engine's
 --- Angle: yaw about the vertical axis, pitch about Y, roll about X; applied roll first, then
 --- pitch, then yaw), around the origin: "box"; "triangle" (a triangular prism: before turning,
@@ -256,21 +276,19 @@ function WLWater.ShapeHull(shape, size, pitch, yaw, roll)
     if lastShape.key == key then return lastShape.points, lastShape.faces, lastShape.mins, lastShape.maxs, lastShape.surface, lastShape.hulls; end
     local hx, hy, hz = size.x * 0.5, size.y * 0.5, size.z * 0.5;
     -- Each piece is a polygon (counter-clockwise in its own two axes) extruded along the third:
-    -- the axis, the polygon, the half length of the extrusion and where its middle is.
+    -- the axis, the polygon, and where the extrusion starts and ends.
     local pieces = {};
     if shape == "box" then
-        pieces[1] = {"z", {{-hx, -hy}, {hx, -hy}, {hx, hy}, {-hx, hy}}, hz, Vector()};
+        pieces[1] = {"z", rectangle(-hx, -hy, hx, hy), -hz, hz};
     elseif shape == "triangle" then
-        pieces[1] = {"z", {{-hx, -hy}, {hx, -hy}, {0, hy}}, hz, Vector()};
+        pieces[1] = {"z", {{-hx, -hy}, {hx, -hy}, {0, hy}}, -hz, hz};
     elseif shape == "diamond" then
-        pieces[1] = {"x", {{0, -hz}, {hy, 0}, {0, hz}, {-hy, 0}}, hx, Vector()};
+        pieces[1] = {"x", {{0, -hz}, {hy, 0}, {0, hz}, {-hy, 0}}, -hx, hx};
     elseif shape == "slope" then
-        pieces[1] = {"x", {{-hy, -hz}, {hy, -hz}, {hy, hz}, {-hy, 0}}, hx, Vector()};
+        pieces[1] = {"x", {{-hy, -hz}, {hy, -hz}, {hy, hz}, {-hy, 0}}, -hx, hx};
     elseif groupBoxes[shape] then
-        for _, b in ipairs(groupBoxes[shape]) do
-            local x1, y1, z1, x2, y2, z2 = (b[1] - 0.5) * size.x, (b[2] - 0.5) * size.y, (b[3] - 0.5) * size.z, (b[4] - 0.5) * size.x, (b[5] - 0.5) * size.y, (b[6] - 0.5) * size.z;
-            local w, d = (x2 - x1) * 0.5, (y2 - y1) * 0.5;
-            pieces[#pieces + 1] = {"z", {{-w, -d}, {w, -d}, {w, d}, {-w, d}}, (z2 - z1) * 0.5, Vector((x1 + x2) * 0.5, (y1 + y2) * 0.5, (z1 + z2) * 0.5)};
+        for i, b in ipairs(groupBoxes[shape]) do
+            pieces[i] = {"z", rectangle((b[1] - 0.5) * size.x, (b[2] - 0.5) * size.y, (b[4] - 0.5) * size.x, (b[5] - 0.5) * size.y), (b[3] - 0.5) * size.z, (b[6] - 0.5) * size.z};
         end
     else
         return nil, "unknown shape " .. tostring(shape);
@@ -287,54 +305,31 @@ function WLWater.ShapeHull(shape, size, pitch, yaw, roll)
         return Vector(math.floor(x * 1000 + 0.5) / 1000, math.floor(y * 1000 + 0.5) / 1000, math.floor(z * 1000 + 0.5) / 1000);
     end
 
-    -- A cyclic permutation of the axes keeps a counter-clockwise polygon counter-clockwise.
-    local lift = {
-        z = function(u, v, w) return u, v, w; end,
-        x = function(u, v, w) return w, u, v; end,
-        y = function(u, v, w) return v, w, u; end,
-    };
-
     local points, faces, hulls = {}, {}, {};
-    for _, piece in ipairs(pieces) do
-        local axis, base, half, at = piece[1], piece[2], piece[3], piece[4];
+    local mins, maxs;
+    for h, piece in ipairs(pieces) do
+        local axis, base = piece[1], piece[2];
         local low, high, own = {}, {}, {};
+        -- A cyclic permutation of the axes keeps a counter-clockwise polygon counter-clockwise.
+        local function corner(p, along)
+            local point = axis == "x" and turn(along, p[1], p[2]) or turn(p[1], p[2], along);
+            own[#own + 1], points[#points + 1] = point, point;
+            mins, maxs = WLWater.Widen(mins, maxs, point);
+            return point;
+        end
+
         for i, p in ipairs(base) do
-            local x, y, z = lift[axis](p[1], p[2], -half);
-            low[i] = turn(x + at.x, y + at.y, z + at.z);
-            x, y, z = lift[axis](p[1], p[2], half);
-            high[i] = turn(x + at.x, y + at.y, z + at.z);
-            own[#own + 1] = low[i];
-            own[#own + 1] = high[i];
+            low[i], high[i] = corner(p, piece[3]), corner(p, piece[4]);
         end
 
-        local count = #base;
-        local bottom, top = {}, {};
-        for i = count, 1, -1 do
-            bottom[#bottom + 1] = low[i]; -- seen from outside, the bottom end
-        end
-
-        for i = 1, count do
-            top[i] = high[i];
-        end
-
-        faces[#faces + 1] = bottom;
-        faces[#faces + 1] = top;
-        for i = 1, count do
-            local j = i % count + 1;
+        faces[#faces + 1] = table.Reverse(low); -- seen from outside, the bottom end
+        faces[#faces + 1] = high;
+        for i = 1, #base do
+            local j = i % #base + 1;
             faces[#faces + 1] = {low[i], low[j], high[j], high[i]};
         end
 
-        for _, p in ipairs(own) do
-            points[#points + 1] = p;
-        end
-
-        hulls[#hulls + 1] = own;
-    end
-
-    local mins, maxs = Vector(points[1]), Vector(points[1]);
-    for _, p in ipairs(points) do
-        mins = Vector(math.min(mins.x, p.x), math.min(mins.y, p.y), math.min(mins.z, p.z));
-        maxs = Vector(math.max(maxs.x, p.x), math.max(maxs.y, p.y), math.max(maxs.z, p.z));
+        hulls[h] = own;
     end
 
     -- The surface: the most upward-facing face, the higher one on a tie; a flat plane at the top

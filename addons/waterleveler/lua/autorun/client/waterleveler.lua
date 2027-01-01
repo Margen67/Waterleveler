@@ -102,6 +102,23 @@ wrapMaterialContentType();
 -- Addons that load after this file and register their own "material" type replace it.
 hook.Add("InitPostEntity", "waterleveler_material_menu", wrapMaterialContentType);
 hook.Add("PopulateContent", "waterleveler_material_menu", wrapMaterialContentType);
+--- The faces the client module gives (flat lists of numbers) as lists of Vectors, counter-clockwise
+--- seen from outside.
+---@param flats number[][]
+---@return Vector[][]
+function WLWater.ReadFaces(flats)
+    local faces = {};
+    for i, flat in ipairs(flats) do
+        local corners = {};
+        for k = 1, #flat, 3 do
+            corners[#corners + 1] = Vector(flat[k], flat[k + 1], flat[k + 2]);
+        end
+
+        faces[i] = corners;
+    end
+    return faces;
+end
+
 local groupFacesKey, groupFacesList;
 --- The outer faces of a hull or a group of hulls (a list of lists of Vectors) for the preview: the
 --- client module cuts away the parts inside other hulls. Without the module, or for a hull it refuses,
@@ -128,17 +145,6 @@ function WLWater.GroupFaces(hulls, key, fallback, cutZ)
     end
 
     local result = waterlevelercore.GroupFaces(flats, cutZ);
-    if not result then return fallback; end
-    local faces = {};
-    for i, flat in ipairs(result) do
-        local face = {};
-        for k = 1, #flat, 3 do
-            face[#face + 1] = Vector(flat[k], flat[k + 1], flat[k + 2]);
-        end
-
-        faces[i] = face;
-    end
-
-    groupFacesList = faces;
-    return faces;
+    if result then groupFacesList = WLWater.ReadFaces(result); end
+    return groupFacesList;
 end

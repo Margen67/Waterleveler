@@ -5,6 +5,14 @@ use crate::*;
 
 pub(crate) static WATER_LEVEL_DETOUR: Mutex<Option<detour::RawDetour>> = Mutex::new(None);
 
+/// Where the server module is.
+pub(crate) unsafe fn server_base() -> Result<*const u8, &'static str> {
+    let base = unsafe { os::module_base(os::SERVER) };
+    (!base.is_null())
+        .then_some(base)
+        .ok_or("the server module is not loaded")
+}
+
 /// Detours `CBaseEntity::SetWaterLevel`, the first time an override needs it: until then the
 /// function is left alone. Lua only runs outside it (it calls nothing but the entity's
 /// `NetworkStateChanged`), and on the thread that calls it, so its code is not in use.
@@ -14,10 +22,7 @@ pub(crate) unsafe fn install() -> Result<(), &'static str> {
         if slot.is_some() {
             return Ok(());
         }
-        let base = os::module_base(os::SERVER);
-        if base.is_null() {
-            return Err("the server module is not loaded");
-        }
+        let base = server_base()?;
         EDICT.store(find_edict(base)?, Ordering::Relaxed);
         *slot = Some(install_detour(
             find_set_water_level(base)?,
@@ -43,24 +48,27 @@ pub(crate) fn active() -> bool {
 /// move into the ground.
 pub(crate) unsafe fn install_extras() -> Result<Report, &'static str> {
     unsafe {
-        let base = os::module_base(os::SERVER);
-        if base.is_null() {
-            return Err("the server module is not loaded");
-        }
+        let base = server_base()?;
+        let keep = |slot: &Mutex<_>, hook: Result<_, &str>, name: &str, lost: &str| match hook {
+            Ok(detour) => {
+                *slot.lock_unpoisoned() = Some(detour);
+                Report::success(format!(", {name}"))
+            }
+            Err(why) => Report::warning(format!(" ({lost}: {why})")),
+        };
         // Bubble trails are clipped to the water they go through.
-        let bubble = match water_test()
+        let bubble = water_test()
             .ok_or("the engine's traces were not found")
             .and_then(|_| scan_sig(base, BUBBLE_TRAIL_SIG))
-            .and_then(|t| install_detour(t, hook_bubble_trail as *const (), &BUBBLE_TRAMPOLINE))
-        {
-            Ok(detour) => {
-                *BUBBLE.lock_unpoisoned() = Some(detour);
-                Report::success(", UTIL_BubbleTrail")
-            }
-            Err(why) => Report::warning(format!(" (bubble-trail clipping inactive: {why})")),
-        };
+            .and_then(|t| install_detour(t, hook_bubble_trail as *const (), &BUBBLE_TRAMPOLINE));
+        let bubble = keep(
+            &BUBBLE,
+            bubble,
+            "UTIL_BubbleTrail",
+            "bubble-trail clipping inactive",
+        );
         // Fluids destroyed while props are in them must not crash FluidEndTouch.
-        let end_touch = match find_fluid_end_touch(base).and_then(|(t, flags, event)| {
+        let end_touch = find_fluid_end_touch(base).and_then(|(t, flags, event)| {
             EFLAGS_OFFSET.store(flags, Ordering::SeqCst);
             EVENT_SLOT.store(event, Ordering::SeqCst);
             install_detour(
@@ -68,32 +76,28 @@ pub(crate) unsafe fn install_extras() -> Result<Report, &'static str> {
                 hook_fluid_end_touch as *const (),
                 &FLUID_END_TOUCH_TRAMPOLINE,
             )
-        }) {
-            Ok(detour) => {
-                *FLUID_END_TOUCH.lock_unpoisoned() = Some(detour);
-                Report::success(", FluidEndTouch")
-            }
-            Err(why) => Report::warning(format!(
-                " (removing a volume with props in it may crash: {why})"
-            )),
-        };
+        });
+        let end_touch = keep(
+            &FLUID_END_TOUCH,
+            end_touch,
+            "FluidEndTouch",
+            "removing a volume with props in it may crash",
+        );
         // Fluids that move into displacement ground must not crash FluidStartTouch.
-        let start_touch = match find_fluid_start_touch(base, EFLAGS_OFFSET.load(Ordering::SeqCst))
+        let start_touch = find_fluid_start_touch(base, EFLAGS_OFFSET.load(Ordering::SeqCst))
             .and_then(|t| {
                 install_detour(
                     t,
                     hook_fluid_start_touch as *const (),
                     &FLUID_START_TOUCH_TRAMPOLINE,
                 )
-            }) {
-            Ok(detour) => {
-                *FLUID_START_TOUCH.lock_unpoisoned() = Some(detour);
-                Report::success(", FluidStartTouch")
-            }
-            Err(why) => Report::warning(format!(
-                " (moving a parented volume into the ground may crash: {why})"
-            )),
-        };
+            });
+        let start_touch = keep(
+            &FLUID_START_TOUCH,
+            start_touch,
+            "FluidStartTouch",
+            "moving a parented volume into the ground may crash",
+        );
         Ok(bubble.join(&end_touch).join(&start_touch))
     }
 }

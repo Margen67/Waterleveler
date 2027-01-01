@@ -31,9 +31,7 @@ end
 --- Add a volume from two corner vectors (any order). `liquid` is "water" (default) or
 --- "slime". Returns id | nil, err.
 function lib.AddBox(a, b, liquid)
-    local mins = Vector(math.min(a.x, b.x), math.min(a.y, b.y), math.min(a.z, b.z));
-    local maxs = Vector(math.max(a.x, b.x), math.max(a.y, b.y), math.max(a.z, b.z));
-    return core.AddVolume(mins.x, mins.y, mins.z, maxs.x, maxs.y, maxs.z, liquid);
+    return core.AddVolume(a.x, a.y, a.z, b.x, b.y, b.z, liquid);
 end
 
 --- Create a water volume from a position and a size.
@@ -54,11 +52,23 @@ function lib.CreateVolume(pos, size, anchor, liquid)
     elseif anchor == "bottom" then
         mins = Vector(pos.x - size.x * 0.5, pos.y - size.y * 0.5, pos.z);
     elseif anchor == "mins" then
-        mins = Vector(pos);
+        mins = pos;
     else
         return nil, "CreateVolume anchor must be \"center\", \"bottom\" or \"mins\"";
     end
     return core.AddVolume(mins.x, mins.y, mins.z, mins.x + size.x, mins.y + size.y, mins.z + size.z, liquid);
+end
+
+-- The numbers of the points in one list, or nothing if one is not a Vector.
+local function flatten(points)
+    local flat = {};
+    for _, p in ipairs(points) do
+        if not isvector(p) then return; end
+        flat[#flat + 1] = p.x;
+        flat[#flat + 1] = p.y;
+        flat[#flat + 1] = p.z;
+    end
+    return flat;
 end
 
 --- Add a convex volume from a table of world-space Vectors: the hull of the points (at most 256
@@ -67,13 +77,8 @@ end
 --- Remove it with waterleveler.RemoveVolume(id).
 function lib.CreateHull(points, liquid)
     if type(points) ~= "table" then return nil, "CreateHull needs a table of Vectors"; end
-    local flat = {};
-    for _, p in ipairs(points) do
-        if not isvector(p) then return nil, "CreateHull points must be Vectors"; end
-        flat[#flat + 1] = p.x;
-        flat[#flat + 1] = p.y;
-        flat[#flat + 1] = p.z;
-    end
+    local flat = flatten(points);
+    if not flat then return nil, "CreateHull points must be Vectors"; end
     return core.AddHull(flat, liquid);
 end
 
@@ -86,15 +91,8 @@ function lib.CreateHullGroup(hulls, liquid)
     local flats = {};
     for h, points in ipairs(hulls) do
         if type(points) ~= "table" then return nil, "CreateHullGroup needs a table of tables of Vectors"; end
-        local flat = {};
-        for _, p in ipairs(points) do
-            if not isvector(p) then return nil, "CreateHullGroup points must be Vectors"; end
-            flat[#flat + 1] = p.x;
-            flat[#flat + 1] = p.y;
-            flat[#flat + 1] = p.z;
-        end
-
-        flats[h] = flat;
+        flats[h] = flatten(points);
+        if not flats[h] then return nil, "CreateHullGroup points must be Vectors"; end
     end
     return core.AddHullGroup(flats, liquid);
 end

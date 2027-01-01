@@ -21,10 +21,13 @@ local byId = {};
 local parented = {}; -- by id, those that follow an entity
 local destroyBuilt; -- defined with the drawing code below
 local modeReset, modeAdd, modeRemove = 0, 1, 2;
+local function readVector()
+    return Vector(net.ReadFloat(), net.ReadFloat(), net.ReadFloat());
+end
+
 local function readBox()
     local id = net.ReadUInt(32);
-    local mins = Vector(net.ReadFloat(), net.ReadFloat(), net.ReadFloat());
-    local maxs = Vector(net.ReadFloat(), net.ReadFloat(), net.ReadFloat());
+    local mins, maxs = readVector(), readVector();
     local b = {
         id = id,
         mins = mins,
@@ -39,8 +42,7 @@ local function readBox()
 
     if net.ReadBool() then
         b.parent = net.ReadUInt(16);
-        local pos = Vector(net.ReadFloat(), net.ReadFloat(), net.ReadFloat());
-        WLWater.Attach(b, pos, Angle(net.ReadFloat(), net.ReadFloat(), net.ReadFloat()));
+        WLWater.Attach(b, readVector(), Angle(net.ReadFloat(), net.ReadFloat(), net.ReadFloat()));
     end
 
     -- The chunk the volume is in (the Infinite Map addon; zero elsewhere).
@@ -85,17 +87,8 @@ local function makeHull(b)
     b.moduleId = id;
     b.grouped = #b.flats > 1;
     b.surface = {nx, ny, nz, d};
-    -- Each face as a list of Vectors, counter-clockwise seen from outside.
-    b.faces = {};
     -- The bottom starts ContactDepth up, like a box's (the module cuts the hull there).
-    for i, flat in ipairs(waterlevelercore.HullFaces(id, b.mins.z + WLWater.ContactDepth)) do
-        local corners = {};
-        for k = 1, #flat, 3 do
-            corners[#corners + 1] = Vector(flat[k], flat[k + 1], flat[k + 2]);
-        end
-
-        b.faces[i] = corners;
-    end
+    b.faces = WLWater.ReadFaces(waterlevelercore.HullFaces(id, b.mins.z + WLWater.ContactDepth));
 end
 
 --- Is there a volume whose box touches this one? What the tool's Reload asks, so that it only
@@ -414,6 +407,29 @@ local function wrapGeneric(m)
     };
 end
 
+-- Steps a texture's frames: the material's own animation does not come along.
+local function animated(var, rate)
+    return {
+        animatedtexturevar = var,
+        animatedtextureframenumvar = "$bumpframe",
+        animatedtextureframerate = rate
+    };
+end
+
+-- `m` as a Refract material with `params`, unless it has its own.
+local function wrapRefract(kind, m, params)
+    unlitCount = unlitCount + 1;
+    params["$bluramount"] = params["$bluramount"] or 0;
+    params["$scale"] = "[1 1]";
+    params["$nocull"] = 0;
+    return {
+        mat = CreateMaterial("wl_" .. kind .. "_" .. unlitCount, "Refract", inherit(m, params)),
+        color = color_white,
+        vcol = false,
+        refract = true
+    };
+end
+
 local function mat(name)
     local entry = cache[name];
     if entry == nil then
@@ -441,25 +457,16 @@ local function mat(name)
                 -- world's own water surfaces; on a mesh the animated normal map
                 -- (dev/water_normal, advanced by $bumpframe) never shows. A Refract
                 -- material with the same normal map and the same animation does.
-                unlitCount = unlitCount + 1;
                 local params = {
                     ["$normalmap"] = nm,
                     ["$bumpframe"] = 0,
                     ["$refractamount"] = 0.1,
-                    ["$bluramount"] = 0,
-                    ["$scale"] = "[1 1]",
-                    ["$nocull"] = 0,
                     ["$refracttint"] = "{190 215 255}",
                 };
 
-                local dm = m:GetString("$bumpmap");
-                if dm and dm ~= "" then params["$dudvmap"] = dm; end
+                if bump and bump ~= "" then params["$dudvmap"] = bump; end
                 params.Proxies = {
-                    AnimatedTexture = {
-                        animatedtexturevar = "$normalmap",
-                        animatedtextureframenumvar = "$bumpframe",
-                        animatedtextureframerate = 30
-                    },
+                    AnimatedTexture = animated("$normalmap", 30),
                     -- water_13 and the other Water materials scroll their bump map.
                     TextureScroll = {
                         texturescrollvar = "$bumptransform",
@@ -468,23 +475,15 @@ local function mat(name)
                     },
                 };
 
-                entry = {
-                    mat = CreateMaterial("wl_water_" .. unlitCount, "Refract", inherit(m, params)),
-                    color = color_white,
-                    vcol = false,
-                    refract = true
-                };
+                entry = wrapRefract("water", m, params);
             elseif shader == "refract" and m:GetInt("$model") == 1 and nm and nm ~= "" then
                 -- Refract materials flagged "$model 1" (models/shadertest/shader3, ...)
                 -- are built for model vertex data and an env_cubemap; on a plain
                 -- mesh they come out pink with holes. Same refraction, minus those.
-                unlitCount = unlitCount + 1;
                 local params = {
                     ["$normalmap"] = nm,
                     ["$refractamount"] = m:GetFloat("$refractamount"),
                     ["$bluramount"] = m:GetInt("$bluramount"),
-                    ["$scale"] = "[1 1]",
-                    ["$nocull"] = 0,
                     Proxies = {
                         TextureScroll = {
                             texturescrollvar = "$bumptransform",
@@ -497,39 +496,21 @@ local function mat(name)
                 if dudv and dudv ~= "" then params["$dudvmap"] = dudv; end
                 local tint = m:GetVector("$refracttint");
                 if tint then params["$refracttint"] = ("{%d %d %d}"):format(tint.x * 255, tint.y * 255, tint.z * 255); end
-                entry = {
-                    mat = CreateMaterial("wl_refract_" .. unlitCount, "Refract", inherit(m, params)),
-                    color = color_white,
-                    vcol = false,
-                    refract = true
-                };
+                entry = wrapRefract("refract", m, params);
             elseif shader == "lightmappedgeneric" and bump and bump ~= "" and (m:GetString("$basetexture") or "") ~= "" then
                 entry = wrapLightmappedWater(m, m:GetString("$basetexture"), bump);
             elseif not passthrough[shader] and bump and bump ~= "" then
                 -- World water such as nature/water_movingplane: its look is the animated
                 -- bump map (dev/water_normal), which only a refracting shader can show.
-                unlitCount = unlitCount + 1;
-                entry = {
-                    mat = CreateMaterial("wl_bump_" .. unlitCount, "Refract", inherit(m, {
-                        ["$normalmap"] = bump,
-                        ["$bumpframe"] = 0,
-                        ["$refractamount"] = 0.1,
-                        ["$bluramount"] = 0,
-                        ["$scale"] = "[1 1]",
-                        ["$nocull"] = 0,
-                        ["$refracttint"] = "{190 215 255}",
-                        Proxies = {
-                            AnimatedTexture = {
-                                animatedtexturevar = "$normalmap",
-                                animatedtextureframenumvar = "$bumpframe",
-                                animatedtextureframerate = 21
-                            }
-                        },
-                    })),
-                    color = color_white,
-                    vcol = false,
-                    refract = true
-                };
+                entry = wrapRefract("bump", m, {
+                    ["$normalmap"] = bump,
+                    ["$bumpframe"] = 0,
+                    ["$refractamount"] = 0.1,
+                    ["$refracttint"] = "{190 215 255}",
+                    Proxies = {
+                        AnimatedTexture = animated("$normalmap", 21)
+                    },
+                });
             elseif passthrough[shader] then
                 -- UnlitGeneric (png/jpg) takes its alpha from the vertex colour.
                 entry = {
@@ -633,8 +614,10 @@ end
 -- A box face is a quad, plus a second one facing the other way when the volume is seen from
 -- inside as well (`twoSided`).
 local function emitBoxFace(f, r, g, b, a, twoSided)
-    local u, v = f.uLen / tile, f.vLen / tile;
-    local s, t = (f.b - f.a):GetNormalized(), (f.d - f.a):GetNormalized();
+    local s, t = f.b - f.a, f.d - f.a;
+    local u, v = s:Length() / tile, t:Length() / tile;
+    s:Normalize();
+    t:Normalize();
     emitQuad(f.a, f.b, f.c, f.d, u, v, s, t, r, g, b, a, f.outward);
     if twoSided then emitQuad(f.a, f.b, f.c, f.d, u, v, s, t, r, g, b, a, f.outward * -1); end
 end
@@ -705,82 +688,24 @@ local function resetFaceState()
     render.SetBlend(1);
 end
 
--- The six faces of the box from mn to mx; the surface (top) is last so it blends over the rest.
-local function shell(mn, mx)
-    local dx, dy, dz = mx.x - mn.x, mx.y - mn.y, mx.z - mn.z;
-    local p000, p100 = Vector(mn.x, mn.y, mn.z), Vector(mx.x, mn.y, mn.z);
-    local p110, p010 = Vector(mx.x, mx.y, mn.z), Vector(mn.x, mx.y, mn.z);
-    local p001, p101 = Vector(mn.x, mn.y, mx.z), Vector(mx.x, mn.y, mx.z);
-    local p111, p011 = Vector(mx.x, mx.y, mx.z), Vector(mn.x, mx.y, mx.z);
-    local surface = {
-        a = p001,
-        b = p101,
-        c = p111,
-        d = p011,
-        uLen = dx,
-        vLen = dy,
-        outward = Vector(0, 0, 1)
-    };
-    -- Sides and bottom first, surface last, so the surface blends over them.
-    return {
-        -- bottom
-        {
-            a = p000,
-            b = p100,
-            c = p110,
-            d = p010,
-            uLen = dx,
-            vLen = dy,
-            outward = Vector(0, 0, -1)
-        },
-        -- -Y side
-        {
-            a = p000,
-            b = p100,
-            c = p101,
-            d = p001,
-            uLen = dx,
-            vLen = dz,
-            outward = Vector(0, -1, 0)
-        },
-        -- +Y side
-        {
-            a = p010,
-            b = p110,
-            c = p111,
-            d = p011,
-            uLen = dx,
-            vLen = dz,
-            outward = Vector(0, 1, 0)
-        },
-        -- -X side
-        {
-            a = p000,
-            b = p010,
-            c = p011,
-            d = p001,
-            uLen = dy,
-            vLen = dz,
-            outward = Vector(-1, 0, 0)
-        },
-        -- +X side
-        {
-            a = p100,
-            b = p110,
-            c = p111,
-            d = p101,
-            uLen = dy,
-            vLen = dz,
-            outward = Vector(1, 0, 0)
-        },
-        surface,
-    };
-end
-
+-- The faces of a box: which of its corners (WLWater.Corners) they have, and where they face. Sides and
+-- bottom first, the surface last, so the surface blends over them.
+local boxSides = {{1, 2, 4, 3, Vector(0, 0, -1)}, {1, 2, 6, 5, Vector(0, -1, 0)}, {3, 4, 8, 7, Vector(0, 1, 0)}, {1, 3, 7, 5, Vector(-1, 0, 0)}, {2, 4, 8, 6, Vector(1, 0, 0)}, {5, 6, 8, 7, Vector(0, 0, 1)}};
 local function boxFaces(bx)
     -- The collision box, except that its bottom starts ContactDepth up (the box reaches that
     -- far into the floor it rests on).
-    return shell(Vector(bx.mins.x, bx.mins.y, bx.mins.z + WLWater.ContactDepth), bx.maxs);
+    local p = WLWater.Corners(bx.mins + Vector(0, 0, WLWater.ContactDepth), bx.maxs);
+    local faces = {};
+    for i, side in ipairs(boxSides) do
+        faces[i] = {
+            a = p[side[1]],
+            b = p[side[2]],
+            c = p[side[3]],
+            d = p[side[4]],
+            outward = side[5]
+        };
+    end
+    return faces;
 end
 
 -- The faces of a hull volume like boxFaces: sides first, the surface (the face the engine treats
@@ -911,11 +836,17 @@ local outlineMatrix = Matrix();
 local function buildOutlineMesh(dx, dy, dz, r, g, b, a)
     local m = Mesh(solidMaterial);
     mesh.Begin(m, MATERIAL_LINES, 12);
-    for _, e in ipairs({{0, 0, 0, 1, 0, 0}, {0, 1, 0, 1, 1, 0}, {0, 0, 1, 1, 0, 1}, {0, 1, 1, 1, 1, 1}, {0, 0, 0, 0, 1, 0}, {1, 0, 0, 1, 1, 0}, {0, 0, 1, 0, 1, 1}, {1, 0, 1, 1, 1, 1}, {0, 0, 0, 0, 0, 1}, {1, 0, 0, 1, 0, 1}, {0, 1, 0, 0, 1, 1}, {1, 1, 0, 1, 1, 1},}) do
-        for k = 0, 1 do
-            mesh.Position(Vector(e[1 + k * 3] * dx, e[2 + k * 3] * dy, e[3 + k * 3] * dz));
-            mesh.Color(r, g, b, a);
-            mesh.AdvanceVertex();
+    local corners = WLWater.Corners(vector_origin, Vector(dx, dy, dz));
+    -- Four edges along each axis, from the corners that are at its minimum.
+    for _, axis in ipairs({1, 2, 4}) do
+        for i = 0, 7 do
+            if bit.band(i, axis) == 0 then
+                for _, corner in ipairs({i + 1, i + axis + 1}) do
+                    mesh.Position(corners[corner]);
+                    mesh.Color(r, g, b, a);
+                    mesh.AdvanceVertex();
+                end
+            end
         end
     end
 
@@ -1510,11 +1441,7 @@ local function warpFor(name)
             ["$refractamount"] = warp.amount,
             ["$bluramount"] = 0,
             Proxies = {
-                AnimatedTexture = {
-                    animatedtexturevar = "$normalmap",
-                    animatedtextureframenumvar = "$bumpframe",
-                    animatedtextureframerate = 21
-                }
+                AnimatedTexture = animated("$normalmap", 21)
             },
         });
 

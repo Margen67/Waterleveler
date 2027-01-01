@@ -147,13 +147,7 @@ pub(crate) unsafe fn install_currents(
             return Ok(());
         }
         let regions = executable_regions(base)?;
-        let end_of = |f: usize| {
-            regions
-                .iter()
-                .map(|&(va, size)| (base as usize + va, base as usize + va + size))
-                .find(|&(start, end)| (start..end).contains(&f))
-                .map(|(_, end)| end)
-        };
+        let end_of = |f: usize| code_end(base, &regions, f);
         let vtable = movement.cast::<*mut usize>().read();
         let functions: Vec<usize> = (0..MAX_VTABLE)
             .map(|i| vtable.add(i).read())

@@ -26,7 +26,7 @@ fn separation(h: &Hull, at: [f32; 3], ext: [f32; 3]) -> f32 {
     let axes = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
     let mut tests: Vec<[f32; 3]> = axes.to_vec();
     tests.extend(h.planes.iter().map(|p| [p[0], p[1], p[2]]));
-    for face in &h.faces {
+    for face in h.faces() {
         for (a, b) in face.iter().zip(face.iter().cycle().skip(1)) {
             let e = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
             for x in axes {
@@ -45,9 +45,8 @@ fn separation(h: &Hull, at: [f32; 3], ext: [f32; 3]) -> f32 {
     let mut best = f32::NEG_INFINITY;
     for n in tests {
         let (lo, hi) = h
-            .faces
+            .corners
             .iter()
-            .flatten()
             .map(|c| dot(n, *c))
             .fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), d| {
                 (lo.min(d), hi.max(d))
@@ -126,9 +125,9 @@ fn a_box_has_the_sides_of_its_hull() {
         ([-5.5; 3], [-1.0, 0.0, 2.25]),
     ] {
         let hull = Hull::from_box(lo, hi).unwrap();
-        assert_eq!(box_sides(lo, hi).unwrap()[..], brush_sides(&hull));
+        assert_eq!(box_sides(lo, hi, false)[..], brush_sides(&hull));
     }
-    assert!(box_sides([0.0; 3], [8.0, 0.0, 8.0]).is_none());
+    assert!(water(1, [0.0; 3], [8.0, 0.0, 8.0]).sides().is_none());
 }
 
 /// The sides at `m`, as a volume that moved there has them and made there at once, against the
@@ -150,7 +149,7 @@ fn check_pose(volume: &Volume, made: &Hull, m: &[f32; 12], seed: &mut u64) {
         // Every side touches the hull: its distance goes with its normal.
         for side in sides {
             let [x, y, z, dist] = side.plane;
-            let corners = there.faces.iter().flatten();
+            let corners = there.corners.iter();
             let reach = corners.map(|c| dot([x, y, z], *c)).fold(f32::MIN, f32::max);
             assert!((reach - dist).abs() < 0.12, "{side:?} {reach} at {m:?}");
         }

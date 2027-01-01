@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Margen67
 
 use crate::shared::brush::{box_sides, BrushSide};
-use crate::{Hull, LockExt};
+use crate::{has_volume, Hull, LockExt};
 use std::borrow::Cow;
 use std::ffi::c_int;
 use std::sync::{Arc, Mutex};
@@ -23,7 +23,7 @@ bitflags::bitflags! {
 
 pub(crate) const MAX_VOLUMES: usize = 256;
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Volume {
     pub(crate) id: u32,
     /// The box around the volume (the whole volume when `hull` is `None`).
@@ -67,7 +67,10 @@ impl Volume {
     /// The sides of the volume's collision brush; `None` for a box without a volume.
     pub(crate) fn sides(&self) -> Option<Cow<'_, [BrushSide]>> {
         self.hull.as_deref().map_or_else(
-            || box_sides(self.min, self.max).map(|sides| Cow::Owned(sides.into())),
+            || {
+                has_volume(self.min, self.max)
+                    .then(|| Cow::Owned(box_sides(self.min, self.max, false).into()))
+            },
             |hull| Some(Cow::Borrowed(hull.sides())),
         )
     }
@@ -126,10 +129,6 @@ impl VolumeList {
         }
     }
 
-    pub(crate) fn push(&mut self, volume: Volume) {
-        self.list.push(volume);
-    }
-
     pub(crate) fn extend(&mut self, volumes: impl IntoIterator<Item = Volume>) {
         self.list.extend(volumes);
     }
@@ -139,9 +138,12 @@ impl VolumeList {
         self.dormant.clear();
     }
 
-    pub(crate) fn retain(&mut self, mut keep: impl FnMut(&Volume) -> bool) {
-        self.list.retain(&mut keep);
-        self.dormant.retain(keep);
+    /// Removes every volume with the id. Returns whether there were any.
+    pub(crate) fn remove(&mut self, id: u32) -> bool {
+        let before = self.list.len() + self.dormant.len();
+        self.list.retain(|v| v.id != id);
+        self.dormant.retain(|v| v.id != id);
+        self.list.len() + self.dormant.len() != before
     }
 
     /// Every volume with the id, active or not.
@@ -244,6 +246,20 @@ impl VolumesGuard {
         let known = self.guard.move_to(id, m);
         self.guard.stale |= known;
         known
+    }
+
+    /// `VolumeList::remove`. Without such a volume nothing is rebuilt.
+    pub(crate) fn remove(&mut self, id: u32) -> bool {
+        let known = self.guard.remove(id);
+        self.changed |= known;
+        known
+    }
+
+    /// `VolumeList::set_active`. Nothing is rebuilt for a volume that already was so.
+    pub(crate) fn set_active(&mut self, id: u32, active: bool) -> bool {
+        let moved = self.guard.set_active(id, active);
+        self.changed |= moved;
+        moved
     }
 
     /// Sets the current of the volumes with this id, which the brushes do not depend on. Returns

@@ -3,7 +3,9 @@
 
 use crate::shared::engine_brushes;
 use crate::*;
-use gmod::lua::{State, LUA_TNIL, LUA_TNONE, LUA_TNUMBER, LUA_TSTRING, LUA_TTABLE, LUA_TUSERDATA};
+use gmod::lua::{
+    LuaFunction, State, LUA_TNIL, LUA_TNONE, LUA_TNUMBER, LUA_TSTRING, LUA_TTABLE, LUA_TUSERDATA,
+};
 use std::borrow::Cow;
 use std::ffi::CStr;
 use std::sync::{Arc, Mutex};
@@ -17,6 +19,14 @@ pub(crate) unsafe fn fail(l: State, msg: &str) -> i32 {
         l.push_string(msg);
         2
     }
+}
+
+/// The results of `body`, or of `fail` with its error.
+pub(crate) unsafe fn or_fail(
+    l: State,
+    body: impl FnOnce() -> Result<i32, Cow<'static, str>>,
+) -> i32 {
+    body().unwrap_or_else(|why| unsafe { fail(l, &why) })
 }
 
 #[cfg(feature = "server")]
@@ -147,67 +157,50 @@ pub(crate) unsafe fn parse_liquid(l: State, idx: i32) -> Result<Contents, &'stat
 #[gmod::lua_function]
 pub(crate) unsafe fn l_add_volume(l: State) -> i32 {
     unsafe {
-        let mut v = [0f64; 6];
-        for (i, slot) in v.iter_mut().enumerate() {
-            let idx = i as i32 + 1;
-            if l.lua_type(idx) != LUA_TNUMBER {
-                return fail(l, "AddVolume needs 6 numbers: x1, y1, z1, x2, y2, z2");
+        or_fail(l, || {
+            let mut v = [0f64; 6];
+            for (idx, slot) in (1..).zip(&mut v) {
+                if l.lua_type(idx) != LUA_TNUMBER {
+                    return Err("AddVolume needs 6 numbers: x1, y1, z1, x2, y2, z2".into());
+                }
+                *slot = l.to_number(idx);
+                if !slot.is_finite() {
+                    return Err("AddVolume coordinates must be finite".into());
+                }
             }
-            *slot = l.to_number(idx);
-            if !slot.is_finite() {
-                return fail(l, "AddVolume coordinates must be finite");
-            }
-        }
-        let contents = match parse_liquid(l, 7) {
-            Ok(c) => c,
-            Err(msg) => return fail(l, msg),
-        };
-        let min = [
-            v[0].min(v[3]) as f32,
-            v[1].min(v[4]) as f32,
-            v[2].min(v[5]) as f32,
-        ];
-        let max = [
-            v[0].max(v[3]) as f32,
-            v[1].max(v[4]) as f32,
-            v[2].max(v[5]) as f32,
-        ];
-        insert_volume(min, max, contents, None).map_or_else(
-            || fail(l, TOO_MANY),
-            |id| {
-                l.push_number(f64::from(id));
-                1
-            },
-        )
+            let contents = parse_liquid(l, 7)?;
+            let min = [0, 1, 2].map(|k| v[k].min(v[k + 3]) as f32);
+            let max = [0, 1, 2].map(|k| v[k].max(v[k + 3]) as f32);
+            l.push_number(f64::from(insert([(None, min, max)], contents)?));
+            Ok(1)
+        })
     }
 }
 
-const TOO_MANY: &str = "too many volumes (limit 256)";
-
-/// Adds a volume and returns its id, `None` when the list is full.
-fn insert_volume(
-    min: [f32; 3],
-    max: [f32; 3],
+/// Adds the shapes (each with the box around it) as one volume and returns its id.
+fn insert(
+    shapes: impl IntoIterator<
+        Item = (Option<Arc<Hull>>, [f32; 3], [f32; 3]),
+        IntoIter: ExactSizeIterator,
+    >,
     contents: Contents,
-    hull: Option<Arc<Hull>>,
-) -> Option<u32> {
+) -> Result<u32, &'static str> {
+    let shapes = shapes.into_iter();
     let mut vols = volumes();
-    let id = (vols.len() + vols.dormant.len() < MAX_VOLUMES).then(|| {
-        let id = NEXT_VOLUME_ID.fetch_add(1, Ordering::Relaxed) + 1;
-        vols.push(Volume {
-            id,
-            min,
-            max,
-            contents,
-            hull,
-            rest: None,
-            current: [0.0; 3],
-            flow: [0.0; 3],
-        });
-        id
-    });
+    if vols.len() + vols.dormant.len() + shapes.len() > MAX_VOLUMES {
+        return Err("too many volumes (limit 256)");
+    }
+    let id = NEXT_VOLUME_ID.fetch_add(1, Ordering::Relaxed) + 1;
+    vols.extend(shapes.map(|(hull, min, max)| Volume {
+        id,
+        min,
+        max,
+        contents,
+        hull,
+        ..Volume::default()
+    }));
     drop(vols);
-    id
+    Ok(id)
 }
 
 /// Reads the flat table of numbers at `idx` (x1, y1, z1, x2, ...) as points.
@@ -249,34 +242,39 @@ unsafe fn read_points(l: State, idx: i32, what: &str) -> Result<Vec<[f32; 3]>, S
 #[gmod::lua_function]
 pub(crate) unsafe fn l_add_hull(l: State) -> i32 {
     unsafe {
-        let points = match read_points(l, 1, "AddHull") {
-            Ok(points) => points,
-            Err(msg) => return fail(l, &msg),
-        };
-        let contents = match parse_liquid(l, 2) {
-            Ok(c) => c,
-            Err(msg) => return fail(l, msg),
-        };
-        let (hull, min, max) = match Hull::from_points(&points) {
-            Ok(built) => built,
-            Err(msg) => return fail(l, msg),
-        };
-        let surface = hull.surface;
-        insert_volume(min, max, contents, Some(Arc::new(hull))).map_or_else(
-            || fail(l, TOO_MANY),
-            |id| {
-                l.push_number(f64::from(id));
-                for c in surface {
-                    l.push_number(f64::from(c));
-                }
-                5
-            },
-        )
+        or_fail(l, || {
+            let points = read_points(l, 1, "AddHull")?;
+            let contents = parse_liquid(l, 2)?;
+            add_hulls(l, vec![Hull::from_points(&points)?], contents)
+        })
     }
 }
 
+/// A hull and the box around it.
+type Built = (Hull, [f32; 3], [f32; 3]);
+
+/// Adds the hulls as one volume, and pushes its id and surface plane.
+unsafe fn add_hulls(
+    l: State,
+    hulls: Vec<Built>,
+    contents: Contents,
+) -> Result<i32, Cow<'static, str>> {
+    let surface = Hull::group_surface(hulls.iter().map(|(h, ..)| h)).unwrap_or(hulls[0].0.surface);
+    let hulls = hulls
+        .into_iter()
+        .map(|(h, min, max)| (Some(Arc::new(h)), min, max));
+    let id = insert(hulls, contents)?;
+    unsafe {
+        l.push_number(f64::from(id));
+        for c in surface {
+            l.push_number(f64::from(c));
+        }
+    }
+    Ok(5)
+}
+
 /// A group has at most this many hulls.
-const MAX_GROUP_HULLS: usize = 32;
+const MAX_GROUP_HULLS: i32 = 32;
 
 /// waterleveler.AddHullGroup({points, points, ...} [, liquid]) -> id, nx, ny, nz, dist | nil, err
 /// Adds one volume made of several convex hulls (each a flat table of numbers, as for `AddHull`):
@@ -286,61 +284,47 @@ const MAX_GROUP_HULLS: usize = 32;
 #[gmod::lua_function]
 pub(crate) unsafe fn l_add_hull_group(l: State) -> i32 {
     unsafe {
-        if l.lua_type(1) != LUA_TTABLE {
-            return fail(l, "AddHullGroup needs a table of tables of numbers");
-        }
-        let count = l.len(1).max(0) as usize;
-        if count == 0 || count > MAX_GROUP_HULLS {
-            return fail(l, "a group has 1 to 32 hulls");
-        }
-        let contents = match parse_liquid(l, 2) {
-            Ok(c) => c,
-            Err(msg) => return fail(l, msg),
-        };
-        let mut built = Vec::with_capacity(count);
-        for i in 0..count {
-            l.raw_geti(1, i as i32 + 1);
-            let points = read_points(l, -1, "AddHullGroup");
-            l.set_top(-2);
-            let points = match points {
-                Ok(points) => points,
-                Err(msg) => return fail(l, &msg),
-            };
-            match Hull::from_points(&points) {
-                Ok(hull) => built.push(hull),
-                Err(msg) => return fail(l, &format!("hull {}: {msg}", i + 1)),
-            }
-        }
-        let surface =
-            Hull::group_surface(built.iter().map(|(h, _, _)| h)).unwrap_or(built[0].0.surface);
-        let id = {
-            let mut vols = volumes();
-            let id = (vols.len() + vols.dormant.len() + built.len() <= MAX_VOLUMES).then(|| {
-                let id = NEXT_VOLUME_ID.fetch_add(1, Ordering::Relaxed) + 1;
-                vols.extend(built.into_iter().map(|(hull, min, max)| Volume {
-                    id,
-                    min,
-                    max,
-                    contents,
-                    hull: Some(Arc::new(hull)),
-                    rest: None,
-                    current: [0.0; 3],
-                    flow: [0.0; 3],
-                }));
-                id
-            });
-            drop(vols);
-            id
-        };
-        let Some(id) = id else {
-            return fail(l, TOO_MANY);
-        };
-        l.push_number(f64::from(id));
-        for c in surface {
-            l.push_number(f64::from(c));
-        }
-        5
+        or_fail(l, || {
+            let count = group_size(l, "AddHullGroup")?;
+            let contents = parse_liquid(l, 2)?;
+            let hulls = read_group(l, count, "AddHullGroup", |i| format!("hull {i}: "))?;
+            add_hulls(l, hulls, contents)
+        })
     }
+}
+
+/// How many hulls the group at stack index 1 has.
+unsafe fn group_size(l: State, what: &str) -> Result<i32, String> {
+    unsafe {
+        if l.lua_type(1) != LUA_TTABLE {
+            return Err(format!("{what} needs a table of tables of numbers"));
+        }
+        let count = l.len(1);
+        if !(1..=MAX_GROUP_HULLS).contains(&count) {
+            return Err("a group has 1 to 32 hulls".into());
+        }
+        Ok(count)
+    }
+}
+
+/// Reads the `count` hulls of the group at stack index 1. What is wrong with a hull starts with its
+/// `name`.
+unsafe fn read_group(
+    l: State,
+    count: i32,
+    what: &str,
+    name: impl Fn(i32) -> String,
+) -> Result<Vec<Built>, String> {
+    let hull = |i| {
+        let points = unsafe {
+            l.raw_geti(1, i);
+            let points = read_points(l, -1, what);
+            l.set_top(-2);
+            points?
+        };
+        Hull::from_points(&points).map_err(|why| name(i) + why)
+    };
+    (1..=count).map(hull).collect()
 }
 
 /// waterleveler.GroupFaces({points, points, ...} [, cutZ]) -> { {x1, y1, z1, x2, ...}, ... } | nil, err
@@ -349,30 +333,12 @@ pub(crate) unsafe fn l_add_hull_group(l: State) -> i32 {
 #[gmod::lua_function]
 pub(crate) unsafe fn l_group_faces(l: State) -> i32 {
     unsafe {
-        if l.lua_type(1) != LUA_TTABLE {
-            return fail(l, "GroupFaces needs a table of tables of numbers");
-        }
-        let count = l.len(1).max(0) as usize;
-        if count == 0 || count > MAX_GROUP_HULLS {
-            return fail(l, "a group has 1 to 32 hulls");
-        }
-        let mut built = Vec::with_capacity(count);
-        for i in 0..count {
-            l.raw_geti(1, i as i32 + 1);
-            let points = read_points(l, -1, "GroupFaces");
-            l.set_top(-2);
-            let points = match points {
-                Ok(points) => points,
-                Err(msg) => return fail(l, &msg),
-            };
-            match Hull::from_points(&points) {
-                Ok((hull, _, _)) => built.push(hull),
-                Err(msg) => return fail(l, msg),
-            }
-        }
-        let faces = faces_of(&built.iter().collect::<Vec<_>>(), cut_arg(l, 2));
-        push_faces(l, &faces);
-        1
+        or_fail(l, || {
+            let count = group_size(l, "GroupFaces")?;
+            let hulls = read_group(l, count, "GroupFaces", |_| String::new())?;
+            push_faces(l, &faces_of(hulls.iter().map(|(h, ..)| h), cut_arg(l, 2)));
+            Ok(1)
+        })
     }
 }
 
@@ -396,64 +362,46 @@ unsafe fn cut_arg(l: State, idx: i32) -> Option<f32> {
 /// The outer faces of `hulls` (several: a group, the joints between them left out), with the
 /// hulls cut off below `cut` first when it is given: the drawn bottom of a volume starts a
 /// little above what it rests on.
-fn faces_of<'a>(hulls: &[&'a Hull], cut: Option<f32>) -> Cow<'a, [Vec<[f32; 3]>]> {
-    // One hull: its own faces (borrowed), or those of its trimmed copy (moved out of it).
-    if let [hull] = hulls {
-        return match cut.and_then(|z| hull.trimmed(z)) {
-            Some(trimmed) => Cow::Owned(trimmed.faces),
-            None => Cow::Borrowed(&hull.faces),
-        };
+fn faces_of<'a>(hulls: impl Iterator<Item = &'a Hull>, cut: Option<f32>) -> Vec<Vec<[f32; 3]>> {
+    let mut hulls: Vec<_> = hulls.map(Cow::Borrowed).collect();
+    if let Some(cut) = cut {
+        // A hull that lies wholly below the cut has nothing left above it: it is left out. (Used
+        // uncut it would stick out below the new bottom, and its joint walls with the other hulls,
+        // which are cut off there, would show as walls inside the volume.)
+        let above = |h: &Hull| h.corners.iter().any(|c| c[2] > cut + 1e-3);
+        if hulls.iter().any(|h| above(h)) {
+            hulls.retain(|h| above(h));
+        }
+        for hull in &mut hulls {
+            if let Some(trimmed) = hull.trimmed(cut) {
+                *hull = Cow::Owned(trimmed);
+            }
+        }
     }
-    let Some(z) = cut else {
-        return Cow::Owned(Hull::group_faces(hulls));
-    };
-    // A hull that lies wholly below the cut has nothing left above it: it is left out. (Used
-    // uncut it would stick out below the new bottom, and its joint walls with the other hulls,
-    // which are cut off there, would show as walls inside the volume.)
-    // The lowest and highest corner of a hull.
-    let range = |h: &Hull| {
-        h.faces
-            .iter()
-            .flatten()
-            .map(|c| c[2])
-            .fold((f32::MAX, f32::MIN), |(lo, hi), z| (lo.min(z), hi.max(z)))
-    };
-    // A hull wholly above the cut needs no trimming, and its faces are used as they are.
-    let trim = |h: &Hull| (range(h).0 < z).then(|| h.trimmed(z)).flatten();
-    let mut kept: Vec<(&Hull, Option<Hull>)> = hulls
-        .iter()
-        .copied()
-        .filter(|h| range(h).1 > z + 1e-3)
-        .map(|h| (h, trim(h)))
-        .collect();
-    if kept.is_empty() {
-        kept = hulls.iter().copied().map(|h| (h, trim(h))).collect();
+    match &hulls[..] {
+        [hull] => hull.faces(),
+        hulls => Hull::group_faces(&hulls.iter().map(|h| &**h).collect::<Vec<_>>()),
     }
-    // One survivor: its faces as they are, or moved out of its trimmed copy.
-    if kept.len() == 1 {
-        return match kept.swap_remove(0) {
-            (_, Some(trimmed)) => Cow::Owned(trimmed.faces),
-            (hull, None) => Cow::Borrowed(&hull.faces),
-        };
+}
+
+/// Pushes a table of the numbers.
+unsafe fn push_numbers(l: State, numbers: &[f32]) {
+    unsafe {
+        l.create_table(numbers.len() as i32, 0);
+        for (i, n) in (1..).zip(numbers) {
+            l.push_number(f64::from(*n));
+            l.raw_seti(-2, i);
+        }
     }
-    let used: Vec<&Hull> = kept
-        .iter()
-        .map(|(h, cut_hull)| cut_hull.as_ref().unwrap_or(h))
-        .collect();
-    Cow::Owned(Hull::group_faces(&used))
 }
 
 /// Pushes `faces` as a table of flat tables of corners.
 unsafe fn push_faces(l: State, faces: &[Vec<[f32; 3]>]) {
     unsafe {
         l.create_table(faces.len() as i32, 0);
-        for (n, face) in faces.iter().enumerate() {
-            l.create_table(face.len() as i32 * 3, 0);
-            for (i, c) in face.iter().flatten().enumerate() {
-                l.push_number(f64::from(*c));
-                l.raw_seti(-2, i as i32 + 1);
-            }
-            l.raw_seti(-2, n as i32 + 1);
+        for (i, face) in (1..).zip(faces) {
+            push_numbers(l, face.as_flattened());
+            l.raw_seti(-2, i);
         }
     }
 }
@@ -468,13 +416,9 @@ pub(crate) unsafe fn l_hull_faces(l: State) -> i32 {
         let hulls = hulls_of(l.to_number(1) as u32);
         if hulls.is_empty() {
             l.push_nil();
-            return 1;
+        } else {
+            push_faces(l, &faces_of(hulls.iter().map(|h| &**h), cut_arg(l, 2)));
         }
-        let faces = faces_of(
-            &hulls.iter().map(|h| &**h).collect::<Vec<_>>(),
-            cut_arg(l, 2),
-        );
-        push_faces(l, &faces);
         1
     }
 }
@@ -494,21 +438,13 @@ pub(crate) unsafe fn l_hull_pieces(l: State) -> i32 {
         }
         let pieces: Vec<_> = hulls.iter().flat_map(|h| h.pieces()).collect();
         l.create_table(pieces.len() as i32, 0);
-        for (n, (corners, surface)) in pieces.iter().enumerate() {
+        for (i, (corners, surface)) in (1..).zip(&pieces) {
             l.create_table(2, 0);
-            l.create_table(corners.len() as i32 * 3, 0);
-            for (i, c) in corners.iter().flatten().enumerate() {
-                l.push_number(f64::from(*c));
-                l.raw_seti(-2, i as i32 + 1);
-            }
+            push_numbers(l, corners.as_flattened());
             l.raw_seti(-2, 1);
-            l.create_table(4, 0);
-            for (i, c) in surface.iter().enumerate() {
-                l.push_number(f64::from(*c));
-                l.raw_seti(-2, i as i32 + 1);
-            }
+            push_numbers(l, surface);
             l.raw_seti(-2, 2);
-            l.raw_seti(-2, n as i32 + 1);
+            l.raw_seti(-2, i);
         }
         1
     }
@@ -518,16 +454,7 @@ pub(crate) unsafe fn l_hull_pieces(l: State) -> i32 {
 #[gmod::lua_function]
 pub(crate) unsafe fn l_remove_volume(l: State) -> i32 {
     unsafe {
-        let id = l.to_number(1) as u32;
-        let removed = {
-            let mut vols = volumes();
-            // Look through the shared reference first: a mutable one rebuilds the brushes.
-            let known = vols.with_id(id).next().is_some();
-            if known {
-                vols.retain(|v| v.id != id);
-            }
-            known
-        };
+        let removed = volumes().remove(l.to_number(1) as u32);
         l.push_boolean(removed);
         1
     }
@@ -540,18 +467,7 @@ pub(crate) unsafe fn l_remove_volume(l: State) -> i32 {
 #[gmod::lua_function]
 pub(crate) unsafe fn l_set_volume_active(l: State) -> i32 {
     unsafe {
-        let id = l.to_number(1) as u32;
-        let active = l.get_boolean(2);
-        let moved = {
-            let mut vols = volumes();
-            // Look through the shared reference first: a mutable one rebuilds the brushes.
-            let pending = if active {
-                vols.dormant.iter().any(|v| v.id == id)
-            } else {
-                vols.list.iter().any(|v| v.id == id)
-            };
-            pending && vols.set_active(id, active)
-        };
+        let moved = volumes().set_active(l.to_number(1) as u32, l.get_boolean(2));
         l.push_boolean(moved);
         1
     }
@@ -590,12 +506,7 @@ pub(crate) unsafe fn l_volume_count(l: State) -> i32 {
 #[gmod::lua_function]
 pub(crate) unsafe fn l_point_in_volume(l: State) -> i32 {
     unsafe {
-        let p = [
-            l.to_number(1) as f32,
-            l.to_number(2) as f32,
-            l.to_number(3) as f32,
-        ];
-        let inside = volumes().contains(p);
+        let inside = volumes().contains([1, 2, 3].map(|i| l.to_number(i) as f32));
         l.push_boolean(inside);
         1
     }
@@ -659,10 +570,42 @@ pub(crate) unsafe fn l_set_volume_current(l: State) -> i32 {
     }
 }
 
-/// Sets `table[name] = f` for the table at stack index `table`.
-pub(crate) unsafe fn set_fn(l: State, table: i32, name: &CStr, f: gmod::lua::LuaFunction) {
+/// Sets `table[name] = f` for each, in the table at stack index `table`.
+pub(crate) unsafe fn set_fns(l: State, table: i32, fns: &[(&CStr, LuaFunction)]) {
+    for (name, f) in fns {
+        unsafe {
+            l.push_function(*f);
+            l.set_field(table, name.as_ptr());
+        }
+    }
+}
+
+/// Makes the global `waterlevelercore`, with what both realms have and `own`.
+pub(crate) unsafe fn set_library(l: State, own: &[(&CStr, LuaFunction)]) {
+    let shared: [(&CStr, LuaFunction); 17] = [
+        (c"AddVolume", l_add_volume),
+        (c"RemoveVolume", l_remove_volume),
+        (c"SetVolumeActive", l_set_volume_active),
+        (c"AddHull", l_add_hull),
+        (c"AddHullGroup", l_add_hull_group),
+        (c"GroupFaces", l_group_faces),
+        (c"HullFaces", l_hull_faces),
+        (c"ClearVolumes", l_clear_volumes),
+        (c"BeginBatch", l_begin_batch),
+        (c"EndBatch", l_end_batch),
+        (c"VolumeCount", l_volume_count),
+        (c"PointInVolume", l_point_in_volume),
+        (c"HasBrushes", l_has_brushes),
+        (c"MoveVolume", l_move_volume),
+        (c"SetVolumeCurrent", l_set_volume_current),
+        (c"BrushCount", l_brush_count),
+        (c"HookStatus", l_hook_status),
+    ];
     unsafe {
-        l.push_function(f);
-        l.set_field(table, name.as_ptr());
+        l.create_table(0, (shared.len() + own.len()) as i32);
+        let table = l.get_top();
+        set_fns(l, table, &shared);
+        set_fns(l, table, own);
+        l.set_global(c"waterlevelercore".as_ptr());
     }
 }

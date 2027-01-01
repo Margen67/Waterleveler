@@ -31,12 +31,22 @@ pub(crate) struct Hull {
     /// The face the engine treats as the water surface: the most upward-facing one
     /// (vbsp's `BuildWaterLeaf`), with a flat plane at the top when no face points up.
     pub(crate) surface: [f32; 4],
-    /// The corners of each face (same order as `planes`), counter-clockwise seen from outside.
-    pub(crate) faces: Vec<Vec<[f32; 3]>>,
+    /// Every corner once.
+    pub(crate) corners: Vec<[f32; 3]>,
+    pub(crate) shape: Arc<Shape>,
     /// The sides of its brush, once they were needed.
     sides: OnceLock<Vec<BrushSide>>,
     /// The hull this one is a copy of, and how far it was moved (not turned) from there.
     pub(crate) moved: Option<(Arc<Self>, [f32; 3])>,
+}
+
+/// How the corners of a hull (by index) are connected, which stays the same wherever it goes.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Shape {
+    /// The corners of each face (same order as `planes`), counter-clockwise seen from outside.
+    pub(crate) faces: Vec<Vec<u8>>,
+    /// The edges, in the order of the faces. One that two faces share is there once.
+    pub(crate) edges: Vec<[u8; 2]>,
 }
 
 /// Whether the box from `lo` to `hi` has a volume.
@@ -60,12 +70,14 @@ fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
     ]
 }
 
-fn dot32(n: &[f32; 4], p: [f32; 3]) -> f32 {
+pub(crate) fn dot32(n: &[f32; 4], p: [f32; 3]) -> f32 {
     n[2].mul_add(p[2], n[1].mul_add(p[1], n[0] * p[0]))
 }
 
 /// The box around a set of corners as (min, max).
-fn corner_bounds<'a>(corners: impl IntoIterator<Item = &'a [f32; 3]>) -> ([f32; 3], [f32; 3]) {
+pub(crate) fn corner_bounds<'a>(
+    corners: impl IntoIterator<Item = &'a [f32; 3]>,
+) -> ([f32; 3], [f32; 3]) {
     corners.into_iter().fold(
         ([f32::INFINITY; 3], [f32::NEG_INFINITY; 3]),
         |(lo, hi), c| {
@@ -84,28 +96,24 @@ fn apart(a: ([f32; 3], [f32; 3]), b: ([f32; 3], [f32; 3])) -> bool {
     (0..3).any(|k| a.1[k] + GAP < b.0[k] || b.1[k] + GAP < a.0[k])
 }
 
-/// The corners of the face on the plane `normal . p = dist`: the points on it, without
+/// The corners of the face on the plane `normal . p = dist`: the points (by index) on it, without
 /// repeats, in counter-clockwise order seen from outside (along `-normal`).
-fn polygon(points: &[[f64; 3]], normal: [f64; 3], dist: f64) -> Vec<[f32; 3]> {
-    let mut corners: Vec<[f64; 3]> = Vec::new();
-    for p in points {
+fn polygon(points: &[[f64; 3]], normal: [f64; 3], dist: f64) -> Vec<u8> {
+    let mut corners: Vec<(u8, [f64; 3])> = Vec::new();
+    for (i, p) in (0..).zip(points) {
         let on_plane = (dot(normal, *p) - dist).abs() <= ON_PLANE;
         if on_plane
-            && !corners.iter().any(|c| {
+            && !corners.iter().any(|(_, c)| {
                 let gap = sub(*c, *p);
                 dot(gap, gap) < ON_PLANE * ON_PLANE
             })
         {
-            corners.push(*p);
+            corners.push((i, *p));
         }
     }
     let count = corners.len() as f64;
-    let centre = corners.iter().fold([0.0; 3], |sum, c| {
-        [
-            sum[0] + c[0] / count,
-            sum[1] + c[1] / count,
-            sum[2] + c[2] / count,
-        ]
+    let centre = corners.iter().fold([0.0; 3], |sum, (_, c)| {
+        [0, 1, 2].map(|k| sum[k] + c[k] / count)
     });
     // Two axes in the plane, so the corners can be sorted by angle.
     let helper = if normal[0].abs() < 0.9 {
@@ -113,24 +121,16 @@ fn polygon(points: &[[f64; 3]], normal: [f64; 3], dist: f64) -> Vec<[f32; 3]> {
     } else {
         [0.0, 1.0, 0.0]
     };
-    let across = [
-        normal[1].mul_add(helper[2], -(normal[2] * helper[1])),
-        normal[2].mul_add(helper[0], -(normal[0] * helper[2])),
-        normal[0].mul_add(helper[1], -(normal[1] * helper[0])),
-    ];
+    let across = cross(normal, helper);
     let len = dot(across, across).sqrt();
     let u = across.map(|c| c / len);
-    let w = [
-        normal[1].mul_add(u[2], -(normal[2] * u[1])),
-        normal[2].mul_add(u[0], -(normal[0] * u[2])),
-        normal[0].mul_add(u[1], -(normal[1] * u[0])),
-    ];
+    let w = cross(normal, u);
     let angle = |c: &[f64; 3]| {
         let from_centre = sub(*c, centre);
         dot(from_centre, w).atan2(dot(from_centre, u))
     };
-    corners.sort_by(|a, b| angle(a).total_cmp(&angle(b)));
-    corners.iter().map(|c| c.map(|v| v as f32)).collect()
+    corners.sort_by(|(_, a), (_, b)| angle(a).total_cmp(&angle(b)));
+    corners.iter().map(|(i, _)| *i).collect()
 }
 
 /// A face whose corners are all this close (in units) to a plane of another hull lies on it, and
@@ -179,11 +179,7 @@ fn cut(poly: &[[f64; 3]], normal: [f64; 3], dist: f64, outside: bool) -> Vec<[f6
 fn area(poly: &[[f64; 3]]) -> f64 {
     let mut sum = [0.0; 3];
     for (a, b) in poly.iter().zip(poly.iter().cycle().skip(1)) {
-        let c = [
-            a[1].mul_add(b[2], -(a[2] * b[1])),
-            a[2].mul_add(b[0], -(a[0] * b[2])),
-            a[0].mul_add(b[1], -(a[1] * b[0])),
-        ];
+        let c = cross(*a, *b);
         for k in 0..3 {
             sum[k] += c[k];
         }
@@ -237,6 +233,21 @@ fn outside_of(poly: Vec<[f64; 3]>, planes: &[[f32; 4]]) -> Vec<Vec<[f64; 3]>> {
     pieces
 }
 
+impl Shape {
+    fn new(faces: Vec<Vec<u8>>) -> Arc<Self> {
+        let mut edges = Vec::new();
+        for face in &faces {
+            for (&a, &b) in face.iter().zip(face.iter().cycle().skip(1)) {
+                // The face on the other side has the same edge the other way round.
+                if !edges.contains(&[b, a]) {
+                    edges.push([a, b]);
+                }
+            }
+        }
+        Arc::new(Self { faces, edges })
+    }
+}
+
 impl Hull {
     /// The sides of the collision brush for this hull.
     pub(crate) fn sides(&self) -> &[BrushSide] {
@@ -252,25 +263,45 @@ impl Hull {
         })
     }
 
+    /// The corners of each face (same order as `planes`), counter-clockwise seen from outside.
+    pub(crate) fn faces(&self) -> Vec<Vec<[f32; 3]>> {
+        let corners = |face: &Vec<u8>| face.iter().map(|&i| self.corners[usize::from(i)]).collect();
+        self.shape.faces.iter().map(corners).collect()
+    }
+
+    /// The hull of these parts, with the box around it.
+    fn new(
+        planes: Vec<[f32; 4]>,
+        corners: Vec<[f32; 3]>,
+        shape: Arc<Shape>,
+    ) -> (Self, [f32; 3], [f32; 3]) {
+        let (lo, hi) = corner_bounds(&corners);
+        let surface = Self::surface_of(planes.iter().copied()).unwrap_or([0.0, 0.0, 1.0, hi[2]]);
+        let hull = Self {
+            planes,
+            surface,
+            corners,
+            shape,
+            sides: OnceLock::new(),
+            moved: None,
+        };
+        (hull, lo, hi)
+    }
+
     /// This hull cut off below the height `cut`: what is left of it above, with a new bottom
     /// face there. `None` when nothing is left or it is not worth cutting (nothing is below).
     pub(crate) fn trimmed(&self, cut: f32) -> Option<Self> {
-        let mut points: Vec<[f32; 3]> = Vec::new();
-        let mut below = false;
-        for face in &self.faces {
-            for (a, b) in face.iter().zip(face.iter().cycle().skip(1)) {
-                below |= a[2] < cut;
-                if a[2] >= cut {
-                    points.push(*a);
-                }
-                if (a[2] >= cut) != (b[2] >= cut) {
-                    let t = (cut - a[2]) / (b[2] - a[2]);
-                    points.push([0, 1, 2].map(|k| t.mul_add(b[k] - a[k], a[k])));
-                }
-            }
-        }
-        if !below {
+        if self.corners.iter().all(|c| c[2] >= cut) {
             return None;
+        }
+        let above = self.corners.iter().filter(|c| c[2] >= cut);
+        let mut points: Vec<[f32; 3]> = above.copied().collect();
+        for edge in &self.shape.edges {
+            let [a, b] = edge.map(|i| self.corners[usize::from(i)]);
+            if (a[2] >= cut) != (b[2] >= cut) {
+                let t = (cut - a[2]) / (b[2] - a[2]);
+                points.push([0, 1, 2].map(|k| t.mul_add(b[k] - a[k], a[k])));
+            }
         }
         points.sort_by(|p, q| p.partial_cmp(q).unwrap_or(std::cmp::Ordering::Equal));
         points.dedup_by(|p, q| (0..3).all(|k| (p[k] - q[k]).abs() < 1e-4));
@@ -342,34 +373,23 @@ impl Hull {
         if planes.len() < 4 {
             return Err("hull points are flat");
         }
-        let faces = planes
+        let mut faces: Vec<_> = planes
             .iter()
             .map(|(normal, dist)| polygon(&pts, *normal, *dist))
             .collect();
-        let planes: Vec<[f32; 4]> = planes
-            .iter()
-            .map(|(n, d)| [n[0] as f32, n[1] as f32, n[2] as f32, *d as f32])
-            .collect();
-        let mut lo = points[0];
-        let mut hi = points[0];
-        for p in points {
-            for i in 0..3 {
-                lo[i] = lo[i].min(p[i]);
-                hi[i] = hi[i].max(p[i]);
-            }
+        // The points inside the hull are no corners.
+        let mut used = faces.concat();
+        used.sort_unstable();
+        used.dedup();
+        for i in faces.iter_mut().flatten() {
+            *i = used.partition_point(|u| u < i) as u8;
         }
-        let surface = Self::surface_of(planes.iter().copied()).unwrap_or([0.0, 0.0, 1.0, hi[2]]);
-        Ok((
-            Self {
-                planes,
-                surface,
-                faces,
-                sides: OnceLock::new(),
-                moved: None,
-            },
-            lo,
-            hi,
-        ))
+        let planes = planes
+            .iter()
+            .map(|(n, d)| [n[0], n[1], n[2], *d].map(|v| v as f32))
+            .collect();
+        let corners = used.iter().map(|&i| points[usize::from(i)]).collect();
+        Ok(Self::new(planes, corners, Shape::new(faces)))
     }
 
     /// The box from `lo` to `hi` as a hull; `None` if it has no volume.
@@ -377,38 +397,25 @@ impl Hull {
         if !has_volume(lo, hi) {
             return None;
         }
+        // Bit `k` of a corner's index: whether it is at `hi` on that axis.
+        let corners = (0..8)
+            .map(|i| [0, 1, 2].map(|k| [lo, hi][i >> k & 1][k]))
+            .collect();
         let (mut planes, mut faces) = (Vec::with_capacity(6), Vec::with_capacity(6));
         for axis in 0..3 {
-            for (sign, at) in [(-1.0, lo[axis]), (1.0, hi[axis])] {
+            let (u, v) = (1 << ((axis + 1) % 3), 1 << ((axis + 2) % 3));
+            for (sign, at, low) in [(-1.0, lo[axis], 0), (1.0, hi[axis], 1 << axis)] {
                 let mut plane = [0.0, 0.0, 0.0, sign * at];
                 plane[axis] = sign;
                 planes.push(plane);
-                let (u, v) = ((axis + 1) % 3, (axis + 2) % 3);
-                let mut face: Vec<_> = [
-                    (lo[u], lo[v]),
-                    (hi[u], lo[v]),
-                    (hi[u], hi[v]),
-                    (lo[u], hi[v]),
-                ]
-                .map(|(across, up)| {
-                    let mut corner = [at; 3];
-                    (corner[u], corner[v]) = (across, up);
-                    corner
-                })
-                .into();
+                let mut face = vec![low, low | u, low | u | v, low | v];
                 if sign < 0.0 {
                     face.reverse();
                 }
                 faces.push(face);
             }
         }
-        Some(Self {
-            planes,
-            surface: [0.0, 0.0, 1.0, hi[2]],
-            faces,
-            sides: OnceLock::new(),
-            moved: None,
-        })
+        Some(Self::new(planes, corners, Shape::new(faces)).0)
     }
 
     /// This hull rotated and then moved by `m`, a 3x4 matrix in rows (`p' = R p + t`), and the
@@ -417,43 +424,16 @@ impl Hull {
         let turn = |p: [f32; 3]| {
             [0, 4, 8].map(|r| m[r + 2].mul_add(p[2], m[r + 1].mul_add(p[1], m[r] * p[0])))
         };
-        let mut lo = [f32::INFINITY; 3];
-        let mut hi = [f32::NEG_INFINITY; 3];
-        let faces: Vec<Vec<[f32; 3]>> = self
-            .faces
-            .iter()
-            .map(|face| {
-                face.iter()
-                    .map(|&c| {
-                        let turned = turn(c);
-                        let p = [0, 1, 2].map(|k| turned[k] + m[k * 4 + 3]);
-                        for k in 0..3 {
-                            lo[k] = lo[k].min(p[k]);
-                            hi[k] = hi[k].max(p[k]);
-                        }
-                        p
-                    })
-                    .collect()
-            })
-            .collect();
-        let planes: Vec<[f32; 4]> = self
-            .planes
-            .iter()
-            .map(|&[x, y, z, d]| {
-                let n = turn([x, y, z]);
-                let shift = n[2].mul_add(m[11], n[1].mul_add(m[7], n[0] * m[3]));
-                [n[0], n[1], n[2], d + shift]
-            })
-            .collect();
-        let surface = Self::surface_of(planes.iter().copied()).unwrap_or([0.0, 0.0, 1.0, hi[2]]);
-        let hull = Self {
-            planes,
-            surface,
-            faces,
-            sides: OnceLock::new(),
-            moved: None,
-        };
-        (hull, lo, hi)
+        let corners = self.corners.iter().map(|&c| {
+            let turned = turn(c);
+            [0, 1, 2].map(|k| turned[k] + m[k * 4 + 3])
+        });
+        let planes = self.planes.iter().map(|&[x, y, z, d]| {
+            let n = turn([x, y, z]);
+            let shift = n[2].mul_add(m[11], n[1].mul_add(m[7], n[0] * m[3]));
+            [n[0], n[1], n[2], d + shift]
+        });
+        Self::new(planes.collect(), corners.collect(), self.shape.clone())
     }
 
     /// The most upward-facing plane (highest `normal.z`, above zero), the higher one on a tie.
@@ -480,14 +460,11 @@ impl Hull {
     /// facing the same way (flush tops that overlap), the earlier hull keeps it. Each face may
     /// come back as several convex polygons.
     pub(crate) fn group_faces(hulls: &[&Self]) -> Vec<Vec<[f32; 3]>> {
-        let bounds: Vec<_> = hulls
-            .iter()
-            .map(|h| corner_bounds(h.faces.iter().flatten()))
-            .collect();
+        let bounds: Vec<_> = hulls.iter().map(|h| corner_bounds(&h.corners)).collect();
         let mut out = Vec::new();
         for (i, hull) in hulls.iter().enumerate() {
-            for (face, plane) in hull.faces.iter().zip(&hull.planes) {
-                let face_bounds = corner_bounds(face);
+            for (face, plane) in hull.faces().into_iter().zip(&hull.planes) {
+                let face_bounds = corner_bounds(&face);
                 // The hulls that can clip this face: near enough to touch it, and not flush
                 // with it (flush with one of the other's faces and facing the same way: the
                 // earlier hull keeps the face, so both are not removed).
@@ -504,7 +481,7 @@ impl Hull {
                 });
                 // Nothing clips it: it goes out as it is.
                 let Some(first) = clippers.next() else {
-                    out.push(face.clone());
+                    out.push(face);
                     continue;
                 };
                 let mut parts = outside_of(
@@ -539,16 +516,10 @@ impl Hull {
             .filter(|&i| self.planes[i][2] > UP_MIN)
             .collect();
         if up.len() < 2 {
-            let mut corners: Vec<[f32; 3]> = Vec::new();
-            for c in self.faces.iter().flatten() {
-                if !corners.contains(c) {
-                    corners.push(*c);
-                }
-            }
-            return vec![(corners, self.surface)];
+            return vec![(self.corners.clone(), self.surface)];
         }
         let faces: Vec<Vec<[f64; 3]>> = self
-            .faces
+            .faces()
             .iter()
             .map(|face| face.iter().map(|c| c.map(f64::from)).collect())
             .collect();

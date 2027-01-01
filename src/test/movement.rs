@@ -76,14 +76,15 @@ fn flowing(id: u32, min: [f32; 3], max: [f32; 3], current: [f32; 3]) -> Volume {
 #[test]
 fn overlapping_currents_do_not_add_up() {
     let mut list = VolumeList::new();
-    list.push(flowing(1, [0.0; 3], [100.0; 3], [50.0, -20.0, 0.0]));
-    list.push(flowing(
+    list.list
+        .push(flowing(1, [0.0; 3], [100.0; 3], [50.0, -20.0, 0.0]));
+    list.list.push(flowing(
         2,
         [50.0, 0.0, 0.0],
         [150.0, 100.0, 100.0],
         [30.0, 40.0, -10.0],
     ));
-    list.push(water(3, [0.0; 3], [200.0; 3]));
+    list.list.push(water(3, [0.0; 3], [200.0; 3]));
     let at = |x: f32| list.flow_at(&[[x, 50.0, 50.0]]);
     assert_eq!(at(25.0), [50.0, -20.0, 0.0]);
     assert_eq!(at(75.0), [50.0, 20.0, -10.0]);
@@ -169,7 +170,7 @@ fn a_swimmer_drifts_at_exactly_the_current() {
         }
         (moved, mv.velocity.map(f32::round))
     };
-    volumes().push(water(7, [0.0; 3], [128.0; 3]));
+    volumes().list.push(water(7, [0.0; 3], [128.0; 3]));
     let inside = [64.0, 64.0, 32.0];
     let still = ([5.0, 0.0, 0.0], [0.0; 3]);
     let current = [10.0, -20.0, 30.0];
@@ -197,6 +198,49 @@ fn a_swimmer_drifts_at_exactly_the_current() {
     volumes().clear();
     assert!(!ANY_CURRENT.load(Ordering::SeqCst));
     assert_eq!(WATER_MOVES.load(Ordering::SeqCst), 8 * 40);
+}
+
+/// Only what really changes the volumes has the engine's brushes built again.
+#[test]
+fn a_miss_rebuilds_nothing() {
+    let _g = TEST_LOCK.lock_unpoisoned();
+    // Whether `edit` changed anything, and whether the brushes would be built again for it.
+    let edit = |edit: &dyn Fn(&mut VolumesGuard) -> bool| {
+        let mut vols = volumes();
+        (edit(&mut vols), vols.changed)
+    };
+    let any_current = || ANY_CURRENT.load(Ordering::SeqCst);
+    volumes().clear();
+    // 1 is a group of two hulls, and the only one with a current.
+    volumes().extend([
+        water(1, [0.0; 3], [10.0; 3]),
+        water(1, [10.0; 3], [20.0; 3]),
+        water(2, [0.0; 3], [10.0; 3]),
+    ]);
+    assert!(volumes().set_current(1, [5.0, 0.0, 0.0]) && any_current());
+    assert_eq!(edit(&|v| v.remove(9)), (false, false));
+    assert_eq!(edit(&|v| v.set_active(9, false)), (false, false));
+    assert_eq!(edit(&|v| v.set_active(1, true)), (false, false), "it was");
+    assert_eq!(edit(&|v| v.set_active(1, false)), (true, true));
+    assert_eq!((volumes().len(), any_current()), (1, false));
+    assert_eq!(edit(&|v| v.set_active(1, false)), (false, false), "it was");
+    assert_eq!(edit(&|v| v.set_active(1, true)), (true, true));
+    assert_eq!((volumes().len(), any_current()), (3, true));
+    // In a batch the currents are right at once, the brushes only after it.
+    volumes().begin_batch();
+    assert_eq!(edit(&|v| v.set_active(1, false)), (true, true));
+    assert!(!any_current());
+    assert_eq!(edit(&|v| v.remove(1)), (true, true), "a dormant one");
+    assert_eq!(edit(&|v| v.remove(1)), (false, false));
+    volumes().end_batch();
+    // Neither does a batch without changes.
+    volumes().begin_batch();
+    let mut end = volumes();
+    end.end_batch();
+    assert!(!end.changed);
+    drop(end);
+    assert_eq!(volumes().len(), 1);
+    volumes().clear();
 }
 
 /// The vtable entry is replaced, and given back unless something else took it.

@@ -216,8 +216,8 @@ fn hull_volumes_in_a_list_use_the_hull_for_every_point_query() {
         ],
     );
     let mut list = VolumeList::new();
-    list.push(tri);
-    list.push(water(2, [200.0; 3], [264.0; 3]));
+    list.list.push(tri);
+    list.list.push(water(2, [200.0; 3], [264.0; 3]));
     let outside_hull_inside_box = [50.0, 50.0, 10.0];
     assert!(!list.contains(outside_hull_inside_box));
     assert!(list.contains([10.0, 10.0, 10.0]));
@@ -225,7 +225,7 @@ fn hull_volumes_in_a_list_use_the_hull_for_every_point_query() {
     // Among many.
     for i in 0..20 {
         let o = 1000.0 + 100.0 * i as f32;
-        list.push(water(10 + i, [o; 3], [o + 10.0; 3]));
+        list.list.push(water(10 + i, [o; 3], [o + 10.0; 3]));
     }
     assert!(!list.contains(outside_hull_inside_box));
     assert!(list.contains([10.0, 10.0, 10.0]));
@@ -263,15 +263,15 @@ fn area_vector(face: &[[f32; 3]]) -> [f32; 3] {
 #[test]
 fn faces_are_counter_clockwise_polygons_on_their_planes() {
     let (cube, _, _) = Hull::from_points(&corners([0.0; 3], [64.0, 32.0, 16.0])).unwrap();
-    assert!(cube.faces.iter().all(|f| f.len() == 4));
+    assert!(cube.faces().iter().all(|f| f.len() == 4));
     let mut rng = Rng(4242);
     for _ in 0..40 {
         let n = 4 + (rng.next() * 14.0) as usize;
         let (_, hull) = random_hull(&mut rng, n);
-        assert_eq!(hull.faces.len(), hull.planes.len());
+        assert_eq!(hull.faces().len(), hull.planes.len());
         let mut corner_list: Vec<[f32; 3]> = Vec::new();
         let mut edges = 0;
-        for (face, pl) in hull.faces.iter().zip(&hull.planes) {
+        for (face, pl) in hull.faces().iter().zip(&hull.planes) {
             assert!(face.len() >= 3);
             edges += face.len();
             for c in face {
@@ -287,7 +287,7 @@ fn faces_are_counter_clockwise_polygons_on_their_planes() {
         }
         // Euler: corners - edges + faces = 2 (every edge is shared by two faces).
         assert_eq!(
-            corner_list.len() as i32 - (edges / 2) as i32 + hull.faces.len() as i32,
+            corner_list.len() as i32 - (edges / 2) as i32 + hull.faces().len() as i32,
             2
         );
     }
@@ -367,7 +367,10 @@ fn a_piece_is_the_hull_below_its_face() {
         let pieces = hull.pieces();
         for (corners, surface) in &pieces {
             let face = hull.planes.iter().position(|p| p == surface).unwrap();
-            let top: Vec<[f64; 3]> = hull.faces[face].iter().map(|c| c.map(f64::from)).collect();
+            let top: Vec<[f64; 3]> = hull.faces()[face]
+                .iter()
+                .map(|c| c.map(f64::from))
+                .collect();
             for c in corners.iter().map(|c| c.map(f64::from)) {
                 assert!(hull.planes.iter().all(|p| out(p, c) < HAIR), "case {case}");
                 // Left of every edge of the face, seen from above.
@@ -415,7 +418,7 @@ fn a_box_is_the_hull_of_its_corners() {
         let mut sides: Vec<_> = h
             .planes
             .iter()
-            .zip(&h.faces)
+            .zip(&h.faces())
             .map(|(plane, face)| {
                 // The same loop of corners, from the lowest one.
                 let start = (0..face.len())
@@ -555,13 +558,13 @@ fn a_group_is_inside_wherever_any_of_its_hulls_is() {
     .collect();
     let mut list = VolumeList::new();
     for v in vols {
-        list.push(v);
+        list.list.push(v);
     }
     assert!(list.contains([5.0, 15.0, 5.0]));
     assert!(list.contains([15.0, 5.0, 5.0]));
     // The notch of the L.
     assert!(!list.contains([15.0, 15.0, 5.0]));
-    list.retain(|v| v.id != 1);
+    assert!(list.remove(1));
     assert!(!list.contains([5.0, 15.0, 5.0]));
 }
 
@@ -570,15 +573,15 @@ fn trimmed_hull_has_a_bottom_at_the_cut() {
     let hull = box_hull([0.0; 3], [10.0; 3]);
     let cut = hull.trimmed(0.25).unwrap();
     let low = cut
-        .faces
+        .faces()
         .iter()
         .flatten()
         .map(|c| c[2])
         .fold(f32::MAX, f32::min);
     assert!((low - 0.25).abs() < 1e-4);
     // Still closed: 6 faces, 2 x 100 + 4 x 97.5.
-    assert_eq!(cut.faces.len(), 6);
-    assert!((total_area(&cut.faces) - (200.0 + 390.0)).abs() < 0.1);
+    assert_eq!(cut.faces().len(), 6);
+    assert!((total_area(&cut.faces()) - (200.0 + 390.0)).abs() < 0.1);
     // Nothing below: no change needed.
     assert!(hull.trimmed(-1.0).is_none());
 }
@@ -599,14 +602,14 @@ fn trimmed_diamond_is_closed_at_its_point() {
     let (hull, _, _) = Hull::from_points(&points).unwrap();
     let cut = hull.trimmed(-9.75).unwrap();
     let low = cut
-        .faces
+        .faces()
         .iter()
         .flatten()
         .map(|c| c[2])
         .fold(f32::MAX, f32::min);
     assert!((low + 9.75).abs() < 1e-3);
     assert!(cut
-        .faces
+        .faces()
         .iter()
         .any(|f| f.iter().all(|c| (c[2] + 9.75).abs() < 1e-3)));
 }
@@ -743,7 +746,7 @@ fn group_faces_of_far_apart_hulls_are_each_hulls_own_faces() {
 #[test]
 fn a_moved_volume_starts_from_its_first_shape_every_time() {
     let mut list = VolumeList::new();
-    list.push(Volume {
+    list.list.push(Volume {
         current: [10.0, 0.0, 3.0],
         flow: [10.0, 0.0, 3.0],
         ..water(1, [0.0; 3], [64.0, 16.0, 8.0])
