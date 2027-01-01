@@ -119,6 +119,23 @@ function WLWater.ReadFaces(flats)
     return faces;
 end
 
+--- The points of hulls as the flat lists of numbers that the module takes.
+---@param hulls Vector[][]
+---@return number[][]
+function WLWater.FlatPoints(hulls)
+    local flats = {};
+    for h, points in ipairs(hulls) do
+        local flat, n = {}, 0;
+        for _, p in ipairs(points) do
+            flat[n + 1], flat[n + 2], flat[n + 3] = p.x, p.y, p.z;
+            n = n + 3;
+        end
+
+        flats[h] = flat;
+    end
+    return flats;
+end
+
 local groupFacesKey, groupFacesList;
 --- The outer faces of a hull or a group of hulls (a list of lists of Vectors) for the preview: the
 --- client module cuts away the parts inside other hulls. Without the module, or for a hull it refuses,
@@ -133,18 +150,7 @@ function WLWater.GroupFaces(hulls, key, fallback, cutZ)
     if groupFacesKey == key then return groupFacesList; end
     groupFacesKey, groupFacesList = key, fallback;
     if not waterlevelercore or not waterlevelercore.GroupFaces then return fallback; end
-    local flats = {};
-    for h, points in ipairs(hulls) do
-        local flat, n = {}, 0;
-        for _, p in ipairs(points) do
-            flat[n + 1], flat[n + 2], flat[n + 3] = p.x, p.y, p.z;
-            n = n + 3;
-        end
-
-        flats[h] = flat;
-    end
-
-    local result = waterlevelercore.GroupFaces(flats, cutZ);
+    local result = waterlevelercore.GroupFaces(WLWater.FlatPoints(hulls), cutZ);
     if result then groupFacesList = WLWater.ReadFaces(result); end
     return groupFacesList;
 end

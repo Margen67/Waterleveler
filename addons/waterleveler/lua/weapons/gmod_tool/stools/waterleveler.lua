@@ -34,16 +34,11 @@ TOOL.ClientConVar = {
     fluid_current_x = "0",
     fluid_current_y = "0",
     fluid_current_z = "0",
-    material = "nature/water_movingplane",
+    material = WLWater.DefaultMaterial("water"),
     color_r = "90", -- the liquid's colour: blue for water, green for slime (reset when the liquid changes)
     color_g = "190",
     color_b = "255",
     color_a = "110",
-    outline = "0", -- draw the box's edges in outline_*
-    outline_r = "90",
-    outline_g = "190",
-    outline_b = "255",
-    outline_a = "255",
 };
 
 local defaults = TOOL.ClientConVar; -- the menu's reset button needs them after TOOL is gone
@@ -71,7 +66,6 @@ if CLIENT then
         roll = {-180, 180},
         fluid = {0, 1},
         fluid_aero = {0, 1},
-        outline = {0, 1},
     };
 
     for _, axis in ipairs({"x", "y", "z"}) do
@@ -81,7 +75,6 @@ if CLIENT then
 
     for _, channel in ipairs({"r", "g", "b", "a"}) do
         limits["color_" .. channel] = {0, 255};
-        limits["outline_" .. channel] = {0, 255};
     end
 
     for name, limit in pairs(fluidLimits) do
@@ -233,8 +226,6 @@ local function create(tool, trace, parent)
         material = solid and "" or material,
         solid = solid,
         color = readColor(get, "color"),
-        outline = get("outline") ~= 0,
-        outlineColor = readColor(get, "outline"),
     };
 
     local id, err;
@@ -335,15 +326,10 @@ if CLIENT then
         local r, g, b = WLWater.LiquidColor(liquid);
         -- A real material (not the solid colour) goes back to the liquid's own.
         if not isSolid(GetConVar("waterleveler_material"):GetString()) then RunConsoleCommand("waterleveler_material", WLWater.DefaultMaterial(liquid)); end
-        for prefix, alpha in pairs({
-            color = WLWater.LiquidAlpha(liquid),
-            outline = 255
-        }) do
-            RunConsoleCommand("waterleveler_" .. prefix .. "_r", r);
-            RunConsoleCommand("waterleveler_" .. prefix .. "_g", g);
-            RunConsoleCommand("waterleveler_" .. prefix .. "_b", b);
-            RunConsoleCommand("waterleveler_" .. prefix .. "_a", alpha);
-        end
+        RunConsoleCommand("waterleveler_color_r", r);
+        RunConsoleCommand("waterleveler_color_g", g);
+        RunConsoleCommand("waterleveler_color_b", b);
+        RunConsoleCommand("waterleveler_color_a", WLWater.LiquidAlpha(liquid));
     end, "waterleveler_liquid_colours");
 
     ---@param panel ControlPanel
@@ -506,11 +492,9 @@ if CLIENT then
         end
 
         showWhen(colorMixer("color"), solid);
-        local outline = panel:CheckBox("Outline", "waterleveler_outline");
-        showWhen(colorMixer("outline"), function() return flag("outline"); end);
-        local native = panel:CheckBox("Draw as the game's own water", "waterleveler_native_water");
-        native:SetTooltip("Reflections, refraction and fog like a map's water, for the closest volume with a level surface. Needs a water material, such as nature/water_canals03.");
-        panel:CheckBox("Water fog", "waterleveler_water_fog"):SetTooltip("Fog in volumes that are drawn as the game's own water");
+        local fog = panel:CheckBox("Water fog", "waterleveler_water_fog");
+        fog:SetTooltip("Fog in the volume you are in or looking into, like in a map's water");
+        panel:CheckBox("Reflections on the sides", "waterleveler_side_reflections"):SetTooltip("The sides of a volume reflect like its surface");
         panel:CheckBox("Underwater screen warp", "waterleveler_underwater_warp");
         local flecksRow, flecks = comboRow("Fleck particles");
         flecks:SetTooltip("The specks that float around you underwater. Enhanced: none outside the water.");
@@ -545,10 +529,6 @@ if CLIENT then
             cvars.AddChangeCallback("waterleveler_" .. name, function() timer.Simple(0, function() if IsValid(debugForm) and debugActive() then debugForm:SetExpanded(true); end end); end, "waterleveler_debug_panel_" .. name);
         end
 
-        for _, name in ipairs({"strength", "contrast"}) do
-            debugForm:NumSlider("Reflection " .. name, "waterleveler_envmap_" .. name, 0, 1, 2):SetTall(rowHeight);
-        end
-
         debugForm:CheckBox("Draw every volume as a solid color", "waterleveler_debug_fill");
         local outlineRow, debugOutline = comboRow("Outline");
         local outlineNow = GetConVar("waterleveler_debug_outline"):GetInt();
@@ -570,7 +550,7 @@ if CLIENT then
                 GetConVar("waterleveler_" .. name):Revert();
             end
 
-            for _, name in ipairs({"native_water", "water_fog", "underwater_warp", "underwater_flecks", "envmap_strength", "envmap_contrast", unpack(debugOptions)}) do
+            for _, name in ipairs({"water_fog", "side_reflections", "underwater_warp", "underwater_flecks", unpack(debugOptions)}) do
                 GetConVar("waterleveler_" .. name):Revert();
             end
 
@@ -580,7 +560,7 @@ if CLIENT then
             all:SetValue(tonumber(defaults.size_x) or 128);
         end;
 
-        for _, convar in ipairs({"material", "outline", "fluid"}) do
+        for _, convar in ipairs({"material", "fluid"}) do
             cvars.AddChangeCallback("waterleveler_" .. convar, function() timer.Simple(0, refresh); end, "waterleveler_panel_" .. convar);
         end
 
@@ -596,9 +576,9 @@ if CLIENT then
             if IsValid(item) then item:DockPadding(10, 2, 10, 0); end
         end
 
-        -- A little more room above the Liquid and Material rows, the Outline checkbox, the
-        -- water options, the Debug section and the reset button.
-        for _, ctrl in ipairs({liquidRow, materialRow, outline, native, debugForm, reset}) do
+        -- A little more room above the Liquid and Material rows, the water
+        -- options, the Debug section and the reset button.
+        for _, ctrl in ipairs({liquidRow, materialRow, fog, debugForm, reset}) do
             local row = ctrl:GetParent();
             if IsValid(row) then row:DockPadding(10, 8, 10, 0); end
         end
@@ -606,7 +586,7 @@ if CLIENT then
         refresh();
     end
 
-    -- Preview: the volume drawn with the selected materials, plus an outline, where the player is looking.
+    -- Preview: the volume drawn with the selected material where the player is looking.
     -- Handles are looked up once; a missing ConVar is retried on the next draw.
     local shapeCache = {};
     local handles = {};
@@ -627,7 +607,7 @@ if CLIENT then
         return cv and cv:GetFloat() or tonumber(defaults[name]) or 0;
     end
 
-    local previewFill, previewOutline = Color(0, 0, 0), Color(0, 0, 0); -- reused each draw
+    local previewFill = Color(0, 0, 0); -- reused each draw
     local previewSize, previewOffset = Vector(), Vector();
     local previewVolume = {
         color = previewFill
@@ -653,8 +633,9 @@ if CLIENT then
         return ent.IsPlayerHolding ~= nil and ent:IsPlayerHolding();
     end
 
-    hook.Add("PostDrawTranslucentRenderables", "waterleveler_tool_preview", function(_, skybox)
-        if skybox then return; end
+    -- Where the player looks, when there is something to preview.
+    ---@return TraceResult?
+    local function aim()
         local ply = LocalPlayer();
         if not IsValid(ply) then return; end
         ---@type Weapon|{GetMode: fun(self: Weapon): string}
@@ -662,7 +643,17 @@ if CLIENT then
         if not IsValid(wep) or wep:GetClass() ~= "gmod_tool" or wep:GetMode() ~= "waterleveler" then return; end
         if toolgunBusy(ply) then return; end
         local tr = ply:GetEyeTrace();
-        if not tr.Hit or holdingProp(ply, tr) then return; end
+        if tr.Hit and not holdingProp(ply, tr) then return tr; end
+    end
+
+    -- Before the views are drawn: the preview can be their water.
+    hook.Add("PreRender", "waterleveler_tool_preview", function()
+        local tr = aim();
+        if not tr then
+            if WLWater.SetPreview then WLWater.SetPreview(); end
+            return;
+        end
+
         local size = readSize(convar, previewSize);
         local mins, maxs = WLWater.Placement(tr, size, readOffset(convar, size, previewOffset));
         -- A shape other than an upright box: its faces (around the origin) and the box around it.
@@ -674,31 +665,27 @@ if CLIENT then
         if c.shapeName ~= shapeName or c.sx ~= size.x or c.sy ~= size.y or c.sz ~= size.z or c.pitch ~= pitch or c.yaw ~= yaw or c.roll ~= roll then
             c.shapeName, c.sx, c.sy, c.sz, c.pitch, c.yaw, c.roll = shapeName, size.x, size.y, size.z, pitch, yaw, roll;
             local points, key, faces, hullMins, hullMaxs, plane, hulls = readShape(shapeName, size, pitch, yaw, roll);
-            -- A hull is drawn like the box: its bottom starts ContactDepth up, and a group is drawn
+            -- A hull is drawn like the box: its bottom starts a little up, and a group is drawn
             -- without the joints between its hulls (the module cuts both).
-            if points and hullMins and type(faces) == "table" then faces = WLWater.GroupFaces(hulls or {points}, key, hulls and {} or faces, hullMins.z + WLWater.ContactDepth); end
-            c.points, c.key, c.faces, c.hullMins, c.hullMaxs, c.surface, c.hulls = points, key, faces, hullMins, hullMaxs, plane, hulls;
+            if points and hullMins and hullMaxs and type(faces) == "table" then faces = WLWater.GroupFaces(hulls or {points}, key, hulls and {} or faces, hullMins.z + WLWater.BottomGap(hullMins, hullMaxs)); end
+            c.points, c.key, c.faces, c.hullMins, c.hullMaxs, c.surface, c.hulls = points, key, points and faces or nil, hullMins, hullMaxs, plane, hulls or points and {points};
+            c.changes = (c.changes or 0) + 1;
         end
 
-        local points, shapeKey, faces, hullMins, shapeSurface, shapeHulls = c.points, c.key, c.faces, c.hullMins, c.surface, c.hulls;
         local origin = (mins + maxs) * 0.5;
-        if points then mins, maxs = origin + hullMins, origin + c.hullMaxs; end
-        if WLWater.DrawVolume then
+        if c.points then mins, maxs = origin + c.hullMins, origin + c.hullMaxs; end
+        local v = previewVolume;
+        v.mins, v.maxs, v.origin = mins, maxs, origin;
+        if WLWater.SetPreview then
             local materialCvar = handle("material");
             local material = materialCvar and materialCvar:GetString() or "";
             if material ~= lastMaterial then lastMaterial, lastSolid = material, isSolid(material); end
             -- Only a solid-color preview uses the fill color.
             if lastSolid then previewFill.r, previewFill.g, previewFill.b, previewFill.a = convar("color_r"), convar("color_g"), convar("color_b"), convar("color_a"); end
-            local v = previewVolume;
-            v.mins, v.maxs, v.origin, v.shapeKey = mins, maxs, origin, shapeKey;
+            v.shapeKey, v.changes, v.hulls = c.key, c.changes, c.hulls;
             v.material, v.solid = lastSolid and "" or material, lastSolid;
-            v.faces, v.grouped, v.surface = points and faces or nil, shapeHulls ~= nil, points and shapeSurface or nil;
-            WLWater.DrawVolume(v);
+            v.faces, v.grouped, v.surface = c.faces, c.hulls ~= nil and #c.hulls > 1, c.points and c.surface or nil;
+            WLWater.SetPreview(v);
         end
-
-        -- The guide outline uses the outline color picker's color: hidden by whatever is in front of
-        -- it, with a fainter copy (a quarter of the opacity) showing through everything.
-        previewOutline.r, previewOutline.g, previewOutline.b, previewOutline.a = convar("outline_r"), convar("outline_g"), convar("outline_b"), convar("outline_a");
-        if WLWater.DrawOutline then WLWater.DrawOutline(mins, maxs, previewOutline, points and faces or nil, hullMins, shapeKey); end
     end);
 end

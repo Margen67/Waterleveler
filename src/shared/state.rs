@@ -248,7 +248,8 @@ impl VolumesGuard {
     /// changes this does not look for them.
     pub(crate) fn move_to(&mut self, id: u32, m: &[f32; 12]) -> bool {
         let known = self.guard.move_to(id, m);
-        self.guard.stale |= known;
+        // No brush is made from one that is switched off.
+        self.guard.stale |= self.guard.list.iter().any(|v| v.id == id);
         known
     }
 

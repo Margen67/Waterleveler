@@ -163,7 +163,6 @@ local function writeBox(id, b)
     net.WriteString(b.material or ""); -- "" = none: the client draws nothing
     net.WriteString(b.liquid);
     net.WriteBool(b.solid);
-    net.WriteBool(b.outline);
     net.WriteBool(b.tool);
     net.WriteBool(b.inverse ~= nil);
     if b.inverse then
@@ -191,12 +190,7 @@ local function writeBox(id, b)
     -- What carries players (the client predicts it).
     net.WriteBool(b.current ~= nil);
     if b.current then writeVector(b.current); end
-    for _, c in ipairs({b.color, b.outlineColor}) do
-        net.WriteUInt(c.r, 8);
-        net.WriteUInt(c.g, 8);
-        net.WriteUInt(c.b, 8);
-        net.WriteUInt(c.a, 8);
-    end
+    if b.solid then net.WriteColor(b.color); end
 end
 
 -- A batch ends at batchSize volumes or when its hull points (12 bytes each) reach this many,
@@ -298,8 +292,6 @@ local function describe(b, m)
         material = b.material,
         solid = b.solid,
         color = b.color,
-        outline = b.outline,
-        outlineColor = b.outlineColor,
         tool = b.tool,
     };
 end
@@ -525,10 +517,8 @@ local function finish(ply, id, box, opts)
     box.liquid = opts.liquid;
     box.solid = opts.solid == true;
     box.color = colorOf(opts.color, WLWater.LiquidAlpha(opts.liquid));
-    box.outline = opts.outline == true;
     -- Made by the Water Volume tool (opts.tool): only those can be removed with it.
     box.tool = opts.tool == true;
-    box.outlineColor = colorOf(opts.outlineColor, 255);
     -- Without buoyancy its options are kept (for a copy), but there is no current either.
     box.fluid = opts.fluid ~= false;
     box.fluidOptions = table.Copy(opts.fluidOptions or {}); -- empty = a map water brush's values
@@ -637,12 +627,10 @@ end
 ---   liquid        "water" ("slime" picks slime contents and density)
 ---   fluid         true (buoyancy for props, and currents; false = engine water only)
 ---   material      "" (none: the volume is real to the engine but nothing is drawn, unless it has a
----                 solid colour or an outline)
+---                 solid colour)
 ---   solid         false (true: drawn as one translucent colour instead of the material)
 ---   color         the liquid's colour (WLWater.LiquidColor) with alpha WLWater.LiquidAlpha:
 ---                 the solid colour (a Color)
----   outline       false (true: the box's edges are drawn)
----   outlineColor  the liquid's colour, opaque (a Color)
 ---   fluidOptions  {} (the options of waterleveler.AttachFluid: density 1000, or 2000 for slime,
 ---                 damping 0.01, friction 0.05, torque 0.01, viscosity 0, viscosityinput 0.1,
 ---                 balldamping 0.01, aerodynamics false, no current;
@@ -780,8 +768,6 @@ local function restore(ply, data, pos, ang, parent)
         material = isstring(data.material) and data.material or "",
         solid = data.solid,
         color = data.color,
-        outline = data.outline,
-        outlineColor = data.outlineColor,
         tool = data.tool,
         parent = parent,
         pasted = true
@@ -869,8 +855,7 @@ concommand.Add("waterleveler_testhull", function(caller, _, args)
     local m = Matrix();
     m:SetTranslation(ply:GetEyeTrace().HitPos - Vector(0, 0, mins.z));
     local id, err = WLWater.SpawnHullGroup(ply, moveHulls(hulls or {points}, m), {
-        material = "nature/water_movingplane",
-        outline = true
+        material = WLWater.DefaultMaterial("water")
     });
 
     print(id and "[waterleveler] hull volume #" .. id or "[waterleveler] hull failed: " .. tostring(err));

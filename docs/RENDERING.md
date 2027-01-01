@@ -1,6 +1,6 @@
 # Rendering volumes as the game's own water
 
-How a volume made at run time, and the view from inside it, are drawn with the same systems as a map's water. Approach 1 below is implemented (`src/client/view.rs`, `waterleveler_native_water`); the rest is what was looked into before.
+How a volume made at run time, and the view from inside it, are drawn with the same systems as a map's water. Approach 1 below is implemented (`src/client/view.rs`, and `waterFor` in the client's `waterleveler_volumes.lua`); the rest is what was looked into before.
 
 How each statement is known: **[binary]** was read in the dev branch's Windows `engine.dll` and `client.dll`, **[SDK]** is how the public Source SDK 2013 does it and has not been checked in Garry's Mod, and **[idea]** is a proposal that nothing has tested. **[game]** was seen in the running game (Windows, dev branch).
 
@@ -23,9 +23,14 @@ How each statement is known: **[binary]** was read in the dev branch's Windows `
 - **The world below the surface.** The engine sorts world surfaces into above and below by the map's water leaves, and a volume has none: the pool's floor would be missing. `DrawWorldLists` (slot 13), `DrawTranslucentSurfaces` (18) and the question whether a leaf has any (33) are asked for both when they are asked for what is below. The views are cut at the surface anyway.
 - **Props below the surface.** The client's `CRendering3dView::PruneWorldListInfo` leaves out the leaves on the other side, with everything in them. Its two calls go to a function that keeps them all while a volume is the view's water.
 - **The surface.** The addon's mesh, with a copy of the material. It is not drawn in the reflection and refraction views: it would end up in the texture it is made from. From above those have their own render target; from below the refraction view is drawn on the screen and then copied, and is known by asking only for the world above.
-- **No fog.** `SetFogVolumeState` with the index -1 turns it off.
+- **Crossing the surface.** The client asks `DoesBoxIntersectWaterVolume` (slot 34) whether the view's near plane touches the water, and then draws both sides of it. For a volume the answer comes from its box.
+- **Sides and bottom.** They have copies of the same material. From above, the sides use the textures the game drew for the surface: what is refracted is right for them, and the reflection is the one that goes on from the surface. From inside, and for every volume that is not the view's water, a face refracts the screen (`_rt_PowerOfTwoFB`). Those other volumes reflect what the view's water reflects, as a map's second pool does.
+- **The shader's fog.** With `$abovewater 1` the alpha of the refracted texture is how deep the water is, and the shader scales everything by it. Only the view's water with fog has that. With `$abovewater 0` the face is fogged by its distance from the eye, so copies for other uses have their fog out of reach, or the same little of it everywhere.
+- **Cubemaps.** A material with `$envmap` and no reflection texture gets the cheap look of far water, which is black on a mesh. Those copies lose `$envmap`.
+- **The preview.** A switched-off volume (`SetVolumeActive`) that follows the aim point: `water_for` counts those, no other query does.
+- **No fog.** `SetFogVolumeState` with the index -1 turns it off. The surface then has the `$abovewater 0` copies: without the depth it came out as if the water were bottomless.
 
-**[game]** Compared with the lake of `gm_construct`, with the same material: the same from above, at the surface and from below. Also on `gm_flatgrass`, which has no water, with two and eight volumes, a tilted one (drawn the old way), removing one while inside it, and a change of map. About 1 ms per frame on `gm_construct` at 1280x720, with and without it. Not run: the x86-64 branch and Linux. There the signature matches, but on Linux x86-64 the vtable entries were not checked; what is not found is reported and leaves the old drawing.
+**[game]** Compared with the lake of `gm_construct`, with the same material: the same from above, from below and while crossing the surface, where both show a strip without fog below the waterline. On `gm_flatgrass`, which has no water: two and eight volumes, a tilted one, previews (box, ring, turned, and from inside), removing a volume while inside it, and a change of map. About 1 ms per frame at 1280x720 on both maps, with and without volumes. Not run: the x86-64 branch and Linux. The signature matches there, and slot 34 is the same function on Windows x86-64 and Linux dev, but on Linux x86-64 the vtable entries were not checked; what is not found is reported, and every volume is then drawn like the ones that are not the view's water.
 
 ## What was known to be needed
 
@@ -49,7 +54,7 @@ Hard limits of the native path:
 |---|---|
 | Box or hull with a flat top, one in view | Reflection, refraction, fog by depth, native warp inside |
 | Looking out through a side | Too much fog, and the outside is drawn as if it were under water |
-| Sloped or turned surface | Cubemap or refraction only |
+| Sloped or turned surface | Refraction only, and no fog by depth |
 | Groups, hollow shapes | The mesh already leaves out faces between hulls. Being inside is the exact union, so a hollow is dry |
 | Overlapping volumes | The one the eye is in wins; else the nearest surface. Changing over is visible as a jump |
 | Moving volumes | Only the height changes, each frame. The entry must be written before the view is drawn |
@@ -69,7 +74,7 @@ Its way of measuring the water along each pixel is worth keeping in mind for con
 
 | | Native look | Containment | Needs | Main risk |
 |---|---|---|---|---|
-| 1. Native view (implemented) | Yes, one flat surface at a time | No | 5 vtable entries, 2 redirected calls, 2 lists, client only | The lists are used in more places than were read |
+| 1. Native view (implemented) | Yes, one flat surface at a time | No | 6 vtable entries, 2 redirected calls, 2 lists, client only | The lists are used in more places than were read |
 | 2. As 1, with per-pixel fog on top | Yes | Yes | 1, plus a shader that runs on every renderer | Two fogs have to agree |
 | 3. Own shaders only (the experiment) | No | Yes | DX12 and shader files | Few players can use it |
 | 4. World surfaces at run time | Yes | No | Vertex buffers, sort groups, lightmaps, leaves | Crashes, and breaks with updates |

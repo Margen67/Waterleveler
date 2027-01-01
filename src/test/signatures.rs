@@ -329,15 +329,19 @@ pub(crate) fn a_view_gets_the_right_water() {
         v.materials = drawn.then_some([1, 2]);
         v
     };
-    let volumes = [
+    let mut volumes = VolumeList::new();
+    volumes.extend([
         pool(1, 0.0, 50.0, true),
         pool(2, 200.0, 80.0, true),
         pool(3, 400.0, 50.0, false),
         // Two pieces that are not equally high have no one surface.
         pool(4, 600.0, 50.0, true),
         pool(4, 700.0, 60.0, true),
-    ];
-    let seen = |eye| water_for(&volumes, eye).map(|(v, height, _, inside)| (v.id, height, inside));
+    ]);
+    let seen_in = |volumes: &VolumeList, eye| {
+        water_for(volumes, eye).map(|(v, height, _, inside)| (v.id, height, inside))
+    };
+    let seen = |eye| seen_in(&volumes, eye);
     assert_eq!(seen([50.0, 50.0, 20.0]), Some((1, 50.0, true)));
     assert_eq!(seen([50.0, 50.0, 90.0]), Some((1, 50.0, false)));
     assert_eq!(seen([250.0, 50.0, 90.0]), Some((2, 80.0, false)));
@@ -346,4 +350,7 @@ pub(crate) fn a_view_gets_the_right_water() {
     assert_eq!(seen([190.0, 50.0, 10.0]), None);
     assert_eq!(seen([450.0, 50.0, 20.0]), None);
     assert_eq!(seen([650.0, 50.0, 20.0]), None);
+    // The tool's preview is switched off for everything else.
+    volumes.set_active(1, false);
+    assert_eq!(seen_in(&volumes, [50.0, 50.0, 20.0]), Some((1, 50.0, true)));
 }

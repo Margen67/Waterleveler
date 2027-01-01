@@ -14,10 +14,8 @@
 --                               explosion path
 --   waterleveler_client_status  (client) client status, where your eyes are
 --   waterleveler_material_info [material]  (client) how a material is wrapped for drawing
---   waterleveler_native_water / waterleveler_water_fog  (client convars) the closest volume
---                               with a level surface drawn as the game's own water, and its fog
---   waterleveler_envmap_strength / waterleveler_envmap_contrast  (client convars) the
---                               reflection of world-water style materials
+--   waterleveler_water_fog / waterleveler_side_reflections  (client convars) fog in the
+--                               water, and whether its sides reflect like its surface
 --
 -- The volume is REAL to the engine's water logic (swimming, WaterLevel(),
 -- OnEntityWaterLevelChanged, bullet splashes) because the module adds it to the map's
@@ -33,7 +31,7 @@ function WLWater.IsSlime(liquid)
     return tostring(liquid):lower() == "slime";
 end
 
---- The colour of a liquid when it is drawn as a solid colour or outlined (also the Water Volume
+--- The colour of a liquid when it is drawn as a solid colour (also the Water Volume
 --- tool's defaults): blue for water, murky green for slime. Returns r, g, b (0-255).
 function WLWater.LiquidColor(liquid)
     if WLWater.IsSlime(liquid) then return 45, 47, 27; end
@@ -61,7 +59,16 @@ end
 --- The material a liquid starts with: what a map's water brush of that liquid uses.
 function WLWater.DefaultMaterial(liquid)
     if WLWater.IsSlime(liquid) then return "nature/water_movingplane_dx70"; end
-    return "nature/water_movingplane";
+    return "gm_construct/water_13";
+end
+
+--- How far above the bottom of the box mins..maxs the bottom face is drawn: clear of the floor
+--- it rests on, which it would flicker against.
+---@param mins Vector
+---@param maxs Vector
+---@return number
+function WLWater.BottomGap(mins, maxs)
+    return WLWater.ContactDepth + math.min(1, (maxs.z - mins.z) * 0.25);
 end
 
 --- The limits of the fluid options (`waterleveler.AttachFluid`). Density is in kg/m³: with more

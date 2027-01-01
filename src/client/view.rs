@@ -118,13 +118,15 @@ const DRAW_WORLD: usize = 1;
 const DRAW_TRANSLUCENT: usize = 2;
 const HAS_TRANSLUCENT: usize = 3;
 const SET_FOG: usize = 4;
+const TOUCHES: usize = 5;
 /// The functions of `IVRenderView` that are replaced: slot and replacement.
-const HOOKS: [(usize, *const ()); 5] = [
+const HOOKS: [(usize, *const ()); 6] = [
     (10, get_fog_volume as *const ()),
     (13, draw_world as *const ()),
     (18, draw_translucent as *const ()),
     (33, has_translucent as *const ()),
     (30, set_fog as *const ()),
+    (34, touches as *const ()),
 ];
 /// The client's `PruneWorldListInfo`.
 static PRUNE: AtomicUsize = AtomicUsize::new(0);
@@ -198,12 +200,14 @@ pub(crate) unsafe fn world_pointer_of(set_fog: *const u8) -> Option<usize> {
 }
 
 /// The water of a view from `eye`: the volume the eye is in, else the one whose surface is the
-/// closest below it. Only flat surfaces: the game's water has one height.
+/// closest below it. Only flat surfaces: the game's water has one height. Switched-off volumes
+/// count: the tool's preview is one.
 /// Gives the volume, its height, and the point of its surface closest to the eye.
 pub(crate) fn water_for(
-    volumes: &[Volume],
+    volumes: &VolumeList,
     eye: [f32; 3],
 ) -> Option<(&Volume, f32, [f32; 3], bool)> {
+    let all = || volumes.iter().chain(&volumes.dormant);
     let height = |v: &Volume| {
         v.hull
             .as_ref()
@@ -213,8 +217,7 @@ pub(crate) fn water_for(
     let level = |v: &&Volume| {
         let h = height(v)?;
         volumes
-            .iter()
-            .filter(|o| o.id == v.id)
+            .with_id(v.id)
             .all(|o| height(o).is_some_and(|o| (o - h).abs() < 0.1))
             .then_some(h)
     };
@@ -225,12 +228,11 @@ pub(crate) fn water_for(
             h,
         ]
     };
-    if let Some(v) = volumes.iter().find(|v| v.contains_point(eye)) {
+    if let Some(v) = all().find(|v| v.contains_point(eye)) {
         let h = v.materials.and_then(|_| level(&v))?;
         return Some((v, h, closest(v, h), true));
     }
-    volumes
-        .iter()
+    all()
         .filter(|v| v.materials.is_some())
         .filter_map(|v| {
             let h = level(&v).filter(|h| eye[2] > *h)?;
@@ -422,6 +424,33 @@ unsafe extern "C" fn set_fog(this: *mut c_void, index: i32, by_height: bool) {
         let none = NO_FOG.load(Ordering::Relaxed) && SHOWN.load(Ordering::Relaxed);
         // There is no water -1: the engine turns the fog off.
         original(this, if none { -1 } else { index }, by_height);
+    }
+}
+
+/// Whether a box touches the water `index`. The client asks it of the view's near plane: across the
+/// surface both the world above and the world below are drawn.
+unsafe extern "C" fn touches(
+    this: *mut c_void,
+    min: *const f32,
+    max: *const f32,
+    index: i32,
+) -> bool {
+    unsafe {
+        let shown = VIEW.lock_unpoisoned().as_ref().and_then(|view| {
+            let ours = view.lists.as_ref()?.waters.len() - 1;
+            view.shown.filter(|_| index as usize == ours)
+        });
+        let Some(shown) = shown else {
+            let original: unsafe extern "C" fn(*mut c_void, *const f32, *const f32, i32) -> bool =
+                original(TOUCHES);
+            return original(this, min, max, index);
+        };
+        let [min, max] = [min, max].map(|p| p.cast::<[f32; 3]>().read_unaligned());
+        let found = VOLUMES
+            .lock_unpoisoned()
+            .with_id(shown.id)
+            .any(|v| (0..3).all(|i| min[i] <= v.max[i] && max[i] >= v.min[i]));
+        found
     }
 }
 
