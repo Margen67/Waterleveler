@@ -258,7 +258,7 @@ local function setBuoyancy(ent, on)
         local phys = ent:GetPhysicsObjectNum(i);
         if IsValid(phys) then
             if on then
-                phys:SetMaterial(phys:GetMaterial()); -- the material's own ratio again
+                phys:SetMass(phys:GetMass()); -- works its own ratio out again
             else
                 phys:SetBuoyancyRatio(0);
             end
@@ -430,6 +430,9 @@ hook.Add("Tick", "wl_volumes_follow", function()
             end
 
             if m then
+                -- A change of its mass gives the parent its own buoyancy back, as does picking it up
+                -- on the x86-64 branch. It cannot float without moving.
+                if b.floats then setBuoyancy(parent, false); end
                 local moved = moveFluid(e, b);
                 for _, extra in ipairs(e.WLExtras or {}) do
                     if IsValid(extra) then moved = moveFluid(extra, b) or moved; end
