@@ -117,8 +117,11 @@ pub(crate) struct VolumeList {
     pub(crate) list: Vec<Volume>,
     /// Volumes switched off (`set_active`): kept with their ids, but no query sees them.
     pub(crate) dormant: Vec<Volume>,
-    /// While set, edits leave the engine's brushes stale; `end_batch` rebuilds them once.
-    pub(crate) batching: bool,
+    /// The volume the tool is about to make, which only the drawing of a view's water sees. It does
+    /// not count towards the limit.
+    pub(crate) preview: Vec<Volume>,
+    /// How many batches are open. Edits leave the engine's brushes stale until the last one ends.
+    pub(crate) batches: usize,
     /// Whether the engine's brushes are behind the list.
     stale: bool,
 }
@@ -128,7 +131,8 @@ impl VolumeList {
         Self {
             list: Vec::new(),
             dormant: Vec::new(),
-            batching: false,
+            preview: Vec::new(),
+            batches: 0,
             stale: false,
         }
     }
@@ -140,38 +144,38 @@ impl VolumeList {
     pub(crate) fn clear(&mut self) {
         self.list.clear();
         self.dormant.clear();
+        self.preview.clear();
+    }
+
+    /// The list that the volumes with the id are in, whether they are active, and where the first
+    /// is. They were added at once and are switched at once, so they are side by side.
+    fn find(&mut self, id: u32) -> Option<(&mut Vec<Volume>, bool, usize)> {
+        let lists = [&mut self.list, &mut self.dormant, &mut self.preview];
+        lists.into_iter().enumerate().find_map(|(i, list)| {
+            let first = list.iter().position(|v| v.id == id)?;
+            Some((list, i == 0, first))
+        })
     }
 
     /// Removes every volume with the id. Returns whether they were active, if there were any.
     pub(crate) fn remove(&mut self, id: u32) -> Option<bool> {
-        let active = self.edit(id, |_| {})?;
-        let list = if active {
-            &mut self.list
-        } else {
-            &mut self.dormant
-        };
+        let (list, active, _) = self.find(id)?;
         list.retain(|v| v.id != id);
         Some(active)
     }
 
     /// Every volume with the id, active or not.
     pub(crate) fn with_id(&self, id: u32) -> impl Iterator<Item = &Volume> {
-        self.list
-            .iter()
-            .chain(&self.dormant)
-            .filter(move |v| v.id == id)
+        let lists = [&self.list, &self.dormant, &self.preview];
+        lists.into_iter().flatten().filter(move |v| v.id == id)
     }
 
     /// Runs `edit` on every volume with the id. Returns whether they are active, if there are any.
-    /// They were added at once and are switched at once, so they are side by side in one list.
-    pub(crate) fn edit(&mut self, id: u32, mut edit: impl FnMut(&mut Volume)) -> Option<bool> {
-        let lists = [(true, &mut self.list), (false, &mut self.dormant)];
-        lists.into_iter().find_map(|(active, list)| {
-            let first = list.iter().position(|v| v.id == id)?;
-            let same = list[first..].iter_mut().take_while(|v| v.id == id);
-            same.for_each(&mut edit);
-            Some(active)
-        })
+    pub(crate) fn edit(&mut self, id: u32, edit: impl FnMut(&mut Volume)) -> Option<bool> {
+        let (list, active, first) = self.find(id)?;
+        let same = list[first..].iter_mut().take_while(|v| v.id == id);
+        same.for_each(edit);
+        Some(active)
     }
 
     /// Switches the volumes with this id on or off: an off volume is in no query (nor in the
@@ -212,9 +216,11 @@ impl VolumeList {
             .unwrap_or_default()
     }
 
-    /// True if `p` is inside any volume.
-    pub(crate) fn contains(&self, p: [f32; 3]) -> bool {
-        self.list.iter().any(|v| v.contains_point(p))
+    /// True if `p` is inside any volume, or inside the one with the id `only`.
+    pub(crate) fn contains(&self, p: [f32; 3], only: Option<u32>) -> bool {
+        self.list
+            .iter()
+            .any(|v| only.is_none_or(|id| v.id == id) && v.contains_point(p))
     }
 }
 
@@ -239,13 +245,19 @@ pub(crate) struct VolumesGuard {
 }
 
 impl VolumesGuard {
-    /// Starts a batch: edits skip the brush rebuild until `end_batch`.
+    /// Starts a batch: edits skip the brush rebuild until its `end_batch`. One can be in another.
     pub(crate) fn begin_batch(&mut self) {
-        self.guard.batching = true;
+        self.guard.batches += 1;
     }
 
     pub(crate) fn end_batch(&mut self) {
-        self.guard.batching = false;
+        self.guard.batches = self.guard.batches.saturating_sub(1);
+    }
+
+    /// Makes `volumes` the preview, in place of the last one. No brush is made from it.
+    pub(crate) fn set_preview(&mut self, volumes: impl IntoIterator<Item = Volume>) {
+        self.guard.preview.clear();
+        self.guard.preview.extend(volumes);
     }
 
     /// Moves the volumes with this id (see `Volume::move_to`). A current stays one however it is
@@ -314,7 +326,7 @@ impl Drop for VolumesGuard {
             self.note_currents();
             self.guard.stale = true;
         }
-        if !self.guard.batching && std::mem::take(&mut self.guard.stale) {
+        if self.guard.batches == 0 && std::mem::take(&mut self.guard.stale) {
             crate::shared::engine_brushes::sync(&self.guard);
         }
     }

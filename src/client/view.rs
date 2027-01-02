@@ -218,14 +218,13 @@ pub(crate) unsafe fn world_pointer_of(set_fog: *const u8) -> Option<usize> {
 }
 
 /// The water of a view from `eye`: the volume the eye is in, else the closest one (from above,
-/// the closest surface). Only flat surfaces: the game's water has one height. Switched-off volumes
-/// count: the tool's preview is one.
+/// the closest surface). Only flat surfaces: the game's water has one height. The tool's preview counts.
 /// Gives the volume, its height, and the point of it closest to the eye.
 pub(crate) fn water_for(
     volumes: &VolumeList,
     eye: [f32; 3],
 ) -> Option<(&Volume, f32, [f32; 3], bool)> {
-    let lists = || [&volumes.list, &volumes.dormant].into_iter();
+    let lists = || [&volumes.list, &volumes.preview].into_iter();
     let height = |v: &Volume| {
         v.hull
             .as_ref()

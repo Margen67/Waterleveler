@@ -104,6 +104,45 @@ pub(crate) fn indexes_a_list(code: &[Instruction]) -> bool {
     signed && bounded && indexed
 }
 
+/// The offset in `return entity ? entity->field : nullptr`, as `IServerGameEnts::BaseEntityToEdict`
+/// is: a check of the argument (in the register `entity`), one load from it, and nothing else but a frame.
+#[cfg(any(feature = "server", test))]
+pub(crate) fn edict_field(code: &[Instruction], entity: Register) -> Option<usize> {
+    let end = code.iter().position(|i| i.code() == Code::Retnq)?;
+    let mut body = code[..end].iter().filter(|i| {
+        let frame = matches!(i.code(), Code::Push_r64 | Code::Pop_r64)
+            || i.code() == Code::Mov_rm64_r64 && i.op0_register() == Register::RBP;
+        !frame
+    });
+    let (Some(test), Some(null), Some(load), None) =
+        (body.next(), body.next(), body.next(), body.next())
+    else {
+        return None;
+    };
+    // Null goes past the return, to where a zero is made.
+    let zero = code
+        .iter()
+        .find(|i| i.ip() == null.near_branch_target())
+        .is_some_and(|i| {
+            matches!(i.code(), Code::Xor_r32_rm32 | Code::Xor_rm32_r32)
+                && i.op0_register() == Register::EAX
+                && i.op1_register() == Register::EAX
+        });
+    let known = test.code() == Code::Test_rm64_r64
+        && test.op0_register() == entity
+        && test.op1_register() == entity
+        && null.code() == Code::Je_rel8_64
+        && zero
+        && load.code() == Code::Mov_r64_rm64
+        && load.op0_register() == Register::RAX
+        && load.memory_base() == entity
+        && load.memory_index() == Register::None
+        && !load.has_segment_prefix();
+    usize::try_from(load.memory_displacement64())
+        .ok()
+        .filter(|at| known && (8..0x100).contains(at) && at.is_multiple_of(8))
+}
+
 /// From `IPhysicsFluidController::GetDensity`, whose whole body is `return this->attacher->density`:
 /// the offset of the attacher in the controller, and that of the density in the attacher.
 pub(crate) fn density_fields(code: &[Instruction]) -> Result<(usize, usize), &'static str> {

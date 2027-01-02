@@ -19,6 +19,11 @@ pub(crate) const CREATE_FLUID_SLOT: usize = 11;
 
 pub(crate) const DESTROY_FLUID_SLOT: usize = 12;
 
+/// `IServerGameEnts::BaseEntityToEdict`, and the register its entity is in.
+pub(crate) const BASE_ENTITY_TO_EDICT_SLOT: usize = 4;
+
+pub(crate) const ENTITY_ARGUMENT: iced_x86::Register = iced_x86::Register::RDX;
+
 /// `IPhysicsEnvironment::GetObjectList`.
 pub(crate) const GET_OBJECT_LIST_SLOT: usize = 47;
 

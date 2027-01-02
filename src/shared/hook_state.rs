@@ -23,7 +23,7 @@ pub(crate) unsafe fn install() -> Result<(), &'static str> {
             return Ok(());
         }
         let base = server_base()?;
-        EDICT.store(find_edict(base)?, Ordering::Relaxed);
+        EDICT.store(find_edict()?, Ordering::Relaxed);
         *slot = Some(install_detour(
             find_set_water_level(base)?,
             hook_set_water_level as *const (),

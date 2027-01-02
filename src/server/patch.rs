@@ -55,19 +55,12 @@ pub(crate) unsafe fn find_set_water_level(base: *const u8) -> Result<*mut u8, &'
     }
 }
 
-/// `CBaseEntity::m_pPev`'s offset in the server module at `base`. `ENTINDEX(entity)`, which is
-/// inlined in hundreds of places, is the only code that reads a pointer, checks it and takes the
-/// 16-bit number at its +6, so nearly all of the matches name the offset.
-pub(crate) unsafe fn find_edict(base: *const u8) -> Result<usize, &'static str> {
-    const ENT_INDEX_SIG: &str = "48 8B ?? ?? 48 85 ?? 74 ?? 0F BF ?? 06";
+/// `CBaseEntity::m_pPev`'s offset, from the game's own `IServerGameEnts::BaseEntityToEdict`.
+pub(crate) unsafe fn find_edict() -> Result<usize, &'static str> {
     unsafe {
-        let matches = scan_sig_all(base, ENT_INDEX_SIG)?;
-        let mut counts = [0; 256];
-        for at in &matches {
-            counts[usize::from(at.add(3).read())] += 1;
-        }
-        (0..counts.len())
-            .find(|&offset| counts[offset] > 9 && counts[offset] * 10 > matches.len() * 9)
+        let ents = interface!(SERVER, c"ServerGameEnts001")?;
+        let convert: *const u8 = vfn(ents, BASE_ENTITY_TO_EDICT_SLOT);
+        edict_field(&decode_at(convert, 32), ENTITY_ARGUMENT)
             .ok_or("the entity's index was not found (different game build?)")
     }
 }

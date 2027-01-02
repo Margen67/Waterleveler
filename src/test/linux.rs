@@ -106,13 +106,14 @@ pub(crate) fn linux_patches_install_on_the_mapped_server_so() {
 unsafe fn patches_install(build: &Build, d: &[u8]) {
     use linux_sigs as l;
     unsafe {
-        let base = map_elf(d);
+        let (base, size) = map_elf_sized(d);
         // the executable segments back to r-x so the real make_writable path is used
         extern "C" {
             fn mprotect(addr: *mut c_void, len: usize, prot: i32) -> i32;
         }
         let text = find_set_water_level(base).expect(build.name);
-        assert_eq!(find_edict(base), Ok(0x40), "{}", build.name);
+        let lookup = EDICT_LOOKUPS[if build.name.contains("dev") { 1 } else { 2 }];
+        edict_lookup_is_in(std::slice::from_raw_parts(base, size), lookup.0);
         let page = (text as usize & !4095) as *mut c_void;
         assert_eq!(mprotect(page, 4096, 5), 0, "r-x");
 

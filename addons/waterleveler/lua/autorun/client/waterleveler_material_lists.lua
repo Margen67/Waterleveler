@@ -1,8 +1,8 @@
 -- SPDX-License-Identifier: AGPL-3.0-or-later
 -- Copyright (C) 2026 Margen67
 -- The materials the material window lists by default, by game: the ones that make sense for a
--- liquid. `water` and `slime` are for that liquid only, `either` for both. Names are relative to
--- materials/, without .vmt; one that the game does not have is left out of the list.
+-- liquid, `water` and `slime`. Names are relative to materials/, without .vmt; one that the game
+-- does not have is left out of the list.
 WLWater = WLWater or {};
 --- `folders` are the game's search paths (a game can be several: Half-Life 2 and its episodes),
 --- `icon` is shown in the window's game list, and `always` shows the game even when it is not
@@ -43,8 +43,7 @@ WLWater.MaterialGames = {
         title = "Team Fortress 2",
         folders = {"tf"},
         icon = "games/16/tf.png",
-        water = {"swamp/water/water_murky", "swamp/water/water_swamp", "water/water_2fort", "water/water_2fort_dx80", "water/water_doublecross", "water/water_hydro_cheap", "water/water_hydro_cheap_dx80", "water/water_moon_redbase", "water/water_powerhouse", "water/water_sawmill", "water/water_underworld", "water/water_underworld2", "water/water_well", "water/water_well_dx80"},
-        either = {"water/water_island_dx80"},
+        water = {"swamp/water/water_murky", "swamp/water/water_swamp", "water/water_2fort", "water/water_2fort_dx80", "water/water_doublecross", "water/water_hydro_cheap", "water/water_hydro_cheap_dx80", "water/water_island_dx80", "water/water_moon_redbase", "water/water_powerhouse", "water/water_sawmill", "water/water_underworld", "water/water_underworld2", "water/water_well", "water/water_well_dx80"},
     },
     {
         key = "portal2",
@@ -53,6 +52,11 @@ WLWater.MaterialGames = {
         icon = "games/16/portal2.png",
         slime = {"nature/water_bottomless_pit_01", "nature/water_glados_01"},
     },
+};
+
+--- Materials that are only for one liquid, so that even the full list of the other leaves them out.
+WLWater.MaterialLiquid = {
+    ["water/water_island_dx80"] = "water"
 };
 
 --- Games that are never listed.

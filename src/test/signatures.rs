@@ -137,7 +137,7 @@ pub(crate) fn hooked_functions_are_found_in_server_dll() {
     let base = img.as_ptr();
     unsafe {
         let set = find_set_water_level(base).expect("SetWaterLevel");
-        assert_eq!(find_edict(base), Ok(0x30));
+        edict_lookup_is_in(&img, EDICT_LOOKUPS[0].0);
         // mov [rsp+8], rbx
         assert_eq!(
             std::slice::from_raw_parts(set, 5),
@@ -179,9 +179,6 @@ pub(crate) fn an_ambiguous_or_missing_function_is_refused() {
         img[touch + 0x60..touch + 0x90].fill(0xCC);
         assert!(find_set_water_level(img.as_ptr()).is_err());
         assert!(find_fluid_end_touch(img.as_ptr()).is_err());
-        img.truncate(0x1000);
-        img.resize(pe.size_of_image, 0xCC);
-        assert!(find_edict(img.as_ptr()).is_err());
     }
 }
 
@@ -362,7 +359,13 @@ pub(crate) fn a_view_gets_the_right_water() {
         seen_in(&volumes, [2400.0, 50.0, 90.0]),
         Some((5, 50.0, false))
     );
-    // The tool's preview is switched off for everything else.
+    // Nothing but this sees the tool's preview; a switched-off volume is not seen here either.
     volumes.set_active(1, false);
-    assert_eq!(seen_in(&volumes, [50.0, 50.0, 20.0]), Some((1, 50.0, true)));
+    assert_ne!(seen_in(&volumes, [50.0, 50.0, 20.0]).map(|v| v.0), Some(1));
+    let count = volumes.len();
+    volumes.preview = vec![pool(6, 0.0, 50.0, true)];
+    assert_eq!(seen_in(&volumes, [50.0, 50.0, 20.0]), Some((6, 50.0, true)));
+    assert!(!volumes.contains([50.0, 50.0, 20.0], None) && volumes.len() == count);
+    assert_eq!(volumes.remove(6), Some(false));
+    assert_eq!(volumes.preview.len(), 0);
 }

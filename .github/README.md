@@ -104,13 +104,13 @@ The engine side only (no entity, no drawing, clients are not told):
 local id = waterleveler.AddVolume(x1, y1, z1, x2, y2, z2 [, liquid])   -- "water" (default) or "slime"
 waterleveler.RemoveVolume(id)
 waterleveler.ClearVolumes()
-waterleveler.PointInVolume(x, y, z)
+waterleveler.PointInVolume(x, y, z [, id])   -- in any volume, or in that one
 local id, nx, ny, nz, dist = waterleveler.AddHull({x1, y1, z1, x2, y2, z2, ...} [, liquid])  -- convex shape
 ```
 
 `AddHull` takes the corners of a convex shape, what Hammer's Vertex tool can make: the hull of up to 256 points, with at most 128 faces. It returns the surface plane too: the most upward-facing face, which is the only face the engine treats as the water's surface. `waterleveler.CreateHull(points [, liquid])` takes a table of Vectors. `WLWater.SpawnHull(ply, points [, opts])` is `WLWater.Spawn` for a hull (entity, drawing, buoyancy that follows the shape, undo); `waterleveler_testhull [prism|diamond|slope]` makes one at the aim point.
 
-A shape that is not convex is a group of hulls under one id: `AddHullGroup({points, points, ...} [, liquid])` (at most 32 hulls; they may touch or overlap), `waterleveler.CreateHullGroup(hulls [, liquid])` with Vectors, and `WLWater.SpawnHullGroup(ply, hulls [, opts])` (at most 2000 points in all, which is what fits in one net message) for the entity, drawing, buoyancy and undo. The volume is wherever any hull is, the joints between hulls are not drawn, every hull (split by its upward faces) has its own buoyancy and splash height, and removing the id, the entity or the undo entry removes the whole group. `waterleveler_testhull [l|step|u|ring]` makes one at the aim point.
+A shape that is not convex is a group of hulls under one id: `AddHullGroup({points, points, ...} [, liquid])` (at most 32 hulls; they may touch or overlap), `waterleveler.CreateHullGroup(hulls [, liquid])` with Vectors, and `WLWater.SpawnHullGroup(ply, hulls [, opts])` (at most 2000 points in all, which is what fits in one net message) for the entity, drawing, buoyancy and undo. The volume is wherever any hull is, the joints between hulls are not drawn, every surface height has its own buoyancy and splashes (hulls with one surface between them share it), and removing the id, the entity or the undo entry removes the whole group. `waterleveler_testhull [l|step|u|ring]` makes one at the aim point.
 
 `waterleveler.CreateVolume(center, size [, anchor])` takes a Vector or a number as the size, and an anchor of `"center"` (default), `"bottom"` or `"mins"`.
 

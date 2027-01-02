@@ -159,9 +159,7 @@ net.Receive("wl_volumes", function()
             waterlevelercore.SetBrushes(ownBrushes);
         end
     elseif mode == modeAdd then
-        -- The module rebuilds its index once for the whole message, not once per volume.
-        if waterlevelercore then waterlevelercore.BeginBatch(); end
-        local ok, err = pcall(function()
+        WLWater.Batch(waterlevelercore, function()
             repeat
                 local b = readBox();
                 if byId[b.id] then removeBox(byId[b.id]); end
@@ -181,17 +179,13 @@ net.Receive("wl_volumes", function()
                 if b.current and b.moduleId then waterlevelercore.SetVolumeCurrent(b.moduleId, b.current[1], b.current[2], b.current[3]); end
             until not net.ReadBool()
         end);
-
-        if waterlevelercore then waterlevelercore.EndBatch(); end
-        if not ok then ErrorNoHalt(err .. "\n"); end
     elseif mode == modeRemove then
-        if waterlevelercore then waterlevelercore.BeginBatch(); end
-        for _ = 1, net.ReadUInt(16) do
-            local b = byId[net.ReadUInt(32)];
-            if b then removeBox(b); end
-        end
-
-        if waterlevelercore then waterlevelercore.EndBatch(); end
+        WLWater.Batch(waterlevelercore, function()
+            for _ = 1, net.ReadUInt(16) do
+                local b = byId[net.ReadUInt(32)];
+                if b then removeBox(b); end
+            end
+        end);
     end
 
     updateHooks();
@@ -199,26 +193,26 @@ end);
 
 -- Parented volumes follow their entity here too, so that the client's own prediction and
 -- drawing are where the water is.
-local function follow()
-    local batching = false;
+local function followAll()
+    local last, here, pos, ang; -- volumes of one parent are often together
     for _, b in pairs(parented) do
-        local parent = Entity(b.parent);
-        local rows = IsValid(parent) and not parent:IsDormant() and WLWater.Follow(b, parent);
-        if rows then
+        if b.parent ~= last then
+            last = b.parent;
+            local parent = Entity(last);
+            here = IsValid(parent) and not parent:IsDormant();
+            if here then pos, ang = WLWater.ParentPose(parent); end
+        end
+
+        if here and WLWater.Follow(b, pos, ang) then
             -- The draw order, and where it is culled from, follow.
             drawDirty, b.radius = true, nil;
-            if waterlevelercore and b.moduleId then
-                if not batching then
-                    batching = true;
-                    waterlevelercore.BeginBatch();
-                end
-
-                waterlevelercore.MoveVolume(b.moduleId, rows);
-            end
+            if waterlevelercore and b.moduleId then waterlevelercore.MoveVolume(b.moduleId, WLWater.Rows(b)); end
         end
     end
+end
 
-    if batching then waterlevelercore.EndBatch(); end
+local function follow()
+    WLWater.Batch(waterlevelercore, followAll);
 end
 
 -- The Water Volume tool picks the material. Any material path works, for example
@@ -1694,8 +1688,8 @@ drawFill = function(bx, top, late)
     pendingReset = true;
 end;
 
--- What the Water Volume tool is about to make: drawn with the volumes, and in the module a
--- switched-off volume (only the drawing of a view's water sees it).
+-- What the Water Volume tool is about to make: drawn with the volumes, and the module's preview
+-- (only the drawing of a view's water sees it).
 local ghost, ghostId, ghostWater, ghostChanges, ghostHeight;
 local ghostBase, ghostAt = Vector(), {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
 local function dropGhost()
@@ -1713,7 +1707,7 @@ function WLWater.SetPreview(v)
     ghost = v;
     if toggled then updateHooks(); end
     local entry = v and v.material ~= "" and mat(v.material, v.look) or nil;
-    if v then v.entry = entry; end
+    if v then v.entry, v.moduleId = entry, nil; end
     if not canBeWater then return; end
     local water = entry and entry.water;
     if not v or not water then
@@ -1726,18 +1720,16 @@ function WLWater.SetPreview(v)
     if not ghostId or ghostChanges ~= v.changes or math.abs(ghostHeight - height) > 0.05 then
         dropGhost();
         ghostChanges, ghostHeight, ghostWater = v.changes, height, nil;
-        waterlevelercore.BeginBatch();
         if v.hulls then
             ghostBase:Zero();
-            ghostId = waterlevelercore.AddHullGroup(WLWater.FlatPoints(v.hulls));
+            ghostId = waterlevelercore.AddHullGroup(WLWater.FlatPoints(v.hulls), nil, true);
         else
             ghostBase:Set(v.mins);
-            ghostId = waterlevelercore.AddVolume(v.mins.x, v.mins.y, v.mins.z, v.maxs.x, v.maxs.y, v.maxs.z);
+            ghostId = waterlevelercore.AddVolume(v.mins.x, v.mins.y, v.mins.z, v.maxs.x, v.maxs.y, v.maxs.z, nil, true);
         end
 
-        if ghostId then waterlevelercore.SetVolumeActive(ghostId, false); end
-        waterlevelercore.EndBatch();
         if not ghostId then return; end
+        waterlevelercore.SetVolumeActive(ghostId, false); -- for an older module: it is a volume there
     end
 
     if ghostWater ~= water then
@@ -1856,12 +1848,13 @@ local function drawAfter(depth, skybox)
     if not (depth or skybox) then drawAll(true); end
 end
 
--- The first volume around the point, and how deep the point is below the top of its box.
-local function volumeAt(p)
+-- The first volume whose box is around the point, and how deep the point is below the top of it. With
+-- `exact` the point has to be in the volume itself, if the module can tell.
+local function volumeAt(p, exact)
     for i, b in ipairs(boxes) do
         -- A parented volume's box is in the shape's own space.
         local q = b.matrix and b.matrix:GetInverseTR() * p or p;
-        if q.x >= b.mins.x and q.x <= b.maxs.x and q.y >= b.mins.y and q.y <= b.maxs.y and q.z >= b.mins.z and q.z <= b.maxs.z then return i, b.maxs.z - q.z; end
+        if q.x >= b.mins.x and q.x <= b.maxs.x and q.y >= b.mins.y and q.y <= b.maxs.y and q.z >= b.mins.z and q.z <= b.maxs.z and not (exact and b.hull and b.moduleId and not waterlevelercore.PointInVolume(p.x, p.y, p.z, b.moduleId)) then return i, b.maxs.z - q.z; end
     end
 end
 
@@ -1919,7 +1912,7 @@ local function drawOverlay()
     local ply = LocalPlayer();
     if ply:WaterLevel() < 3 or not ply:Alive() then return; end
     if canBeWater and select(2, waterlevelercore.ViewWater()) then return; end
-    local i = volumeAt(ply:EyePos());
+    local i = volumeAt(ply:EyePos(), true);
     if not i then return; end
     local warp = warpFor(boxes[i].material or "");
     if not warp then return; end

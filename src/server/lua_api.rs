@@ -3,7 +3,7 @@
 
 use crate::shared::engine_brushes;
 use crate::*;
-use gmod::lua::{LuaFunction, State, LUA_TNUMBER, LUA_TTABLE, LUA_TUSERDATA};
+use gmod::lua::{LuaFunction, State, LUA_TNIL, LUA_TNUMBER, LUA_TTABLE, LUA_TUSERDATA};
 use std::borrow::Cow;
 use std::ffi::{c_void, CStr};
 
@@ -144,6 +144,63 @@ pub(crate) unsafe fn l_attach_fluid(l: State) -> i32 {
     unsafe { or_fail(l, || attach_fluid(l)) }
 }
 
+/// Reads the options of `AttachFluid` in the table at `idx` into `fluid`.
+unsafe fn read_fluid(l: State, idx: i32, fluid: &mut FluidSettings) -> Result<(), String> {
+    unsafe {
+        l.get_field(idx, c"aerodynamics".as_ptr());
+        fluid.aerodynamics = l.get_boolean(-1);
+        l.set_top(-2);
+        l.get_field(idx, c"contents".as_ptr());
+        let liquid = parse_liquid(l, -1);
+        l.set_top(-2);
+        fluid.contents = liquid?;
+        if fluid.contents == Contents::SLIME {
+            fluid.density = SLIME_DENSITY;
+        }
+        let [x, y, z] = &mut fluid.current;
+        for (name, slot) in [
+            (c"density", &mut fluid.density),
+            (c"damping", &mut fluid.damping),
+            (c"friction", &mut fluid.friction),
+            (c"torque", &mut fluid.torque),
+            (c"viscosity", &mut fluid.viscosity),
+            (c"viscosityinput", &mut fluid.viscosity_input),
+            (c"balldamping", &mut fluid.ball_damping),
+            (c"currentx", x),
+            (c"currenty", y),
+            (c"currentz", z),
+        ] {
+            l.get_field(idx, name.as_ptr());
+            let kind = l.lua_type(-1);
+            if kind == LUA_TNUMBER {
+                *slot = l.to_number(-1) as f32;
+            }
+            l.set_top(-2);
+            if kind != LUA_TNUMBER && kind != LUA_TNIL {
+                return Err(format!("{} must be a number", name.to_string_lossy()));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// waterleveler.CheckFluid(options) -> true | nil, err: whether `AttachFluid` takes these options.
+#[gmod::lua_function]
+pub(crate) unsafe fn l_check_fluid(l: State) -> i32 {
+    unsafe {
+        or_fail(l, || {
+            if l.lua_type(1) != LUA_TTABLE {
+                return Err("CheckFluid needs a table".into());
+            }
+            let mut fluid = FluidSettings::default();
+            read_fluid(l, 1, &mut fluid)?;
+            fluid.check()?;
+            l.push_boolean(true);
+            Ok(1)
+        })
+    }
+}
+
 // The body is a separate function: the `lua_function` macro cannot parse the `c"..."` literals.
 unsafe fn attach_fluid(l: State) -> Result<i32, Cow<'static, str>> {
     unsafe {
@@ -183,33 +240,7 @@ unsafe fn attach_fluid(l: State) -> Result<i32, Cow<'static, str>> {
             opts = 7;
         }
         if opts != 0 {
-            let num = |name: &CStr, slot: &mut f32| {
-                l.get_field(opts, name.as_ptr());
-                if l.lua_type(-1) == LUA_TNUMBER {
-                    *slot = l.to_number(-1) as f32;
-                }
-                l.set_top(-2);
-            };
-            num(c"damping", &mut fluid.damping);
-            num(c"friction", &mut fluid.friction);
-            num(c"torque", &mut fluid.torque);
-            num(c"viscosity", &mut fluid.viscosity);
-            num(c"viscosityinput", &mut fluid.viscosity_input);
-            num(c"balldamping", &mut fluid.ball_damping);
-            num(c"currentx", &mut fluid.current[0]);
-            num(c"currenty", &mut fluid.current[1]);
-            num(c"currentz", &mut fluid.current[2]);
-            l.get_field(opts, c"aerodynamics".as_ptr());
-            fluid.aerodynamics = l.get_boolean(-1);
-            l.set_top(-2);
-            l.get_field(opts, c"contents".as_ptr());
-            let liquid = parse_liquid(l, -1);
-            l.set_top(-2);
-            fluid.contents = liquid?;
-            if fluid.contents == Contents::SLIME {
-                fluid.density = SLIME_DENSITY;
-            }
-            num(c"density", &mut fluid.density);
+            read_fluid(l, opts, &mut fluid)?;
         }
         fluid.check()?;
         let id = hook_state::fluid_attach(obj as usize, v, &fluid)?;
@@ -253,8 +284,11 @@ pub(crate) unsafe fn l_bubble_clips(l: State) -> i32 {
 #[gmod::lua_function]
 pub(crate) unsafe fn l_entity_removed(l: State) {
     unsafe {
-        if let Some(idx) = ent_index(l, 1) {
-            override_remove(idx);
+        // Entities go all the time, and few ever have one.
+        if OVERRIDE_COUNT.load(Ordering::Relaxed) != 0 {
+            if let Some(idx) = ent_index(l, 1) {
+                override_remove(idx);
+            }
         }
     }
 }
@@ -310,6 +344,7 @@ pub(crate) unsafe fn open_server(l: State) -> i32 {
                 (c"BubbleClips", l_bubble_clips),
                 (c"SetMPEffects", l_set_mp_effects),
                 (c"AttachFluid", l_attach_fluid),
+                (c"CheckFluid", l_check_fluid),
                 (c"DetachFluid", l_detach_fluid),
                 (c"FluidCount", l_fluid_count),
                 (c"Set", l_set),

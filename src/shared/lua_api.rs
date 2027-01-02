@@ -151,9 +151,10 @@ pub(crate) unsafe fn parse_liquid(l: State, idx: i32) -> Result<Contents, &'stat
     }
 }
 
-/// waterleveler.AddVolume(x1, y1, z1, x2, y2, z2 [, liquid]) -> id | nil, err
+/// waterleveler.AddVolume(x1, y1, z1, x2, y2, z2 [, liquid [, preview]]) -> id | nil, err
 /// Adds a world-space box in which the engine sees water, or slime when `liquid` is
-/// "slime" ("water" is the default).
+/// "slime" ("water" is the default). With `preview` it only replaces the last preview, which the
+/// client can draw as the game's own water: nothing else sees it, and it is not one of the 256.
 #[gmod::lua_function]
 pub(crate) unsafe fn l_add_volume(l: State) -> i32 {
     unsafe {
@@ -171,7 +172,11 @@ pub(crate) unsafe fn l_add_volume(l: State) -> i32 {
             let contents = parse_liquid(l, 7)?;
             let min = [0, 1, 2].map(|k| v[k].min(v[k + 3]) as f32);
             let max = [0, 1, 2].map(|k| v[k].max(v[k + 3]) as f32);
-            l.push_number(f64::from(insert([(None, min, max)], contents)?));
+            l.push_number(f64::from(insert(
+                [(None, min, max)],
+                contents,
+                l.get_boolean(8),
+            )?));
             Ok(1)
         })
     }
@@ -184,21 +189,27 @@ fn insert(
         IntoIter: ExactSizeIterator,
     >,
     contents: Contents,
+    preview: bool,
 ) -> Result<u32, &'static str> {
     let shapes = shapes.into_iter();
     let mut vols = volumes();
-    if vols.len() + vols.dormant.len() + shapes.len() > MAX_VOLUMES {
+    if !preview && vols.len() + vols.dormant.len() + shapes.len() > MAX_VOLUMES {
         return Err("too many volumes (limit 256)");
     }
     let id = NEXT_VOLUME_ID.fetch_add(1, Ordering::Relaxed) + 1;
-    vols.extend(shapes.map(|(hull, min, max)| Volume {
+    let shapes = shapes.map(|(hull, min, max)| Volume {
         id,
         min,
         max,
         contents,
         hull,
         ..Volume::default()
-    }));
+    });
+    if preview {
+        vols.set_preview(shapes);
+    } else {
+        vols.extend(shapes);
+    }
     drop(vols);
     Ok(id)
 }
@@ -245,7 +256,7 @@ pub(crate) unsafe fn l_add_hull(l: State) -> i32 {
         or_fail(l, || {
             let points = read_points(l, 1, "AddHull")?;
             let contents = parse_liquid(l, 2)?;
-            add_hulls(l, vec![Hull::from_points(&points)?], contents)
+            add_hulls(l, vec![Hull::from_points(&points)?], contents, false)
         })
     }
 }
@@ -258,12 +269,13 @@ unsafe fn add_hulls(
     l: State,
     hulls: Vec<Built>,
     contents: Contents,
+    preview: bool,
 ) -> Result<i32, Cow<'static, str>> {
     let surface = Hull::group_surface(hulls.iter().map(|(h, ..)| h)).unwrap_or(hulls[0].0.surface);
     let hulls = hulls
         .into_iter()
         .map(|(h, min, max)| (Some(Arc::new(h)), min, max));
-    let id = insert(hulls, contents)?;
+    let id = insert(hulls, contents, preview)?;
     unsafe {
         l.push_number(f64::from(id));
         for c in surface {
@@ -276,11 +288,11 @@ unsafe fn add_hulls(
 /// A group has at most this many hulls.
 const MAX_GROUP_HULLS: i32 = 32;
 
-/// waterleveler.AddHullGroup({points, points, ...} [, liquid]) -> id, nx, ny, nz, dist | nil, err
+/// waterleveler.AddHullGroup({points, points, ...} [, liquid [, preview]]) -> id, nx, ny, nz, dist | nil, err
 /// Adds one volume made of several convex hulls (each a flat table of numbers, as for `AddHull`):
 /// a shape that is not convex, like an L. The hulls may touch or overlap. They share the id,
 /// so removing it removes them all. Returns the id and the surface plane of the group (its
-/// most upward-facing face).
+/// most upward-facing face). `preview` as for `AddVolume`.
 #[gmod::lua_function]
 pub(crate) unsafe fn l_add_hull_group(l: State) -> i32 {
     unsafe {
@@ -288,7 +300,7 @@ pub(crate) unsafe fn l_add_hull_group(l: State) -> i32 {
             let count = group_size(l, "AddHullGroup")?;
             let contents = parse_liquid(l, 2)?;
             let hulls = read_group(l, count, "AddHullGroup", |i| format!("hull {i}: "))?;
-            add_hulls(l, hulls, contents)
+            add_hulls(l, hulls, contents, l.get_boolean(3))
         })
     }
 }
@@ -479,14 +491,14 @@ pub(crate) fn l_clear_volumes(_l: State) {
     volumes().clear();
 }
 
-/// `waterleveler.BeginBatch()`: the changes made from now on reach the engine once, at
-/// `EndBatch`, instead of one by one. Always follow it with `EndBatch`.
+/// `waterleveler.BeginBatch()`: the changes made from now on reach the engine once, at its
+/// `EndBatch`, instead of one by one. Always follow it with `EndBatch`. Batches can be nested.
 #[gmod::lua_function]
 pub(crate) fn l_begin_batch(_l: State) {
     volumes().begin_batch();
 }
 
-/// `waterleveler.EndBatch()`: rebuilds the brushes once for what changed since `BeginBatch`.
+/// `waterleveler.EndBatch()`: rebuilds the brushes once for what changed, if no other batch is open.
 #[gmod::lua_function]
 pub(crate) fn l_end_batch(_l: State) {
     volumes().end_batch();
@@ -502,11 +514,13 @@ pub(crate) unsafe fn l_volume_count(l: State) -> i32 {
     }
 }
 
-/// waterleveler.PointInVolume(x, y, z) -> bool (pure lookup, no engine needed)
+/// waterleveler.PointInVolume(x, y, z [, id]) -> bool (pure lookup, no engine needed): in any
+/// volume, or in that one
 #[gmod::lua_function]
 pub(crate) unsafe fn l_point_in_volume(l: State) -> i32 {
     unsafe {
-        let inside = volumes().contains([1, 2, 3].map(|i| l.to_number(i) as f32));
+        let only = (l.lua_type(4) == LUA_TNUMBER).then(|| l.to_number(4) as u32);
+        let inside = volumes().contains([1, 2, 3].map(|i| l.to_number(i) as f32), only);
         l.push_boolean(inside);
         1
     }

@@ -219,17 +219,22 @@ fn hull_volumes_in_a_list_use_the_hull_for_every_point_query() {
     list.list.push(tri);
     list.list.push(water(2, [200.0; 3], [264.0; 3]));
     let outside_hull_inside_box = [50.0, 50.0, 10.0];
-    assert!(!list.contains(outside_hull_inside_box));
-    assert!(list.contains([10.0, 10.0, 10.0]));
-    assert!(list.contains([210.0; 3]));
+    assert!(!list.contains(outside_hull_inside_box, None));
+    assert!(list.contains([10.0, 10.0, 10.0], None));
+    assert!(list.contains([210.0; 3], None));
+    // One volume by its id.
+    assert!(
+        list.contains([10.0, 10.0, 10.0], Some(1)) && !list.contains([10.0, 10.0, 10.0], Some(2))
+    );
+    assert!(!list.contains(outside_hull_inside_box, Some(1)));
     // Among many.
     for i in 0..20 {
         let o = 1000.0 + 100.0 * i as f32;
         list.list.push(water(10 + i, [o; 3], [o + 10.0; 3]));
     }
-    assert!(!list.contains(outside_hull_inside_box));
-    assert!(list.contains([10.0, 10.0, 10.0]));
-    assert!(list.contains([1005.0; 3]));
+    assert!(!list.contains(outside_hull_inside_box, None));
+    assert!(list.contains([10.0, 10.0, 10.0], None));
+    assert!(list.contains([1005.0; 3], None));
 }
 
 fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
@@ -561,12 +566,12 @@ fn a_group_is_inside_wherever_any_of_its_hulls_is() {
     for v in vols {
         list.list.push(v);
     }
-    assert!(list.contains([5.0, 15.0, 5.0]));
-    assert!(list.contains([15.0, 5.0, 5.0]));
+    assert!(list.contains([5.0, 15.0, 5.0], None));
+    assert!(list.contains([15.0, 5.0, 5.0], None));
     // The notch of the L.
-    assert!(!list.contains([15.0, 15.0, 5.0]));
+    assert!(!list.contains([15.0, 15.0, 5.0], None));
     assert_eq!(list.remove(1), Some(true));
-    assert!(!list.contains([5.0, 15.0, 5.0]));
+    assert!(!list.contains([5.0, 15.0, 5.0], None));
 }
 
 #[test]
@@ -768,16 +773,16 @@ fn a_moved_volume_starts_from_its_first_shape_every_time() {
         "{:?}",
         list[0].max
     );
-    assert!(list.contains([92.0, 60.0, 4.0]));
-    assert!(!list.contains([32.0, 8.0, 4.0]));
+    assert!(list.contains([92.0, 60.0, 4.0], None));
+    assert!(!list.contains([32.0, 8.0, 4.0], None));
     assert_eq!(list[0].flow, [0.0, 10.0, 3.0], "the current turns with it");
     let surface = list[0].hull.as_deref().unwrap().surface;
     assert!((surface[2] - 1.0).abs() < 1e-5 && (surface[3] - 8.0).abs() < 1e-3);
     // Back where it was.
     let back = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0];
     list.edit(1, |v| v.move_to(&back));
-    assert!(list.contains([32.0, 8.0, 4.0]));
-    assert!(!list.contains([92.0, 60.0, 4.0]));
+    assert!(list.contains([32.0, 8.0, 4.0], None));
+    assert!(!list.contains([92.0, 60.0, 4.0], None));
     assert_eq!(list[0].flow, [10.0, 0.0, 3.0]);
 }
 

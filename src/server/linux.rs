@@ -8,6 +8,10 @@ pub(crate) const CREATE_FLUID_SLOT: usize = 12;
 
 pub(crate) const DESTROY_FLUID_SLOT: usize = 13;
 
+pub(crate) const BASE_ENTITY_TO_EDICT_SLOT: usize = 5;
+
+pub(crate) const ENTITY_ARGUMENT: iced_x86::Register = iced_x86::Register::RSI;
+
 pub(crate) const GET_OBJECT_LIST_SLOT: usize = 48;
 
 pub(crate) const GET_TEMP_ENTS_SLOT: usize = 33;

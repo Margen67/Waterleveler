@@ -8,16 +8,13 @@ util.AddNetworkString("wl_effects");
 -- What the volume's handle entity carries (set in WLWater.Spawn).
 ---@class Entity
 ---@field WLHalf Vector
----@field WLPoints Vector[]?
+---@field WLHulls Vector[][]? -- the hulls of a shape that is not a box, around its position
 ---@field WLSurface number[]?
 ---@field WLVolumeId integer
 ---@field WLFluidOptions table
 ---@field WLFluid integer
----@field WLExtras Entity[] -- the other pieces of its hulls
----@field WLRest Vector -- where a parented volume's entity was made
----@field WLPos Vector -- where the entity and fluid of a parented volume were last put
----@field WLAng Angle
----@field WLBuiltAt number?
+---@field WLError string? -- why it has no fluid
+---@field WLExtras Entity[] -- the fluids of its other surfaces
 ---@field DoNotDuplicate boolean?
 ---@field CHUNK_OFFSET Vector? -- set by the Infinite Map addon
 -- Buoyancy. Creates the same kind of engine object a map's
@@ -38,30 +35,30 @@ do
         -- The surface plane: a box's flat top, or a hull's most upward-facing face.
         -- (With the Infinite Map addon GetPos is global; the engine's plane is chunk-relative.)
         self.WLSurface = self.WLSurface or {0, 0, 1, (self.InfMap_GetPos or self.GetPos)(self).z + h.z};
-        self:Float(self.WLSurface);
+        self.WLError = self:Float(self.WLSurface);
     end
 
     -- Makes the physics object where the entity is, and a fluid of it with the surface plane
-    -- `surface`.
+    -- `surface`. Returns what went wrong, if anything did.
     function fluidEnt:Float(surface)
         local h = self.WLHalf;
         self:RemoveSolidFlags(FSOLID_NOT_SOLID);
-        if self.WLPoints then
-            -- A hull: the physics object has the hull's shape, so props float where they
+        if self.WLHulls then
+            -- The physics object has the shape of the hulls, so props float where they
             -- would in a brush of that shape. Points are relative to the entity's position.
             -- The solid and move type come first (the convex functions leave them alone, and a
             -- fluid object without them does not float props); the mass is a box's: volume / 100.
             self:SetSolid(SOLID_VPHYSICS);
             self:SetMoveType(MOVETYPE_VPHYSICS);
-            if not self:PhysicsInitConvex(self.WLPoints) then return print("[waterleveler] fluid: the hull is not a valid physics shape"); end
+            if not self:PhysicsInitMultiConvex(self.WLHulls) then return "the hull is not a valid physics shape"; end
         else
             self:PhysicsInitBox(-h, h);
         end
 
         local phys = self:GetPhysicsObject();
-        if not IsValid(phys) then return print("[waterleveler] fluid: no physics object"); end
+        if not IsValid(phys) then return "no physics object"; end
         -- A box's mass is its volume / 100 (what PhysicsInitBox gives it); a convex starts at 1.
-        if self.WLPoints then phys:SetMass(math.Clamp(phys:GetVolume() / 100, 1, 50000)); end
+        if self.WLHulls then phys:SetMass(math.Clamp(phys:GetVolume() / 100, 1, 50000)); end
         phys:EnableMotion(false);
         phys:SetPos(self:GetPos());
         phys:SetAngles(self:GetAngles());
@@ -70,7 +67,7 @@ do
         self:SetCollisionGroup(COLLISION_GROUP_DEBRIS_TRIGGER);
         local top = surface[4];
         local id, err = waterleveler.AttachFluid(phys, surface[1], surface[2], surface[3], top, self.WLFluidOptions);
-        if not id then return print("[waterleveler] AttachFluid failed: " .. tostring(err)); end
+        if not id then return tostring(err); end
         self.WLFluid = id;
         -- Rays (crowbar, bullets, the use key) must pass through: the water
         -- is not a solid thing. The fluid controller lives on the physics
@@ -109,9 +106,10 @@ do
         if self.WLFluid then
             waterleveler.DetachFluid(self.WLFluid);
             self:PhysicsDestroy();
+            self.WLFluid = nil; -- a script can remove one alone, which is still valid this tick
         end
 
-        -- The other pieces of a hull with several surfaces go with the first.
+        -- The fluids of the other surfaces go with the first.
         for _, extra in ipairs(self.WLExtras) do
             if IsValid(extra) then extra:Remove(); end
         end
@@ -325,6 +323,8 @@ local function storeOnParent(parent)
         end
     end
 
+    -- A copy made earlier has the same table: it keeps what it has.
+    parent.EntityMods = table.Copy(parent.EntityMods or {});
     duplicator.ClearEntityModifier(parent, "waterleveler");
     if #volumes > 0 then
         duplicator.StoreEntityModifier(parent, "waterleveler", {
@@ -349,12 +349,12 @@ local pending = {};
 local function flushRemoved()
     local ids = pending;
     pending = {};
-    waterleveler.BeginBatch();
-    for _, id in ipairs(ids) do
-        waterleveler.RemoveVolume(id);
-    end
+    WLWater.Batch(waterleveler, function()
+        for _, id in ipairs(ids) do
+            waterleveler.RemoveVolume(id);
+        end
+    end);
 
-    waterleveler.EndBatch();
     net.Start("wl_volumes");
     net.WriteUInt(modeRemove, 2);
     net.WriteUInt(#ids, 16);
@@ -377,22 +377,16 @@ function WLWater.RemoveBox(id)
 end
 
 local tick = engine.TickInterval();
--- A parented volume's entity (and with it the fluid) goes where the volume does. A fluid is
+-- An entity of a parented volume (and with it the fluid) goes where the volume does. A fluid is
 -- moved as func_water_analog is: its object is a physics shadow that glides there, and keeps
--- its one controller (the surface plane is relative to the object). Returns whether a fluid
--- was moved.
-local function moveFluid(e, b, ang)
-    local pos = b.matrix * e.WLRest + b.shift;
-    if e.WLPos:IsEqualTol(pos, 0.1) and e.WLAng:IsEqualTol(ang, 0.1) then return false; end
-    e.WLPos, e.WLAng = pos, ang;
-    if not e.WLFluid then -- only the volume's handle
+-- its one controller (the surface plane is relative to the object).
+local function moveFluid(e, pos, ang)
+    if e.WLFluid then
+        e:GetPhysicsObject():UpdateShadow(pos, ang, tick);
+    else -- only the volume's handle
         e:SetPos(pos);
         e:SetAngles(ang);
-        return false;
     end
-
-    e:GetPhysicsObject():UpdateShadow(pos, ang, tick);
-    return true;
 end
 
 -- Props asleep in the water would not notice the new fluid. `seen` has what was dealt with this tick:
@@ -408,20 +402,16 @@ local function wake(b, seen)
     end
 end
 
--- Hooked while there are parented volumes.
-local function follow()
+local function followAll()
     local now, sunk, seen = CurTime(), nil, nil; -- sunk: the parents that were kept from floating, once any moves
+    local last, pos, ang; -- volumes of one parent are often together
     for id, b in pairs(parented) do
         local e, parent = b.handle, b.parent;
         if IsValid(e) and IsValid(parent) then
-            local rows = WLWater.Follow(b, parent);
-            if rows then
-                if not sunk then
-                    sunk = {};
-                    waterleveler.BeginBatch();
-                end
-
-                waterleveler.MoveVolume(id, rows);
+            if parent ~= last then last, pos, ang = parent, WLWater.ParentPose(parent); end
+            if WLWater.Follow(b, pos, ang) then
+                sunk = sunk or {};
+                waterleveler.MoveVolume(id, WLWater.Rows(b));
                 -- A change of its mass gives the parent its own buoyancy back, as does picking it up
                 -- on the x86-64 branch. It cannot float without moving.
                 if b.floats and not sunk[parent] then
@@ -429,13 +419,13 @@ local function follow()
                     setBuoyancy(parent, false);
                 end
 
-                local ang = b.matrix:GetAngles();
-                local moved = moveFluid(e, b, ang);
+                local to, turned = b.matrix * b.rest + b.shift, b.matrix:GetAngles();
+                moveFluid(e, to, turned);
                 for _, extra in ipairs(e.WLExtras) do
-                    if IsValid(extra) then moved = moveFluid(extra, b, ang) or moved; end
+                    if IsValid(extra) then moveFluid(extra, to, turned); end
                 end
 
-                if moved then b.wakeAt = b.wakeAt or now + 0.25; end
+                if e.WLFluid then b.wakeAt = b.wakeAt or now + 0.25; end
             end
 
             -- At most four times a second while it moves, and once after it stops.
@@ -446,8 +436,11 @@ local function follow()
             end
         end
     end
+end
 
-    if sunk then waterleveler.EndBatch(); end
+-- Hooked while there are parented volumes.
+local function follow()
+    WLWater.Batch(waterleveler, followAll);
 end
 
 -- Ties a new volume (its record and its entities) to opts.parent.
@@ -455,9 +448,8 @@ local function parentVolume(id, b, e, parent)
     b.parent, b.parentIndex, b.handle = parent, parent:EntIndex(), e;
     b.pos0, b.ang0 = WLWater.ParentPose(parent);
     WLWater.Attach(b, b.pos0, b.ang0);
+    b.rest = (e.InfMap_GetPos or e.GetPos)(e); -- all its entities are there
     local function rest(f)
-        f.WLRest = (f.InfMap_GetPos or f.GetPos)(f);
-        f.WLPos, f.WLAng = f:GetPos(), f:GetAngles();
         if not f.WLFluid then return; end
         -- A shadow only moves with motion enabled.
         f:MakePhysicsObjectAShadow(false, false);
@@ -524,21 +516,18 @@ local function finish(ply, id, box, opts)
     box.tool = opts.tool == true;
     -- Without buoyancy its options are kept (for a copy), but there is no current either.
     box.fluid = opts.fluid ~= false;
-    box.fluidOptions = table.Copy(opts.fluidOptions or {}); -- empty = a map water brush's values
-    box.fluidOptions.contents = opts.liquid;
+    box.fluidOptions = opts.fluidOptions;
     if box.fluid then
         local current = Vector(box.fluidOptions.currentx or 0, box.fluidOptions.currenty or 0, box.fluidOptions.currentz or 0);
         if not current:IsZero() and waterleveler.SetVolumeCurrent(id, current.x, current.y, current.z) then box.current = current; end
     end
 
-    boxes[id] = box;
     local mins, maxs = box.mins, box.maxs;
     -- Every volume has a wl_fluid entity: it is what undo and cleanup remove (the volume
     -- goes with it), and it carries the buoyancy unless that is switched off.
     local e = ents.Create("wl_fluid");
     if not IsValid(e) then
         waterleveler.RemoveVolume(id);
-        boxes[id] = nil;
         return nil, "could not create the volume's entity";
     end
 
@@ -551,47 +540,74 @@ local function finish(ply, id, box, opts)
     e:SetPos(at);
     if box.fluid then e.WLFluidOptions = box.fluidOptions; end
     if box.fluid and box.hulls then
-        -- Only the buoyancy needs the shape. A hull with more than one upward-facing face (a
-        -- roof, a diamond) is split into pieces that each have one surface plane, each with its
-        -- own fluid object: a single plane would put the splashes of props over the other
-        -- slope at the wrong height. A group's hulls are pieces of their own (and each is
-        -- split in turn).
-        local pieces = waterleveler.HullPieces(id);
-        if #pieces > 1 then
-            e.WLExtras = {};
-            for i, piece in ipairs(pieces) do
-                local points = {};
-                for k = 1, #piece[1], 3 do
-                    points[#points + 1] = Vector(piece[1][k], piece[1][k + 1], piece[1][k + 2]) - centre;
-                end
-
-                local part = i == 1 and e or ents.Create("wl_fluid");
-                if IsValid(part) then
-                    part.WLPoints, part.WLSurface = points, piece[2];
-                    if i > 1 then
-                        part.WLHalf = e.WLHalf;
-                        part.WLFluidOptions = box.fluidOptions;
-                        part.DoNotDuplicate = true;
-                        part:SetPos(at);
-                        e.WLExtras[#e.WLExtras + 1] = part;
-                    end
-                end
-            end
-        else
-            e.WLPoints = {};
-            for i, p in ipairs(box.hulls[1]) do
-                e.WLPoints[i] = p - centre;
+        -- Only the buoyancy needs the shape. Each surface plane has a fluid object of its own, with
+        -- the pieces below it: a hull with more than one upward-facing face (a roof, a diamond) is split,
+        -- since a single plane would put the splashes of props over the other slope at the wrong
+        -- height. Pieces that share their plane are one object, as in a map's water: a prop that is in
+        -- two objects is floated by both.
+        local parts = {};
+        for _, piece in ipairs(waterleveler.HullPieces(id)) do
+            local flat, surface, points, part = piece[1], piece[2], {}, nil;
+            for k = 1, #flat, 3 do
+                points[#points + 1] = Vector(flat[k], flat[k + 1], flat[k + 2]) - centre;
             end
 
-            e.WLSurface = box.surface;
+            local normal = Vector(surface[1], surface[2], surface[3]);
+            local height = surface[4] - normal:Dot(centre);
+            for _, other in ipairs(parts) do
+                if normal:IsEqualTol(other.normal, 1e-4) and math.abs(height - other.height) < 0.05 then part = other; end
+            end
+
+            if not part then
+                part = {
+                    normal = normal,
+                    height = height,
+                    surface = surface,
+                    hulls = {}
+                };
+
+                parts[#parts + 1] = part;
+            end
+
+            table.insert(part.hulls, points);
+        end
+
+        e.WLExtras = {};
+        for i, part in ipairs(parts) do
+            local f = i == 1 and e or ents.Create("wl_fluid");
+            if IsValid(f) then
+                f.WLHulls, f.WLSurface = part.hulls, part.surface;
+                if i > 1 then
+                    f.WLHalf, f.WLFluidOptions = e.WLHalf, box.fluidOptions;
+                    f.DoNotDuplicate = true;
+                    f:SetPos(at);
+                    table.insert(e.WLExtras, f);
+                end
+            else
+                e.WLError = "could not create an entity for each surface";
+            end
         end
     end
 
-    e:Spawn();
-    for _, extra in ipairs(e.WLExtras) do
-        extra:Spawn();
+    local why = e.WLError;
+    if not why then
+        e:Spawn();
+        why = e.WLError;
+        for _, extra in ipairs(e.WLExtras) do
+            if why then break; end
+            extra:Spawn();
+            why = extra.WLError;
+        end
     end
 
+    -- All of it or nothing. Nobody has been told of it yet.
+    if why then
+        e:Remove();
+        waterleveler.RemoveVolume(id);
+        return nil, "no buoyancy: " .. why;
+    end
+
+    boxes[id] = box;
     if IsValid(opts.parent) then parentVolume(id, box, e, opts.parent); end
     sendAdded({id});
     if IsValid(ply) then
@@ -616,11 +632,13 @@ end
 local function prepare(opts)
     opts = opts or {};
     opts.liquid = WLWater.IsSlime(opts.liquid) and "slime" or "water";
-    local limit = WLWater.FluidLimits.density;
-    local fluid = opts.fluidOptions or {};
-    local density, viscosity, input = fluid.density, fluid.viscosity, fluid.viscosityinput;
-    if density ~= nil and not (isnumber(density) and density >= limit[1] and density <= limit[2]) then return nil, ("density must be a number from %d to %d"):format(limit[1], limit[2]); end
-    if isnumber(input) and input < 0 and (isnumber(viscosity) and viscosity or 0) < -input then return nil, "a viscosity input below 0 needs a viscosity at least as large"; end
+    if opts.fluidOptions ~= nil and not istable(opts.fluidOptions) then return nil, "fluidOptions must be a table"; end
+    opts.fluidOptions = table.Copy(opts.fluidOptions or {}); -- empty = a map water brush's values
+    opts.fluidOptions.contents = opts.liquid;
+    if opts.fluid ~= false then
+        local ok, err = waterleveler.CheckFluid(opts.fluidOptions);
+        if not ok then return nil, err; end
+    end
     return opts;
 end
 
@@ -671,7 +689,7 @@ end
 --- each as for WLWater.SpawnHull; at most 32 hulls and 2000 points in all, which is what fits in
 --- one net message) under one id, like an L made of two boxes.
 --- The hulls may touch or overlap. The volume is wherever any of them is; the joints between
---- them are not drawn; each gets its own buoyancy. The undo entry and the cleanup remove all of
+--- them are not drawn; each surface height has its own buoyancy. The undo entry and the cleanup remove all of
 --- them together. `ply` and `opts` as WLWater.Spawn. Returns the volume id, or nil, err.
 function WLWater.SpawnHullGroup(ply, hulls, opts, caller)
     caller = caller or "SpawnHullGroup";

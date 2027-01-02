@@ -239,26 +239,51 @@ function WLWater.ParentPose(ent)
     return (ent.InfMap_GetPos or ent.GetPos)(ent), ent:GetAngles();
 end
 
---- Makes `b` (a volume's record) follow an entity that is now at pos, ang.
+-- How far any part of a volume may be from where it belongs, in units.
+local slack = 0.05;
+--- Makes `b` (a volume's record, with its box) follow an entity that is now at pos, ang.
 ---@param b table
 ---@param pos Vector
 ---@param ang Angle
 function WLWater.Attach(b, pos, ang)
     b.pos, b.ang = pos, ang;
     b.inverse = frame(pos, ang):GetInverseTR();
+    -- The turn that moves the farthest corner that much.
+    local reach = ((b.mins + b.maxs) * 0.5 - pos):Length() + (b.maxs - b.mins):Length() * 0.5;
+    b.turnSlack = math.deg(slack / math.max(reach, 1));
 end
 
---- If the entity `b` follows has moved: sets b.matrix (from the shape the volume was made with
---- to where it is now) and returns its numbers in rows, as the module's MoveVolume takes them.
+--- If the entity `b` follows, now at pos, ang, has moved: sets b.matrix (from the shape the volume
+--- was made with to where it is now) and returns true.
 ---@param b table
----@param ent Entity
----@return number[]?
-function WLWater.Follow(b, ent)
-    local pos, ang = WLWater.ParentPose(ent);
-    if b.pos:IsEqualTol(pos, 0.05) and b.ang:IsEqualTol(ang, 0.05) then return; end
+---@param pos Vector
+---@param ang Angle
+---@return boolean?
+function WLWater.Follow(b, pos, ang)
+    if b.pos:IsEqualTol(pos, slack) and b.ang:IsEqualTol(ang, b.turnSlack) then return; end
     b.pos, b.ang = pos, ang;
     b.matrix = frame(pos, ang) * b.inverse;
-    return {b.matrix:Unpack()};
+    return true;
+end
+
+--- The numbers of b.matrix in rows, as the module's MoveVolume takes them. The table is used again.
+---@param b table
+---@return number[]
+function WLWater.Rows(b)
+    local r = b.rows or {};
+    b.rows = r;
+    r[1], r[2], r[3], r[4], r[5], r[6], r[7], r[8], r[9], r[10], r[11], r[12] = b.matrix:Unpack();
+    return r;
+end
+
+--- Runs `f`. What it changes in the module `core` (if there is one) reaches the engine once, also after an error.
+---@param core table?
+---@param f function
+function WLWater.Batch(core, f)
+    if core then core.BeginBatch(); end
+    local ok, err = pcall(f);
+    if core then core.EndBatch(); end
+    if not ok then ErrorNoHalt(tostring(err) .. "\n"); end
 end
 
 --- The box around a volume where it is now. Worked out when asked for: a volume moves far more often.

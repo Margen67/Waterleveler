@@ -40,5 +40,6 @@ pub(crate) const fn water(id: u32, min: [f32; 3], max: [f32; 3]) -> Volume {
     vol(id, min, max, Contents::WATER)
 }
 
+pub(crate) use decode::*;
 pub(crate) use linux::*;
 pub(crate) use windows::*;

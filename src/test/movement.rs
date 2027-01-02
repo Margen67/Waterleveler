@@ -239,6 +239,18 @@ fn a_miss_rebuilds_nothing() {
     end.end_batch();
     assert!(!end.changed);
     drop(end);
+    // Only the outer end of batches in each other is one, and an end too many is nothing.
+    let rebuilt = || {
+        let mut vols = volumes();
+        vols.end_batch();
+        vols.changed = true;
+        vols.batches == 0
+    };
+    (0..3).for_each(|_| volumes().begin_batch());
+    assert_eq!(
+        [rebuilt(), rebuilt(), rebuilt(), rebuilt()],
+        [false, false, true, true]
+    );
     assert_eq!(volumes().len(), 1);
     volumes().clear();
 }

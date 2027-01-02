@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Margen67
 
 use super::*;
+use iced_x86::Register;
 
 fn decode(hex: &str) -> Vec<iced_x86::Instruction> {
     let bytes: Vec<u8> = parse_sig(hex).into_iter().flatten().collect();
@@ -49,6 +50,55 @@ pub(crate) fn the_environment_lookup_is_recognised() {
         "40 53 48 83 EC 20 48 8B D9 48 8B 49 50 48 85 C9 74 24 8B D2 E8 F7 D1 06 00 85 C0 7E 19",
     ] {
         assert!(!indexes_a_list(&decode(other)), "{other}");
+    }
+}
+
+/// `BaseEntityToEdict` of Windows (both branches), Linux (dev) and Linux (x86-64), the register of
+/// its entity and the offset in it.
+pub(crate) const EDICT_LOOKUPS: [(&str, Register, usize); 3] = [
+    (
+        "48 85 D2 74 05 48 8B 42 30 C3 33 C0 C3",
+        Register::RDX,
+        0x30,
+    ),
+    (
+        "48 85 F6 74 0B 48 8B 46 40 C3 66 0F 1F 44 00 00 31 C0 C3",
+        Register::RSI,
+        0x40,
+    ),
+    (
+        "55 48 85 F6 48 89 E5 74 07 48 8B 46 40 5D C3 90 31 C0 5D C3",
+        Register::RSI,
+        0x40,
+    ),
+];
+
+/// The function is in the module as it is in the list above.
+pub(crate) fn edict_lookup_is_in(image: &[u8], code: &str) {
+    assert!(!find_all(image, &parse_sig(code)).is_empty(), "{code}");
+}
+
+#[test]
+fn the_edict_is_found_only_in_a_plain_lookup() {
+    for (code, entity, field) in EDICT_LOOKUPS {
+        assert_eq!(edict_field(&decode(code), entity), Some(field), "{code}");
+        let other = [Register::RDX, Register::RSI][usize::from(entity == Register::RDX)];
+        assert_eq!(edict_field(&decode(code), other), None, "{code}");
+    }
+    for code in [
+        "48 8B 42 30 C3",                                        // no check
+        "48 85 D2 74 05 48 8B 42 30",                            // no return
+        "48 85 D2 75 05 48 8B 42 30 C3 33 C0 C3",                // the check the other way round
+        "48 85 D2 74 05 48 8B 41 30 C3 33 C0 C3",                // another object's field
+        "48 85 D2 74 05 48 8D 42 30 C3 33 C0 C3",                // an address
+        "48 85 D2 74 05 48 8B 42 33 C3 33 C0 C3",                // not aligned
+        "48 85 D2 74 05 48 8B 42 F8 C3 33 C0 C3",                // before the object
+        "48 85 D2 74 05 48 8B 42 30 C3 48 89 D0 C3",             // null gives something else
+        "48 85 D2 74 09 48 8B 42 30 48 8B 40 08 C3 33 C0 C3",    // a field of what is there
+        "48 85 D2 74 0A E8 00 00 00 00 48 8B 42 30 C3 33 C0 C3", // does something first
+        "E9 00 00 00 00 CC CC",
+    ] {
+        assert_eq!(edict_field(&decode(code), Register::RDX), None, "{code}");
     }
 }
 

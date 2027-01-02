@@ -10,7 +10,7 @@ found, `waterleveler.Set` returns nil and why. It is the engine's single writer 
 `m_nWaterLevel` (18 call sites), so when an entity has an override the engine itself uses it, and
 networking and `GM:OnEntityWaterLevelChanged` stay consistent. `waterleveler.Set` also writes the
 level once, with `Entity:SetSaveValue("m_nWaterLevel", level)`. The detour knows the entity by its
-edict (`m_pPev`, whose offset is read from the code that uses it: `+0x30` on Windows, `+0x40` on
+edict (`m_pPev`, whose offset is read from the game's own `BaseEntityToEdict`: `+0x30` on Windows, `+0x40` on
 Linux) and the index at `+6` in that. Before, Linux read the index from the wrong place, so an
 override was undone at the engine's next update there.
 
@@ -26,10 +26,11 @@ back. Anything missing or found twice turns off only what needs it, and `HookSta
 
 | What | How |
 |---|---|
-| Entity index, `SetWaterLevel`, `FluidStartTouch`, `FluidEndTouch`, bubble checks | One signature each for every build, then decoded |
+| `SetWaterLevel`, `FluidStartTouch`, `FluidEndTouch`, bubble checks | One signature each for every build, then decoded |
 | `UTIL_BubbleTrail`, `FireBullets` | One per system |
 | Underwater flecks | One on Windows, two on Linux: the check is compiled differently per branch |
 | Collision data | `IEngineTrace::GetPointContents`, followed to `CM_PointContents` and its global |
+| Entity index | `BaseEntityToEdict` of `ServerGameEnts001` (slot 4 on Windows, 5 on Linux): a null check and one load, decoded; anything else in it is refused |
 | `te` (temp entities) | `VSERVERTOOLS002` |
 | Physics environments | `VPhysics031` (`GetActiveEnvironmentByIndex`: slot 7, or 11 on the x86-64 branch); the one that has the object is used, as a listen server has two |
 | `CGameMovement::WaterMove` | The vtable of `GameMovement001`, by what the function does |
@@ -46,15 +47,15 @@ with the first override and on `FireBullets` with `SetMPEffects(true)`; the vtab
 ## Water volumes
 
 ```lua
-local id = waterleveler.AddVolume(x1, y1, z1, x2, y2, z2 [, liquid])  -- world-space box; liquid "water" (default) or "slime"
+local id = waterleveler.AddVolume(x1, y1, z1, x2, y2, z2 [, liquid [, preview]])  -- world-space box; liquid "water" (default) or "slime"; preview: see below
 local id, nx, ny, nz, dist = waterleveler.AddHull({x1, y1, z1, x2, y2, z2, ...} [, liquid])  -- convex hull, <= 128 faces; also returns the surface plane
 waterleveler.HullFaces(id)  -- the faces of a hull as flat tables of corners (used for drawing)
-waterleveler.AddHullGroup({flat, flat, ...}, liquid) -- one id for several hulls (a concave shape): each hull is its own Volume entry with that id, so point queries are the union and RemoveVolume(id) removes all
+waterleveler.AddHullGroup({flat, flat, ...} [, liquid [, preview]]) -- one id for several hulls (a concave shape): each hull is its own Volume entry with that id, so point queries are the union and RemoveVolume(id) removes all
 waterleveler.HullPieces(id) -- server (a group: the pieces of every hull): the hull split into pieces with one upward face each, {{corners, surface}, ...}
 waterleveler.RemoveVolume(id)
 waterleveler.ClearVolumes()
 waterleveler.VolumeCount()
-waterleveler.PointInVolume(x, y, z)   -- pure lookup
+waterleveler.PointInVolume(x, y, z [, id])  -- pure lookup, in any volume or in that one
 waterleveler.HasBrushes()             -- the engine's collision data was found
 waterleveler.BrushCount()             -- volume brushes in it now
 waterleveler.MoveVolume(id, rows)     -- the volume's first shape through a matrix: the top three rows (12 numbers) of a VMatrix
@@ -63,6 +64,7 @@ waterleveler.EndBatch()               -- ... and do it once
 waterleveler.SetVolumeCurrent(id, x, y, z)  -- the current (units/s) that players in it drift with
 waterleveler.BubbleClips()            -- server: bullet bubble trails clipped to a volume
 waterleveler.AttachFluid(physobj, nx, ny, nz, dist [, damping] [, options])  -- experimental buoyancy; options.contents = "water"|"slime"
+waterleveler.CheckFluid(options)      -- true, or nil and why AttachFluid would refuse them
 waterleveler.DetachFluid(id)
 waterleveler.FluidCount()
 ```
@@ -77,7 +79,10 @@ itself: swimming, water level, splashes, ripples, explosions and the underwater 
 for a map's water, with no hooks. The brushes are rebuilt, all of them, after every change;
 `BeginBatch` / `EndBatch` make many changes cost one rebuild, and the script uses them for
 removals (an undo or cleanup of many volumes is done at the end of the tick) and for moving
-volumes. A listen server's host shares the server's collision data, so its client module adds
+volumes. Batches can be in each other: only the outer `EndBatch` rebuilds, so one that is never ended
+holds back every later change. `WLWater.Batch(core, f)` ends it after an error too. A volume added with
+`preview` replaces the last preview and has a list of its own: only the client's drawing of a view's water
+sees it, it is not one of the 256, and `ClearVolumes` takes it too. A listen server's host shares the server's collision data, so its client module adds
 no brushes of its own (`SetBrushes`, told by the server's reset message).
 
 Limits (read these):
@@ -244,7 +249,8 @@ where the entity was to where it is, and hands it to `MoveVolume`. The drawn mes
 built and is drawn through the same matrix. The volume goes when the entity does. The fluid
 object follows as `func_water_analog` (`CFuncMoveLinear`) does: it is made a physics shadow
 and `UpdateShadow` glides it there with its one controller, whose surface plane vphysics keeps
-relative to the object. Never destroy a controller and keep its object: `DestroyFluidController`
+relative to the object. The entities of a volume are all in one place, so that is worked out once. A turn counts
+as a move when it takes the volume's farthest corner 0.05 units, not at a fixed angle. Never destroy a controller and keep its object: `DestroyFluidController`
 frees the surface descriptor but leaves the buoyancy solver on the object, which then reads freed
 memory in the next step (the crash this used to cause). The parent's buoyancy
 ratio is set to 0 meanwhile, so its own water does not lift it (other props constrained to it
@@ -312,6 +318,53 @@ Debugging commands (the volumes themselves come from the Water Volume tool):
 `waterleveler_explode` (server, superadmin: explode where you look, through the normal explosion path),
 `waterleveler_client_status` (client: module status, counters, your eyes against the volumes) and
 `waterleveler_material_info [material]` (client: how a material is wrapped, its parameters and animation frames, and whether the wrapper's frame counters advance).
+
+### Controllers of a shape
+
+Each surface plane of a volume has one `wl_fluid` entity with one physics object (`PhysicsInitMultiConvex`) and one
+controller. Hulls that share their plane share it. Before, every hull had its own, and a prop over the seam of two was
+floated by both: a crate rose at 173 instead of 42 units/s after 0.15 s and came to rest 50 units too high. The
+hole of a ring stays dry.
+
+| Shape | Controllers before | Now |
+|---|---|---|
+| L, U | 3 | 1 |
+| Ring | 4 | 1 |
+| Ring tilted by 10 degrees | 8 | 3 |
+| Staircase (three heights) | 3 | 3 |
+
+Different planes keep their own controllers. A Lua entity has one physics object, so they are entities of their own
+too, removed with the first. At the ridge of a diamond a prop is still in both (287 instead of 79 units/s after 0.3 s).
+If one piece fails, nothing of the volume is left and nobody is told of it; options are checked before anything is made.
+
+**One controller for different planes: rejected.** With one plane for all, crates in a staircase came to rest 14 and 36
+units too high, and one in a diamond 37: vphysics floats by the plane it is given. Changing where the splash is drawn would
+not change that. `PhysicsSplash`, which both touch callbacks call, asks `GetSurfacePlane` once on all four builds, so a
+correction for splashes alone could be one place, without patching where the effects are sent. There is
+no gain to weigh against its risk while every plane has its own controller.
+
+### `SetParent`: tried and rejected
+
+Live on the dedicated server (dev branch), with the volume's entity as a native child of a moving `prop_physics`:
+
+- With `MOVETYPE_VPHYSICS` the physics object stays where it was made (204 units off after a second).
+- With `MOVETYPE_NONE` the object and its controller stay the same ones and follow while the parent is awake, but when it
+  sleeps the object turns back to its first angle (66 degrees off, every time), and a frozen parent that is turned leaves it
+  61 units behind for a moment and its angle wrong until the parent wakes.
+
+`UpdateShadow` was right in every one of these, costs 8 to 12 µs for 32 volumes, and brushes, prediction and meshes need
+`MoveVolume` anyway.
+
+Turning 32 boxes on one parent takes 126 to 143 µs a tick (155 to 172 before), 8 hulls of 64 points (496 controllers) 505 to
+748 µs (778 to 887), standing still 23 µs (24). Of the boxes' time the brushes are 28 µs and the shadows 8 to 12; of the
+hulls' 165 and 165. The rest is Lua.
+
+A copy of a prop keeps its volumes when the original is removed before it is pasted: the duplicator's copy has the
+entity's own `EntityMods` table, so it is replaced, not changed.
+
+Live with this: the dedicated server, singleplayer, a listen host, and a remote client with and without the client module
+(all dev branch). The first override takes 1.0 ms instead of 2.1 now that the edict is not searched for. Only
+by the tests: the x86-64 branch. Not tried: Infinite Map, picking a parent up by hand, several clients.
 
 ## Verified vs not
 

@@ -147,25 +147,17 @@ local function scanned(g)
     return true;
 end
 
---- The default materials of some games for a liquid: its own and the "either" ones that the
---- game really has.
+--- The default materials of some games for a liquid that the game really has.
 local function defaultNames(games, liquid)
     local names, seen = {}, {};
     for _, g in ipairs(games) do
-        for _, kind in ipairs({liquid, "either"}) do
-            local listed = g.either;
-            if kind == "water" then
-                listed = g.water;
-            elseif kind == "slime" then
-                listed = g.slime;
-            end
-
-            for _, name in ipairs(listed or {}) do
-                local key = name:lower();
-                if not seen[key] and file.Exists("materials/" .. name .. ".vmt", "GAME") then
-                    seen[key] = true;
-                    names[#names + 1] = name;
-                end
+        local listed = g.water;
+        if liquid == "slime" then listed = g.slime; end
+        for _, name in ipairs(listed or {}) do
+            local key = name:lower();
+            if not seen[key] and file.Exists("materials/" .. name .. ".vmt", "GAME") then
+                seen[key] = true;
+                names[#names + 1] = name;
             end
         end
     end
@@ -381,7 +373,7 @@ function WLWater.OpenMaterialPicker(current, onPick)
         local matched = 0;
         -- A material that is not pinned and matches the search box.
         local function consider(name, key)
-            if pinned[key] or text ~= "" and not key:find(text, 1, true) then return; end
+            if pinned[key] or (WLWater.MaterialLiquid[key] or kind) ~= kind or text ~= "" and not key:find(text, 1, true) then return; end
             matched = matched + 1;
             add(name, name, "material", key);
         end
