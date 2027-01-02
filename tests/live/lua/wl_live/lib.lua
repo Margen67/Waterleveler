@@ -187,16 +187,22 @@ util.AddNetworkString("wl_live");
 local made = {};
 -- Props of a test do not disturb each other.
 hook.Add("ShouldCollide", "wl_live", function(a, b) if a:GetCustomCollisionCheck() and b:GetCustomCollisionCheck() and a:GetClass() == "prop_physics" and b:GetClass() == "prop_physics" then return false; end end);
---- A prop that is gone after the test.
+--- An entity that is gone after the test.
+---@param entity Entity
+---@return Entity
+function live.Keep(entity)
+    made[#made + 1] = entity;
+    return entity;
+end
+
 function live.Prop(pos, ang, model)
-    local prop = ents.Create("prop_physics");
+    local prop = live.Keep(ents.Create("prop_physics"));
     prop:SetModel(model or live.Crate);
     prop:SetPos(pos);
     prop:SetAngles(ang or Angle());
     prop:SetCustomCollisionCheck(true); -- before it touches anything: changed later, it crashes the game
     prop:Spawn();
     prop:Activate();
-    made[#made + 1] = prop;
     return prop;
 end
 
@@ -229,7 +235,7 @@ end
 
 function live.Move(ply, pos, ang)
     ply:SetPos(pos);
-    ply:SetVelocity(-ply:GetVelocity());
+    ply:SetLocalVelocity(Vector()); -- SetVelocity would add to it
     if ang then ply:SetEyeAngles(ang); end
 end
 

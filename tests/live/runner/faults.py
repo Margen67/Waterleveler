@@ -55,6 +55,41 @@ FAULTS = [
         "new": "if true or",
         "tests": ["render.fog"],
     },
+    {
+        "name": "a fluid takes no options",
+        "file": VOLUMES.format("server"),
+        "old": "opts.fluidOptions = table.Copy(opts.fluidOptions or {});",
+        "new": "opts.fluidOptions = {};",
+        "tests": ["physics.settings", "physics.balls", "physics.density", "physics.drift"],
+    },
+    {
+        "name": "players are carried the wrong way",
+        "file": VOLUMES.format("server"),
+        "old": "waterleveler.SetVolumeCurrent(id, current.x, current.y, current.z)",
+        "new": "waterleveler.SetVolumeCurrent(id, current.y, current.x, current.z)",
+        "tests": ["physics.swimmers"],
+    },
+    {
+        "name": "the fluid stays where it was made",
+        "file": VOLUMES.format("server"),
+        "old": "e:GetPhysicsObject():UpdateShadow(pos, ang, tick);",
+        "new": "",
+        "tests": ["physics.parents"],
+    },
+    {
+        "name": "an entity floats in its own water once its mass changes",
+        "file": VOLUMES.format("server"),
+        "old": "if b.floats and not sunk[parent] then",
+        "new": "if false then",
+        "tests": ["physics.carried"],
+    },
+    {
+        "name": "copies leave their volumes behind",
+        "file": VOLUMES.format("server"),
+        "old": "if #volumes > 0 then",
+        "new": "if false then",
+        "tests": ["physics.copies"],
+    },
 ]
 # What the runner itself must notice: a part of the reason it has to give.
 PROBES = {
