@@ -241,17 +241,22 @@ current.
 
 ## Duplicating and saving
 
-The duplicator, Advanced Duplicator style tools that use the `duplicator` library, and saves keep
+The duplicator, [Advanced Duplicator 2](https://steamcommunity.com/sharedfiles/filedetails/?id=773402917) and saves keep
 volumes with every setting (`WLWater.Describe`, entity class `wl_fluid`). A parented volume is
 stored on its parent. Pasted turned, the shape and the current turn with it. What is loaded is
 checked like a new volume, and each refused one prints why.
+
+Advanced Duplicator 2 calls `OnEntityCopyTableFinish` with its own `PhysicsObjects` and `BuildDupeInfo` in the table and
+fails without them (`AreaCopy`: "bad argument #1 to 'pairs'"). It can also unfreeze what it pastes, so the object of every
+volume is a shadow, which does not fall. What it does not copy is what has `DoNotDuplicate` or is refused by `CanTool`
+with the mode `advdupe2`. `physics.dupe2` runs the Workshop's version, if it is installed.
 
 ## Parented volumes
 
 `opts.parent` (the tool's right click) makes a volume follow an entity. It keeps the shape it
 was made with; every tick the server, and the client for itself, works out the matrix from
 where the entity was to where it is, and hands it to `MoveVolume`. The drawn mesh stays as
-built and is drawn through the same matrix. The volume goes when the entity does. The fluid
+built and is drawn through the same matrix, until another face is on top (see below). The volume goes when the entity does. The fluid
 object follows as `func_water_analog` (`CFuncMoveLinear`) does: it is made a physics shadow
 and `UpdateShadow` glides it there with its one controller, whose surface plane vphysics keeps
 relative to the object. The entities of a volume are all in one place, so that is worked out once. A turn counts
@@ -263,6 +268,13 @@ are still floated). vphysics works the ratio out again whenever the mass is set,
 up does; dev puts the old ratio back when it is let go, x86-64 does not (there `GetBuoyancyRatio` also
 always answers 0). So it is set again whenever the parent moves. `SetMass(GetMass())` gives the parent its
 own ratio back afterwards: `SetMaterial` does not touch it.
+
+**The surface is the face on top now.** The module works it out on every move. vphysics keeps its plane where it was in the
+object, so props splashed at a wall of a volume that had tipped over, and floated to it: `retop` makes the fluids again
+once the volume has turned 10 degrees, at most four times a second. Each controller goes with its object, in one tick, and
+what is in the water makes no splash by it. The client takes the faces with the new surface from the module
+(`findTop`). The Water shader ignores the model matrix for normals and tangents (a map's water is never turned), so these
+are in the world's directions in the mesh, which is made again for each degree of turn (`physics.tipped`, `render.tipped`).
 
 Because the fluid moves, it also runs into the ground, which the engine's fluids never do. vphysics then tells the game that the ground entered the water, and `PhysicsSplash` asks
 for its extent (`CollideGetExtent`): displacement ground that is a virtual mesh has no compact

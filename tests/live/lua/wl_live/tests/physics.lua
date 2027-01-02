@@ -647,3 +647,200 @@ live.Server("physics.hands", "gm_flatgrass", {}, function()
         hook.Remove(event, "wl_live_hands");
     end
 end);
+
+-- The client makes the splashes the server tells it of.
+local splashes = {};
+if SERVER then
+    util.AddNetworkString("wl_live_splash");
+    net.Receive("wl_live_splash", function() splashes[#splashes + 1] = net.ReadVector(); end);
+else
+    hook.Add("EntityEmitSound", "wl_live_splash", function(sound)
+        if sound.OriginalSoundName ~= "Physics.WaterSplash" or not sound.Pos then return; end
+        net.Start("wl_live_splash");
+        net.WriteVector(sound.Pos);
+        net.SendToServer();
+    end);
+end
+
+-- The surface is the face that is on top now, not the one that was: crates float to it and splash at it, also those
+-- that come in through a side.
+live.Server("physics.tipped", "gm_flatgrass", {}, function()
+    local parents, size = {}, Vector(150, 120, 60);
+    local turns = {Angle(0, 0, 90), Angle(180, 0, 0), Angle(90, 0, 0), Angle(0, 0, 45)};
+    local tops = {120, 60, 150, (120 + 60) * math.sqrt(0.5)};
+    -- At 45 degrees the top is an edge.
+    local edge = Vector(0, size.y, size.z);
+    edge:Rotate(turns[4]);
+    if edge.z < 1 then
+        edge = Vector(0, -size.y, size.z);
+        edge:Rotate(turns[4]);
+    end
+
+    local function topAt(i, y)
+        return i == 4 and tops[i] - math.abs(y - edge.y) or tops[i];
+    end
+
+    for i in ipairs(turns) do
+        local parent = live.Prop(place(i), nil, "models/props_junk/popcan01a.mdl");
+        parent:GetPhysicsObject():EnableMotion(false);
+        live.Box(place(i) - size, place(i) + size, {
+            parent = parent
+        });
+
+        parents[i] = parent;
+    end
+
+    live.Wait(5);
+    live.Move(live.Player(), place(2) + Vector(0, -600, 300), Angle(20, 90, 0));
+    live.Wait(20);
+    splashes = {};
+    for i, parent in ipairs(parents) do
+        parent:SetAngles(turns[i]);
+    end
+
+    live.Wait(40);
+    live.Equal("a turn itself makes no splash", #splashes, 0);
+    live.Equal("fluids", waterleveler.FluidCount(), 5); -- two slopes at 45 degrees
+    local crates = {};
+    for i, turn in ipairs(turns) do
+        local at = place(i);
+        -- One falls in from above, one is thrown at a side.
+        crates[i] = live.Prop(at + Vector(0, 0, tops[i] + 60));
+        local thrown = live.Prop(at + Vector(0, -260, 20));
+        thrown:GetPhysicsObject():SetVelocity(Vector(0, 500, 60));
+        live.Equal(("%s: the top"):format(turn), isWater(at + Vector(0, 0, topAt(i, 0) - 2)) and not isWater(at + Vector(0, 0, topAt(i, 0) + 2)), true);
+    end
+
+    live.Wait(50);
+    for i, turn in ipairs(turns) do
+        local count = 0;
+        for _, pos in ipairs(splashes) do
+            local off = pos - place(i);
+            if math.abs(off.x) < 350 and math.abs(off.y) < 350 then
+                count = count + 1;
+                live.Near(("%s: height of splash %d"):format(turn, count), off.z, topAt(i, off.y), 25);
+            end
+        end
+
+        live.Above(("%s: splashes"):format(turn), count, 0);
+    end
+
+    live.Wait(200);
+    for i = 1, 3 do
+        live.Near(("%s: the crate floats at the top"):format(turns[i]), crates[i]:WorldSpaceCenter().z - place(i).z, tops[i] - 10, 20);
+    end
+
+    -- Turning on and on, with crates in it.
+    for step = 1, 150 do
+        for _, parent in ipairs(parents) do
+            parent:SetAngles(Angle(step * 7, 0, step * 4));
+        end
+
+        live.Wait();
+    end
+
+    live.Wait(30);
+    live.Equal("volumes", waterleveler.VolumeCount(), #parents);
+    for _, parent in ipairs(parents) do
+        parent:Remove();
+    end
+
+    live.Wait(5);
+    live.Equal("no fluid is left", waterleveler.FluidCount(), 0);
+    live.Equal("nor an entity", #ents.FindByClass("wl_fluid"), 0);
+end);
+
+-- Advanced Duplicator 2 as it is on the Workshop: an area with a volume and a prop that carries one is copied, saved,
+-- loaded and pasted turned.
+live.Server("physics.dupe2", "gm_flatgrass", {}, function()
+    local dupe2 = rawget(_G, "AdvDupe2");
+    local function wait(done)
+        for _ = 1, 600 do
+            if done() then return; end
+            live.Wait();
+        end
+
+        error("Advanced Duplicator 2 did not finish");
+    end
+
+    local ply = live.Player();
+    local from, size = place(1), Vector(150, 120, 60);
+    local loose = live.Box(from - size, from + size, {
+        liquid = "slime",
+        fluidOptions = {
+            density = 1500
+        },
+        look = {
+            fogColor = Color(20, 120, 60),
+            fogStart = 5,
+            fogEnd = 300
+        }
+    });
+
+    local parent, rider = carrier(from + Vector(0, 0, 200));
+    live.Wait(5);
+    live.Equal("a volume can be copied", dupe2.duplicator.IsCopyable(loose), true);
+    live.Equal("one that is carried is copied with its parent", dupe2.duplicator.IsCopyable(rider), false);
+    local found = {};
+    for _, ent in ipairs({loose, parent}) do
+        found[ent:EntIndex()] = ent;
+    end
+
+    local entities, constraints = dupe2.duplicator.AreaCopy(ply, found, from, false);
+    live.Wait(5);
+    live.Near("copying leaves it where it is", loose:GetPos():Distance(from), 0, 0.1);
+    live.Equal("and its water", isWater(from) or bit.band(util.PointContents(from), CONTENTS_SLIME) ~= 0, true);
+    local saved;
+    dupe2.Encode({
+        Entities = entities,
+        Constraints = constraints,
+        HeadEnt = {
+            Index = loose:EntIndex(),
+            Pos = from,
+            Z = 0
+        },
+        Description = ""
+    }, dupe2.GenerateDupeStamp(ply), function(data) saved = data; end);
+
+    wait(function() return saved; end);
+    for i, unfreeze in ipairs({0, 1}) do
+        ply:ConCommand("advdupe2_paste_unfreeze " .. unfreeze);
+        live.Wait(10);
+        dupe2.LoadDupe(ply, dupe2.Decode(saved));
+        local before = {};
+        for _, ent in ents.Iterator() do
+            before[ent] = true;
+        end
+
+        local to = place(i + 1);
+        local name = unfreeze == 0 and "frozen: " or "unfrozen: ";
+        dupe2.InitPastingQueue(ply, to, Angle(0, 90, 0), nil, true, true, false, false);
+        wait(function() return #dupe2.JobManager.Queue == 0; end);
+        local copy, prop;
+        for _, ent in ents.Iterator() do
+            if not before[ent] then
+                if ent:GetClass() == "wl_fluid" and not ent.DoNotDuplicate then copy = ent; end
+                if ent:GetClass() == "prop_physics" then prop = ent; end
+            end
+        end
+
+        live.Keep(prop);
+        live.Equal(name .. "volumes", waterleveler.VolumeCount(), 3 + i); -- the first prop is gone
+        live.Wait(66);
+        live.Near(name .. "it stays where it was put", copy:GetPos():Distance(to), 0, 0.1);
+        local function slime(x, y, z)
+            return bit.band(util.PointContents(to + Vector(x, y, z)), CONTENTS_SLIME) ~= 0;
+        end
+
+        live.Equal(name .. "its liquid and its turn", slime(0, 140, 50) and not slime(140, 0, 50) and not slime(0, 140, 70), true);
+        live.Equal(name .. "its density", WLWater.Describe(copy.WLVolumeId).fluidOptions.density, 1500);
+        live.Equal(name .. "its color", WLWater.Describe(copy.WLVolumeId).look.fogColor.g, 120);
+        live.Equal(name .. "the other follows its parent", isWater(prop:LocalToWorld(offset)), true);
+        local crate = live.Prop(to + Vector(0, 0, 90));
+        live.Wait(200);
+        live.Near(name .. "a crate floats in it", crate:WorldSpaceCenter().z - to.z, size.z, 35);
+        crate:Remove();
+        prop:Remove();
+        live.Keep(copy);
+    end
+end);

@@ -209,6 +209,34 @@ FAULTS = [
         "new": "if false then",
         "tests": ["physics.copies"],
     },
+    {
+        "name": "the surface of the fluid stays on the face that was on top",
+        "file": VOLUMES.format("server"),
+        "old": "if up:Dot(b.up) > tipped then return; end",
+        "new": "if b.up then return; end",
+        "tests": ["physics.tipped"],
+    },
+    {
+        "name": "what Advanced Duplicator 2 needs is not in a copy",
+        "file": VOLUMES.format("server"),
+        "old": "            PhysicsObjects = true,\n",
+        "new": "",
+        "tests": ["physics.dupe2"],
+    },
+    {
+        "name": "the drawn surface stays on the face that was on top",
+        "file": VOLUMES.format("client"),
+        "old": "if not top then return; end",
+        "new": "if top or not top then return; end",
+        "tests": ["render.tipped"],
+    },
+    {
+        "name": "turned water reflects as if it were not turned",
+        "file": VOLUMES.format("client"),
+        "old": "meshTurn = built.turn;",
+        "new": "",
+        "tests": ["render.tipped"],
+    },
 ]
 # What the runner itself must notice: a part of the reason it has to give.
 PROBES = {

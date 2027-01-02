@@ -85,6 +85,8 @@ def main():
     elif options.mode == "quick":
         tests = {n: t for n, t in tests.items() if not n.startswith("multi.")}
     chosen = {n: t for n, t in tests.items() if n not in PROBES and any(part in n for part in (options.only or "").split(","))}
+    if not install.dupe2() and chosen.pop("physics.dupe2", None):
+        print("NOT TESTED: Advanced Duplicator 2, which the game does not have")
     if options.failed:
         last = max(OUT.glob("*/results.json"), default=None)
         names = json.loads(last.read_text("utf-8"))["failed"] if last else {}

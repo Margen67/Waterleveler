@@ -191,6 +191,47 @@ net.Receive("wl_volumes", function()
     updateHooks();
 end);
 
+local function hullFaceNormal(corners)
+    local first = corners[1];
+    for i = 2, #corners - 1 do
+        local normal = (corners[i] - first):Cross(corners[i + 1] - first);
+        if normal:LengthSqr() > 0 then return normal:GetNormalized(); end
+    end
+    return vector_origin;
+end
+
+-- The surface is the face that points up the most. When that is another one, because the volume `b` was turned,
+-- it gets the faces it has now: in its own space, with the new surface.
+local function findTop(b)
+    local back, rows = b.matrix:GetInverseTR(), b.rows;
+    local up = Vector(rows[9], rows[10], rows[11]);
+    local id, turn = b.moduleId, back:GetAngles();
+    if not b.normals then
+        b.normals, b.top = {}, b.surface and Vector(b.surface[1], b.surface[2], b.surface[3]) or Vector(0, 0, 1);
+        for i, corners in ipairs(WLWater.ReadFaces(waterlevelercore.HullFaces(id))) do
+            b.normals[i] = hullFaceNormal(corners);
+            b.normals[i]:Rotate(turn);
+        end
+    end
+
+    local top, most = nil, b.top:Dot(up) + 0.001;
+    for _, normal in ipairs(b.normals) do
+        local d = normal:Dot(up);
+        if d > most then top, most = normal, d; end
+    end
+
+    if not top then return; end
+    local lo, hi = WLWater.Bounds(b);
+    b.faces = WLWater.ReadFaces(waterlevelercore.HullFaces(id, lo.z + WLWater.BottomGap(lo, hi)));
+    for _, corners in ipairs(b.faces) do
+        for i, corner in ipairs(corners) do
+            corners[i] = back * corner;
+        end
+    end
+
+    b.top, b.surface = top, {top:Unpack()};
+end
+
 -- Parented volumes follow their entity here too, so that the client's own prediction and
 -- drawing are where the water is.
 local function followAll()
@@ -206,7 +247,10 @@ local function followAll()
         if here and WLWater.Follow(b, pos, ang) then
             -- The draw order, and where it is culled from, follow.
             drawDirty, b.radius = true, nil;
-            if waterlevelercore and b.moduleId then waterlevelercore.MoveVolume(b.moduleId, WLWater.Rows(b)); end
+            if waterlevelercore and b.moduleId then
+                waterlevelercore.MoveVolume(b.moduleId, WLWater.Rows(b));
+                findTop(b);
+            end
         end
     end
 end
@@ -990,7 +1034,17 @@ local function findViewWater()
 end
 
 local tile = 128; -- world units per texture repeat
+-- A map's water is never turned, so the Water shader takes these directions for the world's: the turn of the
+-- volume whose meshes are made, if they are for that shader.
+local meshTurn;
 local function emitCorner(p, u, v, s, t, n, cr, cg, cb, ca)
+    if meshTurn then
+        s, t, n = Vector(s), Vector(t), Vector(n);
+        s:Rotate(meshTurn);
+        t:Rotate(meshTurn);
+        n:Rotate(meshTurn);
+    end
+
     mesh.Position(p);
     mesh.Color(cr, cg, cb, ca);
     mesh.Normal(n);
@@ -1132,15 +1186,6 @@ end
 
 -- The faces of a hull volume like boxFaces: sides first, the surface (the face the engine treats
 -- as the water's surface) last so it blends over them.
-local function hullFaceNormal(corners)
-    local first = corners[1];
-    for i = 2, #corners - 1 do
-        local normal = (corners[i] - first):Cross(corners[i + 1] - first);
-        if normal:LengthSqr() > 0 then return normal:GetNormalized(); end
-    end
-    return vector_origin;
-end
-
 local function hullFaces(bx)
     local sn = Vector(bx.surface[1], bx.surface[2], bx.surface[3]);
     local sides, surface = {}, {};
@@ -1756,7 +1801,10 @@ drawFill = function(bx, top, late)
 
                 -- A group's faces are already there each way.
                 local front = grouped or not inward;
-                return build(list, front, not front);
+                meshTurn = built.turn;
+                local m = build(list, front, not front);
+                meshTurn = nil;
+                return m;
             end;
         else
             built.meshes.all = build(faces, true, not grouped);
@@ -1765,7 +1813,18 @@ drawFill = function(bx, top, late)
         owner.built = built;
     end
 
-    if bx.matrix then cam.PushModelMatrix(bx.matrix); end
+    if bx.matrix then
+        if water and not (built.ang and built.ang:IsEqualTol(bx.ang, 1)) then
+            built.ang, built.turn = bx.ang, bx.matrix:GetAngles();
+            for key, m in pairs(built.meshes) do
+                if m then m:Destroy(); end
+                built.meshes[key] = nil;
+            end
+        end
+
+        cam.PushModelMatrix(bx.matrix);
+    end
+
     if water then
         (late and drawSides or drawSurface)(built, water, isView, isApart, isTilted);
     elseif built.meshes.all then

@@ -665,3 +665,84 @@ live.Client("render.flecks", "gm_flatgrass", {"waterleveler_underwater_flecks"},
     live.Below("only in water: not outside", found.side[2], found.side[1] * 0.3);
     live.Effect("waterleveler_underwater_flecks", found.inside[1], found.inside[0], 20);
 end);
+
+-- A volume that was turned with its parent looks as one that was made that way: the face on top is its surface.
+if SERVER then util.AddNetworkString("wl_live_tipped"); end
+local tippedSize = Vector(100, 80, 40);
+local tippedLook = {
+    fogColor = Color(20, 120, 60),
+    fogStart = 0,
+    fogEnd = 300,
+    refractAmount = 0,
+    rippleSpeed = 0
+};
+
+live.Client("render.tipped", "gm_flatgrass", {}, function()
+    local at, last = ground() + Vector(0, 0, 100), {};
+    net.Receive("wl_live_tipped", function()
+        local turn, turned = Angle(0, 0, net.ReadFloat()), net.ReadBool();
+        for _, entity in ipairs(last) do
+            entity:Remove();
+        end
+
+        local opts = {
+            material = WLWater.DefaultMaterial("water"),
+            look = tippedLook
+        };
+
+        if turned then
+            local parent = live.Prop(at - Vector(0, 0, 90), nil, "models/props_junk/popcan01a.mdl");
+            -- Not SetNoDraw: the client would not hear where it is.
+            parent:SetRenderMode(RENDERMODE_TRANSALPHA);
+            parent:SetColor(Color(255, 255, 255, 0));
+            parent:GetPhysicsObject():EnableMotion(false);
+            opts.parent, last = parent, {parent};
+            live.Box(at - tippedSize, at + tippedSize, opts);
+            -- Around the middle of the volume.
+            local offset = Vector(0, 0, 90);
+            offset:Rotate(turn);
+            timer.Simple(0.2, function()
+                parent:SetPos(at - offset);
+                parent:SetAngles(turn);
+            end);
+        else
+            local points = {};
+            for i, p in ipairs(WLWater.Corners(-tippedSize, tippedSize)) do
+                p:Rotate(turn);
+                points[i] = at + p;
+            end
+
+            last = {live.Made(WLWater.SpawnHull(nil, points, opts))};
+        end
+    end);
+
+    live.Player();
+end, function()
+    local at = ground() + Vector(0, 0, 100);
+    live.Look(at + Vector(-260, 30, 170), at);
+    live.Draw(function()
+        for i = -9, 9 do
+            live.Quad(at + Vector(i * 20, 0, -99), Vector(5, 0, 0), Vector(0, 200, 0), color_white);
+            live.Quad(at + Vector(300, i * 20, 60), Vector(0, 5, 0), Vector(0, 0, 80), color_white);
+        end
+    end);
+
+    live.Wait(60);
+    local points = live.Pixels(16);
+    local nothing = live.Colors(points);
+    for _, turn in ipairs({90, 180, 50, -90}) do
+        local seen = {};
+        for i, turned in ipairs({true, false}) do
+            net.Start("wl_live_tipped");
+            net.WriteFloat(turn);
+            net.WriteBool(turned);
+            net.SendToServer();
+            live.Wait(60);
+            seen[i] = live.Colors(points);
+            live.Picture(("tipped-%d-%s"):format(turn, turned and "turned" or "made"));
+        end
+
+        live.Above(turn .. ": there is water", live.Apart(seen[2], nothing), 0.01);
+        live.Below(turn .. ": turned, not made that way", live.Apart(seen[1], seen[2]), 0.003);
+    end
+end);

@@ -12,6 +12,7 @@ import msvcrt
 import os
 import pathlib
 import shutil
+import struct
 import subprocess
 import winreg
 
@@ -39,6 +40,42 @@ class SetupError(Exception):
 def dx12():
     """Whether shaderapidx12 is installed."""
     return (GAME / "bin" / "win64" / "shaderapidx12.dll").exists()
+
+
+def dupe2():
+    """Advanced Duplicator 2 from the Workshop, if the user has it."""
+    return next(GAME.parents[1].glob("workshop/content/4000/773402917/*.gma"), None)
+
+
+def unpack(gma, target):
+    """The Lua of an addon from the Workshop. Nothing is written outside `target`."""
+    data, at = gma.read_bytes(), 21
+    if data[:4] != b"GMAD":
+        raise SetupError(f"{gma} is not an addon")
+
+    def text():
+        nonlocal at
+        start, at = at, data.index(b"\0", at) + 1
+        return data[start:at - 1].decode("utf-8", "replace")
+
+    while data[4] > 1 and text():
+        pass  # the content it needs
+    for _ in range(3):
+        text()  # its name, description and author
+    at += 4
+    files = []
+    while struct.unpack_from("<I", data, at)[0]:
+        at += 4
+        name = text()
+        files.append((name, struct.unpack_from("<q", data, at)[0]))
+        at += 12
+    at += 4
+    for name, size in files:
+        path = (target / name).resolve()
+        if path.suffix == ".lua" and path.is_relative_to(target.resolve()):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data[at:at + size])
+        at += size
 
 
 def lock():
@@ -158,6 +195,11 @@ def install(faults=(), module=True):
         if target.exists():
             shutil.rmtree(target)
         shutil.copytree(source / "lua", target / "lua")
+    other = MOD / "addons" / "advdupe2"
+    if other.exists():
+        shutil.rmtree(other)
+    if dupe2():
+        unpack(dupe2(), other)
     for fault in faults:
         path = MOD / "addons" / "waterleveler" / fault["file"]
         text = path.read_bytes().decode("utf-8").replace("\r\n", "\n")
