@@ -95,8 +95,6 @@ do
             if not keep[k] then data[k] = nil; end
         end
 
-        -- What a duplicator shows of the copy: nothing is wrong, so not the error model.
-        data.Model = "models/hunter/blocks/cube025x025x025.mdl";
         data.WLVolume = WLWater.Describe(self.WLVolumeId);
     end
 

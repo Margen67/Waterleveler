@@ -41,7 +41,7 @@ jobs:
         uses: actions/checkout@main
 
       - name: Lint the shell scripts
-        run: shellcheck build.sh
+        run: shellcheck build.sh tests/check.sh
 
   actionlint:
     name: actionlint

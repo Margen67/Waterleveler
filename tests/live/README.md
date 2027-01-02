@@ -16,7 +16,7 @@ python tests/live/run.py selftest              do the tests notice deliberate fa
 `out/live/<time>/`: `summary.md`, `results.json`, pictures, and the console and dump of a crash. The exit code is 0
 (passed), 1 (something failed) or 2 (the tests could not run).
 
-Needed: Windows, Python 3.12 or later, PowerShell 7, Rust as for the build, and the game. Steam should be running.
+Needed: Windows ([Linux](../../docs/LINUX.md#the-runner-on-linux) is still to do), Python 3.12 or later, PowerShell 7, Rust as for the build, and the game. Steam should be running.
 
 ## What it does to your computer
 

@@ -3,10 +3,13 @@
 ## Working with Claude
 
 - When the user pastes Codex suggestions with "What do you think?", answer only. "Yes" or "Do them" means implement, test, push and watch CI.
-- Lua and glualint are not installed, so fix Lua formatting by hand from CI output (or take the GLuaFixer release, as the `lua` job does).
+- `tests/check.sh` (Linux or WSL) runs the checks of CI: `rust`, `lua`, and `game`, the Rust tests with the installed game's libraries.
 - glualint's printer drops the parentheses in `(a == 0) == (b == 0)`; name the two sides first. It also turns `m * ((a + b) * 0.5)` into `m * (a + b) * 0.5`, which is something else for a matrix: name the vector first.
-- LuaLS does run locally: take the release, repos and config from the `luals` job in `.github/workflows/build.yml`.
 - Never put a `Claude-Session` trailer in a commit message. `build.rs` fails the build on one.
+
+### Running locally (Linux)
+
+- See [docs/LINUX.md](docs/LINUX.md): where the game is, what was never run there, and what the live tests still need.
 
 ### Running locally (Windows with WSL)
 
