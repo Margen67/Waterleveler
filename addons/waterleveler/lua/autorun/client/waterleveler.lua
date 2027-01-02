@@ -6,10 +6,17 @@
 --    sound) see the volumes;
 --  * adds "Use in water volume" to the right-click menu of material icons in the spawnmenu (the
 --    stock menu and Extended Spawnmenu's), below "Copy to clipboard".
-pcall(require, "waterlevelercore");
+if util.IsBinaryModuleInstalled("waterlevelercore") then
+    local ok, err = pcall(require, "waterlevelercore");
+    if not ok then ErrorNoHalt("[waterleveler] ", err, "\n"); end
+else
+    -- The main menu lists errors under Problems. Its FireProblem is out of reach here.
+    ErrorNoHalt("The Waterleveler client module is not installed, so water volumes do not look or feel right. Get it from https://github.com/Margen67/Waterleveler\n");
+end
+
 ---@class Panel
 ---@field OpenMenu fun(...)
-local wrapped = {}; -- content type functions this file made, so they are not wrapped twice
+local wrapped = {}; -- content type functions, each with the one this file made of it
 local function useWithWaterTool(spawnname)
     RunConsoleCommand("waterleveler_material", spawnname);
     spawnmenu.ActivateTool("waterleveler");
@@ -70,17 +77,17 @@ local function wrapOpenMenu(icon, spawnname)
     end;
 end
 
-local function wrapMaterialContentType()
-    local original = spawnmenu.GetContentType("material");
-    if not original or wrapped[original] then return; end
-    local function create(container, obj)
+-- Only when something asks for it: the game itself has no "material" type, and prints a line when it is asked.
+local getContentType = spawnmenu.GetContentType;
+function spawnmenu.GetContentType(name)
+    local original = getContentType(name);
+    if name ~= "material" or not original then return original; end
+    wrapped[original] = wrapped[original] or function(container, obj)
         local icon = original(container, obj);
         if IsValid(icon) and obj and obj.spawnname then wrapOpenMenu(icon, obj.spawnname); end
         return icon;
-    end
-
-    wrapped[create] = true;
-    spawnmenu.AddContentType("material", create);
+    end;
+    return wrapped[original];
 end
 
 -- The Material tool's own list of materials (a MatSelect) has its right-click menu in the panel.
@@ -98,10 +105,6 @@ end
 
 wrapMatSelect();
 hook.Add("InitPostEntity", "waterleveler_matselect_menu", wrapMatSelect);
-wrapMaterialContentType();
--- Addons that load after this file and register their own "material" type replace it.
-hook.Add("InitPostEntity", "waterleveler_material_menu", wrapMaterialContentType);
-hook.Add("PopulateContent", "waterleveler_material_menu", wrapMaterialContentType);
 --- The faces the client module gives (flat lists of numbers) as lists of Vectors, counter-clockwise
 --- seen from outside.
 ---@param flats number[][]

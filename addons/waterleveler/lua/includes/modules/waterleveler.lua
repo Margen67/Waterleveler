@@ -7,6 +7,7 @@
 -- convenience on top. Server realm only: the client module's table is the global
 -- waterlevelercore, which autorun/client/waterleveler.lua requires.
 if not SERVER then return; end
+if not util.IsBinaryModuleInstalled("waterlevelercore") then error("The Waterleveler server module is not installed. Get it from https://github.com/Margen67/Waterleveler", 0); end
 require("waterlevelercore");
 local core = waterlevelercore;
 if not core then

@@ -27,7 +27,7 @@ do
     fluidEnt.Type = "anim";
     fluidEnt.WLExtras = {}; -- none, unless `finish` gives it a list of its own
     function fluidEnt:Initialize()
-        -- A model (never drawn) is required: PhysicsInitBox raises a Lua error without one.
+        -- Never drawn, but the Duplicator's icon shows an ERROR model for what has none.
         self:SetModel("models/hunter/blocks/cube025x025x025.mdl");
         self:SetNoDraw(true);
         -- Without buoyancy this entity is only the volume's handle (undo, cleanup).
