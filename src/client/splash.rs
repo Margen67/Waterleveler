@@ -20,8 +20,9 @@ impl VolumeList {
     /// Whether what hit a volume at `p` hit a side and not its surface: the face
     /// that points up the most.
     pub(crate) fn is_side(&self, p: [f32; 3]) -> bool {
-        /// A trace stops 1/32 before a face, and the server sends the place in steps of 1/32.
-        const NEAR: f32 = 0.1;
+        /// A trace stops 1/32 before a face, and the server sends each coordinate in steps of 1/8: on a
+        /// slanted face that adds up.
+        const NEAR: f32 = 0.25;
         let mut side = false;
         for v in &self.list {
             if (0..3).any(|i| p[i] < v.min[i] - NEAR || p[i] > v.max[i] + NEAR) {

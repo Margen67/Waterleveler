@@ -353,7 +353,7 @@ pub(crate) fn sides_are_told_from_the_surface() {
     assert!(volumes.is_side([50.0, 50.0, -0.03]));
     // Rounded to the inside, well inside, and not at a volume at all.
     assert!(volumes.is_side([0.03, 50.0, 50.0]));
-    assert!(!volumes.is_side([50.0, 50.0, 0.2]));
+    assert!(!volumes.is_side([50.0, 50.0, 0.4]));
     assert!(!volumes.is_side([50.0, 50.0, 101.0]));
     // Turned by 30 degrees.
     let (sin, cos) = 30f32.to_radians().sin_cos();
@@ -371,6 +371,13 @@ pub(crate) fn sides_are_told_from_the_surface() {
         [0.0, 0.0, -50.03],
     ] {
         assert!(volumes.is_side(turn(p)), "{p:?}");
+        // As the server sends it: in steps of 1/8.
+        for i in 0..50 {
+            let along = i as f32 * 0.37;
+            let at = p.map(|c| if c == 0.0 { along } else { c });
+            let sent = turn(at).map(|c| (c * 8.0).trunc() / 8.0);
+            assert!(volumes.is_side(sent), "{at:?} sent as {sent:?}");
+        }
     }
 }
 

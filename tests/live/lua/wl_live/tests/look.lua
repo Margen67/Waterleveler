@@ -746,3 +746,66 @@ end, function()
         live.Below(turn .. ": turned, not made that way", live.Apart(seen[1], seen[2]), 0.003);
     end
 end);
+
+-- The ring of a splash is for the surface only. On the walls, also slanted ones, a crowbar splashes without it.
+if SERVER then util.AddNetworkString("wl_live_wall"); end
+live.Client("render.walls", "gm_flatgrass", {}, function()
+    local size, last = Vector(100, 80, 60), nil;
+    net.Receive("wl_live_wall", function()
+        local turn, shift, down = Angle(net.ReadFloat(), 0, 0), net.ReadFloat(), net.ReadBool();
+        if last then last:Remove(); end
+        local ply, at = live.Player(), live.Air;
+        ply:SetMoveType(MOVETYPE_NOCLIP);
+        last = live.Prop(at, nil, "models/props_junk/popcan01a.mdl");
+        last:GetPhysicsObject():EnableMotion(false);
+        live.Box(at - size, at + size, {
+            parent = last
+        });
+
+        local parent = last;
+        timer.Simple(0.1, function()
+            parent:SetAngles(turn);
+            timer.Simple(0.3, function()
+                local way = down and Vector(0, 0, -1) or Vector(1, 0, 0);
+                local middle = at + Vector(0, shift, shift);
+                local hit = util.TraceLine({
+                    start = middle - way * 300,
+                    endpos = middle,
+                    mask = MASK_WATER
+                });
+
+                live.Move(ply, hit.HitPos - way * 50 - ply:GetViewOffset(), way:Angle());
+            end);
+        end);
+    end);
+
+    live.Player();
+end, function()
+    local points = live.Pixels(16);
+    local function swing(turn, shift, down)
+        net.Start("wl_live_wall");
+        net.WriteFloat(turn);
+        net.WriteFloat(shift);
+        net.WriteBool(down);
+        net.SendToServer();
+        live.Wait(60);
+        local before = live.Colors(points);
+        hook.Add("CreateMove", "wl_live_wall", function(cmd) cmd:AddKey(IN_ATTACK); end);
+        live.Wait(4);
+        hook.Remove("CreateMove", "wl_live_wall");
+        live.Wait(14);
+        local change = live.Apart(live.Colors(points), before);
+        live.Picture(("wall-%d-%d%s"):format(turn, shift, down and "-top" or ""));
+        live.Wait(40);
+        return change;
+    end
+
+    live.Above("on the surface there is a ring", swing(0, 10, true), 0.05);
+    for _, turn in ipairs({0, 25, -60, 40, 155}) do
+        for _, shift in ipairs({4.3, 10}) do
+            local change = swing(turn, shift, false);
+            live.Above(("%d, %g: a splash"):format(turn, shift), change, 0.002);
+            live.Below(("%d, %g: without a ring"):format(turn, shift), change, 0.03);
+        end
+    end
+end);

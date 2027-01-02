@@ -96,7 +96,8 @@ Limits (read these):
   surface has that, the face that points up the most, also when it is turned. The game does not look, as a map's
   water has no sides: a crowbar splashes on every face, and a bullet on every one less than about 72 degrees from
   level (measured from 0 to 135). The ring is `FX_WaterRipple`, which `FX_GunshotSplash` calls for both; that one
-  call is redirected in the client (`client/splash.rs`).
+  call is redirected in the client (`client/splash.rs`). The server sends the place of an effect in steps of 1/8 per
+  axis, so the point is up to 0.25 units off a slanted face: with a limit of 0.1 some hits had the ring (`render.walls`).
 - **Buoyancy.** Props float only if a vphysics fluid controller exists; contents alone do
   nothing. A map's water brush is a static physics object with the `water` material plus
   `physenv->CreateFluidController(obj, &fluidparams_t)` (vtable slot 11; read from
