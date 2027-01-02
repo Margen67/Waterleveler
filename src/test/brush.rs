@@ -245,3 +245,49 @@ fn a_box_back_from_far_away_is_where_it_was() {
         "{sides:?}"
     );
 }
+
+/// Bevels lie almost in the faces of a hull that is turned a little: none may cut a layer off it, or
+/// the hulls of a group do not meet (the ring of the live test `water.shapes`).
+#[test]
+fn a_brush_has_all_of_a_slightly_turned_hull() {
+    let mut seed = 0x2545_f491_4f6c_dd1d_u64;
+    let mut random = |lo: f32, hi: f32| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        lo + (seed >> 40) as f32 / (1u64 << 24) as f32 * (hi - lo)
+    };
+    for round in 0..2000 {
+        let [pitch, yaw, roll] = if round == 0 {
+            [105.889, -89.841, 0.280]
+        } else {
+            [0; 3].map(|_| (random(-2.0, 2.99).floor() * 90.0) + random(-0.5, 0.5))
+        }
+        .map(f32::to_radians);
+        let points: Vec<_> = (0..8)
+            .map(|i| {
+                let [x, y, z] = [[33.333, 100.0], [-26.667, 26.667], [-60.0, 60.0]];
+                let (x, y, z) = (x[i & 1], y[i >> 1 & 1], z[i >> 2]);
+                let (y, z) = (
+                    y * roll.cos() - z * roll.sin(),
+                    y * roll.sin() + z * roll.cos(),
+                );
+                let (x, z) = (
+                    x * pitch.cos() + z * pitch.sin(),
+                    z * pitch.cos() - x * pitch.sin(),
+                );
+                let (x, y) = (x * yaw.cos() - y * yaw.sin(), x * yaw.sin() + y * yaw.cos());
+                // As the script rounds them.
+                let [x, y, z] = [x, y, z].map(|c| (c * 1000.0).round() / 1000.0);
+                [x + 3000.0, y + 3000.0, z - 12000.0]
+            })
+            .collect();
+        for side in brush_sides(&hull(&points)) {
+            let [x, y, z, dist] = side.plane;
+            for p in &points {
+                let out = dot([x, y, z], *p) - dist;
+                assert!(out < 0.01, "{p:?} is {out} out of {side:?}, round {round}");
+            }
+        }
+    }
+}

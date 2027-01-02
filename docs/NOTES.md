@@ -497,8 +497,6 @@ underwater fleck patch (`waterleveler_underwater_flecks`) stays.
   stunstick, slow and fast water entry and exit, and underwater shots on a server with two
   clients. The signatures match on every build tested (dev and x86-64 branches on Windows and
   Linux), but the x86-64 branch was only run in singleplayer, on Windows.
-- **Seam between the pieces of a shape**: where two pieces of a turned ring meet, a layer thinner than 0.2 units is not water
-  (`water.shapes` with seed 61: ring turned by 105.889 -89.841 0.280). The cause is not known.
 - **FluidEndTouch patch**: probably unneeded if the object is destroyed before `DetachFluid`
   (the controller is then still alive in the callback), in the same tick. Untested.
 - **Infinite Map support** (gmod-infinite-map by meetric1). Volumes should draw only in their
@@ -759,6 +757,8 @@ sped up trace hooks that no longer exist; `f03b53a` (signature scans 15 to 25 ti
 - `brush_sides` (`shared/brush.rs`) gives a hull's planes with the bevels box traces need;
   `add_brushes` (`shared/collision.rs`) puts brushes in and takes them out. The data is found
   through `EngineTraceServer003` / `EngineTraceClient003`.
+  A bevel is moved out to the furthest corner, or next to a face that is turned a little it cuts a layer off
+  (up to 0.08 units were dry where two pieces of a ring met).
 - A box whose bottom is level with the floor splashes only sometimes, since the hit lands on
   its boundary, so `WLWater.ContactDepth` is still needed.
 - The leaf-brush list is indexed by `u16`: the leaves a volume touches get their list after the map's

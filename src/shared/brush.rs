@@ -74,9 +74,9 @@ pub(crate) fn brush_sides(hull: &Hull) -> Vec<BrushSide> {
             for sign in [-1.0f32, 1.0] {
                 let normal = [edge[v], -edge[u]].map(|e| e / across * sign);
                 let along = |p: &[f32; 3]| normal[1].mul_add(p[v], normal[0] * p[u]);
-                let dist = along(a);
+                let edge_dist = along(a);
                 // It is a side of the brush only if the whole hull is behind it.
-                let beyond = |c: &[f32; 3]| along(c) - dist > 0.1;
+                let beyond = |c: &[f32; 3]| along(c) - edge_dist > 0.1;
                 if beyond(&corners[last]) {
                     continue;
                 }
@@ -84,13 +84,16 @@ pub(crate) fn brush_sides(hull: &Hull) -> Vec<BrushSide> {
                     last = at;
                     continue;
                 }
+                // No corner may stick out at all: next to a face that is turned a little, the plane
+                // would cut a layer off it, and the hulls of a group would not meet.
+                let dist = corners.iter().map(along).fold(edge_dist, f32::max);
                 let mut plane = [0.0, 0.0, 0.0, dist];
                 [plane[u], plane[v]] = normal;
                 // Compared at the edge: the distances of two planes that differ by less than
                 // rounding in their normals can be far apart.
                 let known = sides.iter().any(|s| {
                     (0..3).all(|k| (s.plane[k] - plane[k]).abs() < 1e-4)
-                        && (dot32(&s.plane, *a) - s.plane[3]).abs() < ROUNDING
+                        && (dot32(&s.plane, *a) - s.plane[3] - (edge_dist - dist)).abs() < ROUNDING
                 });
                 if !known {
                     let bevel = true;
