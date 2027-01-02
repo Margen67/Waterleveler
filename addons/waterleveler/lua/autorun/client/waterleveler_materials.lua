@@ -373,7 +373,7 @@ function WLWater.OpenMaterialPicker(current, onPick)
         local matched = 0;
         -- A material that is not pinned and matches the search box.
         local function consider(name, key)
-            if pinned[key] or (WLWater.MaterialLiquid[key] or kind) ~= kind or text ~= "" and not key:find(text, 1, true) then return; end
+            if pinned[key] or text ~= "" and not key:find(text, 1, true) then return; end
             matched = matched + 1;
             add(name, name, "material", key);
         end

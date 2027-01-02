@@ -54,11 +54,6 @@ WLWater.MaterialGames = {
     },
 };
 
---- Materials that are only for one liquid, so that even the full list of the other leaves them out.
-WLWater.MaterialLiquid = {
-    ["water/water_island_dx80"] = "water"
-};
-
 --- Games that are never listed.
 WLWater.MaterialGamesHidden = {
     hl2mp = true
