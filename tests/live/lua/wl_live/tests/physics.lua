@@ -308,10 +308,6 @@ live.Server("physics.swimmers", "gm_flatgrass", {"waterleveler.SetVolumeCurrent"
     }) do
         local name, want, currents, opts = unpack(scene);
         local made = {};
-        -- Outside: one who swims up in a volume that is just being made is pushed aside (docs/NOTES.md, Open work).
-        ply:SetMoveType(MOVETYPE_NOCLIP);
-        live.Move(ply, live.Air + Vector(0, 0, 500));
-        live.Wait(2);
         for i, c in ipairs(currents) do
             made[i] = volume(live.Air, {
                 currentx = c[1],
@@ -320,7 +316,6 @@ live.Server("physics.swimmers", "gm_flatgrass", {"waterleveler.SetVolumeCurrent"
             }, table.Copy(opts or {}));
         end
 
-        live.Wait(5);
         local moved = carried(ply, live.Air - Vector(0, 0, 200), want);
         -- Without a current it sinks.
         still = still or moved;
@@ -331,6 +326,49 @@ live.Server("physics.swimmers", "gm_flatgrass", {"waterleveler.SetVolumeCurrent"
         end
 
         live.Wait(2);
+    end
+end);
+
+-- The physics object of a volume is solid for a moment, in which nothing may take it for an obstacle.
+live.Server("physics.made", "gm_flatgrass", {}, function()
+    local ply = live.Player();
+    local from = live.Air - Vector(0, 0, 275);
+    ply:SetMoveType(MOVETYPE_WALK); -- its body collides with nothing in noclip
+    live.Move(ply, from, Angle());
+    local crates, at = {}, {};
+    for i = 1, 3 do
+        at[i] = live.Air + Vector(150 * i - 300, 150, -200);
+        crates[i] = live.Prop(at[i], Angle(i * 20, i * 30, 0));
+        crates[i]:GetPhysicsObject():EnableGravity(false);
+    end
+
+    live.Wait(2); -- until the body of the player is there
+    live.Move(ply, from);
+    for i, crate in ipairs(crates) do
+        at[i] = crate:GetPos();
+    end
+
+    volume(live.Air, {});
+    live.Equal("a shot passes through", util.TraceLine({
+        start = live.Air - Vector(400, 0, 200),
+        endpos = live.Air + Vector(400, 0, -200),
+        mask = MASK_SHOT,
+        filter = ply
+    }).Hit, false);
+
+    local stuck, aside = 0, 0;
+    for _ = 1, 40 do
+        ply:SetLocalVelocity(Vector(0, 0, 100)); -- it is only pushed when it moves
+        live.Wait();
+        if ply:GetPhysicsObject():HasGameFlag(FVPHYSICS_PENETRATING) then stuck = stuck + 1; end
+        aside = math.max(aside, (ply:GetPos() - from):Length2D());
+    end
+
+    live.Equal("the player is not stuck", stuck, 0);
+    live.Below("nor pushed aside", aside, 1);
+    for i, crate in ipairs(crates) do
+        live.Below("crate " .. i .. " is not pushed aside", (crate:GetPos() - at[i]):Length2D(), 5);
+        live.Above("crate " .. i .. " floats up", crate:GetPos().z - at[i].z, 10);
     end
 end);
 

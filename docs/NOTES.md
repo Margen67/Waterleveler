@@ -381,7 +381,7 @@ added box.
 Verified by the live tests ([tests/live](../tests/live/README.md)) in the Windows game, dev branch: the contents of every
 shape at random angles, traces, slime, the player's water levels and a crate's floating depth against the map's own
 water (also with `COLLISION_GROUP_WORLD`), shapes turned by nearly right angles, density, 256 volumes, removal, map cleanup, invalid arguments, every option's limits, the underwater warp, the three kinds of fog, what each fluid setting does to a crate (and ball spin damping to a ball), currents
-for props and swimming players, and volumes that follow an entity: put elsewhere, turned, thrown, asleep, with a changed mass, removed and copied.
+for props and swimming players, and what is inside a volume that is being made, and volumes that follow an entity: put elsewhere, turned, thrown, asleep, with a changed mass, removed and copied.
 
 Verified in a live game (Windows x64 and Linux x64, singleplayer, listen server and dedicated
 server, default, dev and x86-64 branches where each exists, `gm_construct`), with the brush
@@ -462,6 +462,11 @@ ripples and a different swim sound value, players can wade in them, only more sl
 use the water explosion effect (the engine only does that for water). The Water Volume tool has a Liquid
 dropdown; choosing one sets the density slider to that liquid's, and nothing else.
 
+- The physics object of a volume is an ordinary solid until `AttachFluid`. What was inside then was taken for stuck
+  (`CCollisionEvent::ShouldSolvePenetration`), which lasts a second: `CBasePlayer::VPhysicsShadowUpdate` let vphysics push
+  players out (17 units sideways, when they moved), and crates were thrown 57 units. So the
+  entity is `FSOLID_NOT_SOLID` before it has the object, which is all it needs: no collision group. Switching the
+  collisions off once the object was made is too late. In volumes older than that, jumping in never pushed.
 - Props in `COLLISION_GROUP_WORLD` (No Collide, thrusters, hoverballs) collide with the world only. They float in the map's water because its
   objects are the world's, and sank in volumes, whose objects are a `wl_fluid`'s. `hook_should_collide` asks the game about the world in
   place of a fluid's entity. Really giving the object to the world (`SetGameData`) also floats them, but the game ends with
@@ -492,10 +497,6 @@ underwater fleck patch (`waterleveler_underwater_flecks`) stays.
   stunstick, slow and fast water entry and exit, and underwater shots on a server with two
   clients. The signatures match on every build tested (dev and x86-64 branches on Windows and
   Linux), but the x86-64 branch was only run in singleplayer, on Windows.
-- **A new volume pushes a swimmer aside**: a player who is inside while a volume with buoyancy is made, and swims up
-  (or has a current upwards), is pushed up to about 45 units sideways, some 10 ticks later. Not without buoyancy, and not 50 ticks
-  after it was made. The cause is not known: it was so before `ShouldCollide` was hooked, and switching the
-  object's collisions off until it is a fluid does not change it.
 - **FluidEndTouch patch**: probably unneeded if the object is destroyed before `DetachFluid`
   (the controller is then still alive in the callback), in the same tick. Untested.
 - **Infinite Map support** (gmod-infinite-map by meetric1). Volumes should draw only in their

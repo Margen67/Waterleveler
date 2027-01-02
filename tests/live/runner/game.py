@@ -109,7 +109,10 @@ def patch(process, pid):
             jump = bytes.fromhex("FF2500000000") + struct.pack("<Q", memory)
             old = w.DWORD()
             check(write_memory(process, memory, code, len(code), None))
-            check(protect(process, function, len(jump), 0x40, ctypes.byref(old)))
+            if not protect(process, function, len(jump), 0x40, ctypes.byref(old)):
+                if name == next(iter(RULES)):  # still being loaded: nothing is changed yet
+                    return False
+                raise ctypes.WinError(ctypes.get_last_error())
             check(write_memory(process, function, jump, len(jump), None))
             check(protect(process, function, len(jump), old.value, ctypes.byref(old)))
             memory += (len(code) + 15) & ~15

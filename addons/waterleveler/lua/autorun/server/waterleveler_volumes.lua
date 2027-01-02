@@ -43,7 +43,9 @@ do
     -- `surface`. Returns what went wrong, if anything did.
     function fluidEnt:Float(surface)
         local h = self.WLHalf;
-        self:RemoveSolidFlags(FSOLID_NOT_SOLID);
+        -- Before it has a physics object, which is solid until it is a fluid: the game would take
+        -- what is inside for stuck, and vphysics would push it out. Rays pass through as well.
+        self:AddSolidFlags(FSOLID_NOT_SOLID);
         if self.WLHulls then
             -- The physics object has the shape of the hulls, so props float where they
             -- would in a brush of that shape. Points are relative to the entity's position.
@@ -63,17 +65,10 @@ do
         phys:EnableMotion(false);
         phys:SetPos(self:GetPos());
         phys:SetAngles(self:GetAngles());
-        -- Not solid to players (the engine's fluid object is a trigger for props; the
-        -- entity itself isn't).
-        self:SetCollisionGroup(COLLISION_GROUP_DEBRIS_TRIGGER);
         local top = surface[4];
         local id, err = waterleveler.AttachFluid(phys, surface[1], surface[2], surface[3], top, self.WLFluidOptions);
         if not id then return tostring(err); end
         self.WLFluid = id;
-        -- Rays (crowbar, bullets, the use key) must pass through: the water
-        -- is not a solid thing. The fluid controller lives on the physics
-        -- object and keeps working.
-        self:AddSolidFlags(FSOLID_NOT_SOLID);
         if GetConVar("developer"):GetInt() > 0 then
             print(("[waterleveler] fluid controller #%d attached (surface plane %.3f %.3f %.3f, %.1f)"):format(id, surface[1], surface[2], surface[3], top));
             -- State of the fluid object right after the engine made it a fluid.

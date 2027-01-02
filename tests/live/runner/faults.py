@@ -56,6 +56,13 @@ FAULTS = [
         "tests": ["render.fog"],
     },
     {
+        "name": "a new volume pushes out what is inside",
+        "file": VOLUMES.format("server"),
+        "old": "self:AddSolidFlags(FSOLID_NOT_SOLID);",
+        "new": "",
+        "tests": ["physics.made"],
+    },
+    {
         "name": "a fluid takes no options",
         "file": VOLUMES.format("server"),
         "old": "opts.fluidOptions = table.Copy(opts.fluidOptions or {});",
