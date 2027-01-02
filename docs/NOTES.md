@@ -287,7 +287,7 @@ The "Underwater screen warp" option (`waterleveler_underwater_warp`, a client se
 
 Volumes with a material of the `Water` shader (the default, `gm_construct/water_13`, is one) are drawn as the game's own water: the closest one has the reflections, refraction and fog of a map's water (if its surface is not level, a level one's reflection and no fog by depth), and so has the tool's preview. Sides and bottom are drawn too, from outside and from inside, unlike a map's water, which usually has none there. Underwater, the player's `WaterLevel()` decides whether there is fog, not where the camera is: there is none below level 3. Only for the player's own view: other cameras, vehicles, spectators and the dead have it where the camera is. "Water fog" (`waterleveler_water_fog`) is 2, Enhanced (the default: what is outside the volume has no fog, for one more drawing of the scene), 1, Enabled (the game's own, which goes by distance only), or 0, Disabled. The sides do not reflect; they have as much of the fog as the surface has, so the same color. Other materials (`nature/water_movingplane`, slime, pictures) are drawn with their own values on a mesh. [RENDERING.md](RENDERING.md) has how it works and its limits.
 
-Each volume can have its own fog and colors (`look`, the tool's "Water customization" section, `waterleveler_look` while it is open): they are written over `$fogcolor`, `$fogstart`, `$fogend`, `$refracttint`, `$reflecttint`, `$refractamount`, `$reflectamount` and what moves the ripples of the addon's copies of the material, and nothing is laid over the water. The server cleans them (`WLWater.CleanLook`), sends them with the volume and keeps them in copies. Seen from above the game only uses the distance between start and end; the start counts underwater. With a long distance the surface of a shallow volume is hard to see from above, reflections included: the game fades shallow water.
+Each volume can have its own fog and colors (`look`, the tool's "Water customization" section, `waterleveler_look` while it is open): they are written over `$fogcolor`, `$fogstart`, `$fogend`, `$refracttint`, `$reflecttint`, `$refractamount`, `$reflectamount` and what moves the ripples of the addon's copies of the material, and nothing is laid over the water. The server cleans them (`WLWater.CleanLook`), sends them with the volume and keeps them in copies. Seen from above the game only uses the distance between start and end; the start counts underwater. With a long distance the surface of a shallow volume is hard to see from above, reflections included: the game fades shallow water. The game ignores `$refracttint`, in the map's own water too, so `refractColor` changes nothing (measured with both renderers).
 
 The four numbers of a look (`WLWater.LookNumbers`) are optional: one that is missing, or below 0 in the tool, leaves the material's own, which is not the same from above and from below. The distortions are the shader's amounts, 0 to 10 (the most any material of the mounted games has); faces that refract the screen stay at 0.1 at most. Ripple size and speed are multiples:
 
@@ -315,7 +315,7 @@ The bytes are put back when the module unloads. If something is not found the op
 
 Material icons in the spawnmenu (the stock one and Extended Spawnmenu's) have a right-click option "Use in water volume" (below "Copy to clipboard") that sets `waterleveler_material` and switches to the tool.
 
-Every numeric `waterleveler_*` convar has limits (sizes 1-32768, offset +-32768, fluid settings as under Fluid settings), and the server clamps what it receives. The muffled underwater explosion sound needs the blast to be more than 128 units below the surface (the client looks up to 512).
+Every numeric `waterleveler_*` convar has limits (sizes 1-32768, offset +-32768, fluid settings as under Fluid settings), and the server clamps what it receives. The muffled underwater explosion sound needs the blast to be more than 128 units below the surface (the client looks up to 512). An `env_explosion` goes off 8 units above its entity.
 
 Debugging: `waterleveler_status` prints the server's status (hooks, counters, your water level) and then your
 client's (module, counters, your eyes against the volumes). In the server's console it prints the server's only,
@@ -382,6 +382,14 @@ Verified by the live tests ([tests/live](../tests/live/README.md)) in the Window
 shape at random angles, traces, slime, the player's water levels and a crate's floating depth against the map's own
 water (also with `COLLISION_GROUP_WORLD`), shapes turned by nearly right angles, density, 256 volumes, removal, map cleanup, invalid arguments, every option's limits, the underwater warp, the three kinds of fog, what each fluid setting does to a crate (and ball spin damping to a ball), currents
 for props and swimming players, and what is inside a volume that is being made, and volumes that follow an entity: put elsewhere, turned, thrown, asleep, with a changed mass, removed and copied.
+Also, with the default renderer and with `shaderapidx12`: what each setting of a look does (but `refractColor`, which does
+nothing), the fog by distance and close to a side, the mirror image of what is above, things behind, in and before water,
+the order of several volumes, flecks, the debug views, the preview against the placed volume, and every listed material
+that is installed (80). By the name of the sound: explosions (`env_explosion`, barrel, grenade, RPG, SLAM) are muffled from
+the same depth as in the map's water, 128 units, and never in slime. With two players on a listen server: a player's
+prediction is the server's position exactly, in still water, in a current and in a turned hull, and up to 7 units off
+without the client module; both players get each entry and crowbar splash once, and see underwater bubbles; and who joins
+late has the volumes.
 
 Verified in a live game (Windows x64 and Linux x64, singleplayer, listen server and dedicated
 server, default, dev and x86-64 branches where each exists, `gm_construct`), with the brush
@@ -401,7 +409,8 @@ On a dedicated server, a client that does **not** have the client module install
 prediction errors and is missing the effects its own water queries make. Binary modules cannot
 be sent by the server, so every player who should see volumes correctly needs
 `gmcl_waterlevelercore_win64.dll` or `gmcl_waterlevelercore_linux64.dll` in
-`garrysmod/lua/bin`.
+`garrysmod/lua/bin`. Who lacks a module gets an error with the link to the repository, which the main menu
+lists under Problems (`FireProblem` itself exists only in the menu's Lua).
 
 Known game bugs (not caused by this module): crowbar hit splashes and bubble trails are
 missing in multiplayer (see Multiplayer effects).
@@ -411,12 +420,8 @@ Not verified:
   real client predicts them: the client module has the same code, but only servers and the tests ran it.
 - Moving a parented fluid as a physics shadow, and destroying the object of a removed one. (The earlier crash fix, which rebuilt the fluid, was confirmed.)
 - A dedicated server with several clients at once.
-- Since the explosion, trace and contents hooks were removed: the water explosion from
-  barrels, RPGs, grenades and SLAMs, left to the engine now.
 - Parented volumes, and more than 27-35 volumes at once (the fix for that limit).
-- In a game client: that prediction matches the server for a player in a current (offline, the hook
-  was run against stand-ins for the game's function), the new controls of the tool, and the enhanced
-  flecks since they need only one patched call.
+- The new controls of the tool.
 - The x86-64 branch in multiplayer and on Linux: it works in singleplayer on Windows, the rest is checked only
   against its files.
 - Linux: the x86-64 branch's game client loads `client_client.so`, `server_client.so` and `lua_shared_client.so`.
@@ -493,9 +498,8 @@ underwater fleck patch (`waterleveler_underwater_flecks`) stays.
 
 ## Open work
 
-- **Multiplayer effects** (not tried with players): see Multiplayer effects. Try crowbar,
-  stunstick, slow and fast water entry and exit, and underwater shots on a server with two
-  clients. The signatures match on every build tested (dev and x86-64 branches on Windows and
+- **Multiplayer effects**: see Multiplayer effects. The live tests have fast entry, crowbar and pistol with two
+  players; stunstick, slow entry and exit were not tried. The signatures match on every build tested (dev and x86-64 branches on Windows and
   Linux), but the x86-64 branch was only run in singleplayer, on Windows.
 - **FluidEndTouch patch**: probably unneeded if the object is destroyed before `DetachFluid`
   (the controller is then still alive in the callback), in the same tick. Untested.

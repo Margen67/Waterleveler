@@ -33,8 +33,8 @@ def quick(results, chosen, out, seed):
 
 
 def selftest(results, tests, out, seed):
-    """Whether the runner and the tests notice what is wrong. Returns what they did not."""
-    missed = []
+    """Whether the runner and the tests notice what is wrong. Returns what they did not, and what was not checked."""
+    missed, unchecked = [], []
 
     def start(names, **options):
         part = session.Results()
@@ -46,23 +46,26 @@ def selftest(results, tests, out, seed):
     failed = start(PROBES)
     for name, reason in PROBES.items():
         said = str(failed.get(name, ""))
+        if name == "probe.crash" and "crashed" in said and not any("crash" in s for s in results.starts):
+            unchecked.append("Windows wrote no dump of the crash, so reading one was not tried")
+            continue
         if (reason or "") not in said or bool(reason) != bool(said):
             missed.append(f"{name}: expected {reason!r}, got {said!r}")
     names = [n for n in tests if n not in PROBES]
-    failed = start([n for n in names if tests[n]["map"] == "gm_flatgrass"], faults=FAULTS)
     guilty = {n for fault in FAULTS for n in fault["tests"]}
+    failed = start([n for n in names if tests[n]["map"] == "gm_flatgrass" or n in guilty], faults=FAULTS)
     missed += [f"{n} did not notice: " + ", ".join(f["name"] for f in FAULTS if n in f["tests"])
                for n in sorted(guilty - set(failed))]
     missed += [f"{n} failed without a fault of its own: {failed[n][0][:2]}" for n in failed if n not in guilty]
-    # The options are the scripts' and stay without the module.
-    module = [n for n in names if not n.startswith("options.")]
+    # These are the scripts' and stay without the module.
+    module = [n for n in names if not n.startswith(("options.", "menu."))]
     failed = start(module, module=False)
-    return missed + [f"{n} passed without the module" for n in module if n not in failed]
+    return missed + [f"{n} passed without the module" for n in module if n not in failed], unchecked
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", nargs="?", default="quick", choices=["quick", "selftest"])
+    parser.add_argument("mode", nargs="?", default="quick", choices=["quick", "render", "multi", "selftest"])
     parser.add_argument("--only", help="tests whose name has one of these in it, with commas between")
     parser.add_argument("--failed", action="store_true", help="the tests that failed the last time")
     parser.add_argument("--seed", type=int, default=random.randrange(10000))
@@ -71,6 +74,16 @@ def main():
     out = OUT / time.strftime("%Y-%m-%d-%H%M%S")
     began = time.monotonic()
     tests = coverage.tests()
+    if options.mode == "render":
+        tests = {n: t for n, t in tests.items() if n.startswith("render.")}
+        if install.dx12():
+            tests |= {n + session.DX12: t | {"renderer": session.DX12} for n, t in tests.items()}
+        else:
+            print("NOT TESTED: the DX12 renderer, which the game does not have")
+    elif options.mode == "multi":
+        tests = {n: t for n, t in tests.items() if n.startswith("multi.")}
+    elif options.mode == "quick":
+        tests = {n: t for n, t in tests.items() if not n.startswith("multi.")}
     chosen = {n: t for n, t in tests.items() if n not in PROBES and any(part in n for part in (options.only or "").split(","))}
     if options.failed:
         last = max(OUT.glob("*/results.json"), default=None)
@@ -87,14 +100,14 @@ def main():
         out.mkdir(parents=True)
         install.prepare(not options.no_build)
         if options.mode == "selftest":
-            missed = selftest(results, tests, out, options.seed)
+            missed, unchecked = selftest(results, tests, out, options.seed)
             failed, unstable, table = {}, {}, {}
             chosen = {}
         else:
-            missed = []
+            missed, unchecked = [], []
             failed, unstable = quick(results, chosen, out, options.seed)
             table = coverage.table(results, [n for n in chosen if n not in failed and n not in unstable], chosen)
-            if len(chosen) < len(tests) - len(PROBES):
+            if options.mode != "quick" or len(chosen) < len(tests) - len(PROBES):
                 table = {}  # it would only tell what was not asked for
     except install.SetupError as error:
         print(f"the tests could not run: {error}")
@@ -104,7 +117,8 @@ def main():
             install.close()
     lines = report.write(out, options.mode, options.seed, results, chosen, failed, unstable, table,
                          time.monotonic() - began, [f"NOT NOTICED: {m}" for m in missed]
-                         or ["Every fault was noticed."] * (options.mode == "selftest"))
+                         + [f"NOT CHECKED: {u}" for u in unchecked]
+                         + ["Every fault was noticed."] * (options.mode == "selftest" and not missed))
     sys.stdout.reconfigure(encoding="utf-8")
     print("\n".join(lines))
     print(f"\n{out.relative_to(pathlib.Path.cwd()) if out.is_relative_to(pathlib.Path.cwd()) else out}")

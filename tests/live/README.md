@@ -4,9 +4,11 @@ They run Waterleveler in the real game, without anyone at the keyboard, and comp
 wherever that is possible. CI cannot run them: it has no game.
 
 ```
-python tests/live/run.py                       every test once, about a minute
+python tests/live/run.py                       every test but those of `multi`, about two minutes
 python tests/live/run.py --only water.shapes   tests whose name has this in it (more with commas)
 python tests/live/run.py --failed              those that failed the last time
+python tests/live/run.py render                the pictures, with the default renderer and with shaderapidx12
+python tests/live/run.py multi                 two players: prediction, splashes and who sees them
 python tests/live/run.py selftest              do the tests notice deliberate faults?
 ```
 
@@ -33,6 +35,13 @@ halfway, or measures nothing, fails.
 
 - **Time:** `host_framerate 67` (with `sv_cheats 1`) makes every frame 1/67 s of game time, so there is at most one tick
   (1/66 s) per frame, and a test takes as long as its frames do. The runner checks that these settings are in effect.
+- **Pictures:** a test puts up its own boards and cubes (`live.Look`, `live.Draw`, `live.Colors`) and measures a property:
+  how far a line is bent, how much fog is before a white board, which color wins. Nothing is compared with an older
+  picture. `shaderapidx12` is tested if the game has it.
+- **Two players:** the second is the same program once more, which joins by this computer's network address. Both go by
+  the clock then, without `host_framerate`. What the guest measures goes to the server. Tests named `multi.bare` have a
+  guest without the client module: the control for the others.
+- **Sounds:** only the name of the one that would be played is looked at.
 - **Chance:** physics is not the same every time in general. A test uses several different drops and the median, with a
   tolerance. What fails is run twice more: if it passes then, it is reported as unstable and does not count as passed.
 - **Crashes:** the test that ran has failed, the others go on in a new game. The dump Windows wrote
@@ -42,9 +51,10 @@ halfway, or measures nothing, fails.
 
 ## Adding a test
 
-In `lua/wl_live/tests/`, `live.Server(name, map, {what it covers}, function)`, or `live.Client` with a part for the server
-first. Keep name, map and list in the same place: the runner reads them from the source. Each test should have a control,
-where the effect must be absent, and a fault in `runner/faults.py` that it notices.
+In `lua/wl_live/tests/`, `live.Server(name, map, {what it covers}, function)`, `live.Client` with a part for the server
+first, or `live.Duo` with two players. Keep name, map and list in the same place: the runner reads them from the source. Each test should have a control,
+where the effect must be absent, and a fault in `runner/faults.py` that it notices. `selftest` puts all the faults in at once, and one can hide
+another, so try a new one alone first.
 
 - `live.Prop` and `live.Box` are removed after the test. Props of a test go through each other.
 - Set `SetCustomCollisionCheck` before a prop is spawned. Later, while it touches something, it crashes the game.

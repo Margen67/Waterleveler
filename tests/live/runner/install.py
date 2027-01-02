@@ -36,6 +36,11 @@ class SetupError(Exception):
     """The suite itself cannot run."""
 
 
+def dx12():
+    """Whether shaderapidx12 is installed."""
+    return (GAME / "bin" / "win64" / "shaderapidx12.dll").exists()
+
+
 def lock():
     HOME.mkdir(parents=True, exist_ok=True)
     handle = open(HOME / "lock", "w")
@@ -108,6 +113,7 @@ def restore_registry():
 
 
 def modules(on):
+    """Without it a game that starts has none. One that runs keeps its own."""
     for path in (MOD / "lua" / "bin").glob("gm*_waterlevelercore_win64.dll" + ".off" * on):
         path.replace(path.with_name(path.name.removesuffix(".off") + ".off" * (not on)))
 

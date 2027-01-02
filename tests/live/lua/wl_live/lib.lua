@@ -16,14 +16,39 @@ local current = {};
 --- In the air over the ground of gm_flatgrass.
 live.Air = Vector(3000, 3000, -12000);
 live.Crate = "models/props_junk/wood_crate001a.mdl";
+--- In a volume that is there before the guest joins.
+live.Early = live.Air + Vector(0, -4000, 0);
 local function plain(value)
     -- JSON has neither nan nor inf.
     if isnumber(value) and (value ~= value or math.abs(value) == math.huge) or not (isnumber(value) or isbool(value) or istable(value)) then return tostring(value); end
     return value;
 end
 
+-- A table, as large as it may get.
+local function send(record)
+    local data = util.Compress(util.TableToJSON(record)) or "";
+    net.WriteUInt(#data, 16);
+    net.WriteData(data);
+end
+
+local function receive()
+    return util.JSONToTable(util.Decompress(net.ReadData(net.ReadUInt(16))) or "") or {};
+end
+
+-- The guest has a game folder of its own, so its server writes for it.
+local function isGuest()
+    return CLIENT and IsValid(LocalPlayer()) and LocalPlayer():EntIndex() ~= 1;
+end
+
 local function write(kind, record)
     record.kind, record.test, record.round = kind, current.name, current.round;
+    if isGuest() then
+        net.Start("wl_live_guest");
+        send(record);
+        net.SendToServer();
+        return;
+    end
+
     file.Append("wl_live/log.txt", util.TableToJSON(record) .. "\n");
 end
 
@@ -45,6 +70,18 @@ function live.Client(name, map, covers, setup, run)
         covers = covers,
         server = setup,
         client = run
+    };
+end
+
+--- One with a second player, in a game that joined over the network. `run` gets both on the server, and starts `client`
+--- with live.Clients. The guest has no client module in those whose name begins with multi.bare.
+function live.Duo(name, map, covers, run, client)
+    live.tests[name] = {
+        map = map,
+        covers = covers,
+        server = function() run(Entity(1), Entity(2)); end,
+        client = client,
+        duo = true
     };
 end
 
@@ -83,6 +120,14 @@ end
 --- Waits this many ticks (on the client: frames).
 function live.Wait(ticks)
     for _ = 1, ticks or 1 do
+        coroutine.yield();
+    end
+end
+
+--- Waits this long by the game's clock, where the frames do not tell: with two players.
+function live.Seconds(seconds)
+    local till = CurTime() + seconds;
+    while CurTime() < till do
         coroutine.yield();
     end
 end
@@ -136,8 +181,16 @@ if CLIENT then
     --- Sets a convar for the rest of the test.
     function live.Set(name, value)
         local convar = GetConVar(name);
-        if changed[name] == nil then changed[name] = convar:GetString(); end
-        convar:SetString(value);
+        local before = convar:GetString();
+        convar:SetString(value); -- an error if it is the engine's
+        if changed[name] == nil then changed[name] = before; end
+    end
+
+    --- Tells the server something, for what live.Clients returns there.
+    function live.Tell(what)
+        net.Start("wl_live_tell");
+        send({what});
+        net.SendToServer();
     end
 
     net.Receive("wl_live", function()
@@ -153,6 +206,7 @@ if CLIENT then
             end
 
             changed = {};
+            live.Draw();
             net.Start("wl_live");
             net.SendToServer();
         end);
@@ -171,11 +225,16 @@ if CLIENT then
             settings[name] = convar and convar:GetString() or "unknown";
         end
 
-        write("inventory", {
+        local found = {
             clientConvars = convars,
             clientModule = names(waterlevelercore),
-            settings = settings
-        });
+            settings = settings,
+            dxLevel = render.GetDXLevel()
+        };
+
+        write("inventory", isGuest() and {
+            guest = found
+        } or found);
 
         net.Start("wl_live");
         net.SendToServer();
@@ -184,6 +243,9 @@ if CLIENT then
 end
 
 util.AddNetworkString("wl_live");
+util.AddNetworkString("wl_live_guest");
+util.AddNetworkString("wl_live_tell");
+net.Receive("wl_live_guest", function() file.Append("wl_live/log.txt", util.TableToJSON(receive()) .. "\n"); end);
 local made = {};
 -- Props of a test do not disturb each other.
 hook.Add("ShouldCollide", "wl_live", function(a, b) if a:GetCustomCollisionCheck() and b:GetCustomCollisionCheck() and a:GetClass() == "prop_physics" and b:GetClass() == "prop_physics" then return false; end end);
@@ -239,9 +301,10 @@ function live.Move(ply, pos, ang)
     if ang then ply:SetEyeAngles(ang); end
 end
 
+local pools = {};
 --- Water of the map: a point on a surface that has at least `depth` units of water below and around it.
 function live.Pool(depth)
-    if live.pool then return live.pool; end
+    if pools[depth] then return pools[depth]; end
     for x = -8000, 8000, 128 do
         for y = -8000, 8000, 128 do
             -- Only water stops it, not the world.
@@ -264,7 +327,7 @@ function live.Pool(depth)
             end
 
             if good then
-                live.pool = tr.HitPos;
+                pools[depth] = tr.HitPos;
                 return tr.HitPos;
             end
         end
@@ -273,13 +336,22 @@ function live.Pool(depth)
     error("no water on this map");
 end
 
+local function rest(ply)
+    ply:SetMoveType(MOVETYPE_NOCLIP);
+    live.Move(ply, live.Air + Vector(0, 6000 + ply:EntIndex() * 100, 0), Angle()); -- out of the way
+end
+
 local function cleanUp()
     for _, entity in ipairs(made) do
         if IsValid(entity) then entity:Remove(); end
     end
 
     made = {};
-    live.Move(live.Player(), live.Air + Vector(0, 6000, 0), Angle()); -- out of the way
+    live.Player();
+    for _, ply in player.Iterator() do
+        rest(ply);
+    end
+
     for _, entity in ipairs(ents.FindByClass("wl_fluid")) do
         entity:Remove();
     end
@@ -293,7 +365,29 @@ local function cleanUp()
     waterleveler.ClearVolumes(); -- the next test is not to fail for it
 end
 
-local clientDone = false;
+local done, told = {}, {};
+net.Receive("wl_live_tell", function(_, ply) table.insert(told[ply], receive()[1]); end);
+--- Runs the test's client part for these players, at the same time.
+---@param players Player[]
+---@return table<Player, any[]> what each of them told
+function live.Clients(players)
+    done, told = {}, {};
+    for _, ply in ipairs(players) do
+        told[ply] = {};
+        net.Start("wl_live");
+        net.WriteString(current.name);
+        net.WriteUInt(current.round, 8);
+        net.Send(ply);
+    end
+
+    for _, ply in ipairs(players) do
+        while not done[ply] do
+            coroutine.yield();
+        end
+    end
+    return told;
+end
+
 local function all()
     write("inventory", {
         module = names(waterlevelercore),
@@ -302,7 +396,12 @@ local function all()
         shapes = WLWater and WLWater.Shapes
     });
 
-    live.Move(live.Player(), live.Air + Vector(0, 6000, 0), Angle());
+    live.Player();
+    for _, ply in player.Iterator() do
+        ply:GodEnable();
+        rest(ply);
+    end
+
     live.Wait(66);
     for round = 1, request.rounds do
         for _, name in ipairs(request.tests) do
@@ -316,15 +415,7 @@ local function all()
             write("begin", {});
             local co = coroutine.create(function()
                 test.server();
-                if not test.client then return; end
-                clientDone = false;
-                net.Start("wl_live");
-                net.WriteString(name);
-                net.WriteUInt(round, 8);
-                net.Send(Entity(1));
-                while not clientDone do
-                    coroutine.yield();
-                end
+                if test.client and not test.duo then live.Clients(player.GetHumans()); end
             end);
 
             for _, part in ipairs({co, coroutine.create(cleanUp)}) do
@@ -347,10 +438,11 @@ local function all()
     current = {};
 end
 
-local began = false;
-net.Receive("wl_live", function()
-    clientDone = true;
-    if began then return; end
+local began, joined = false, 0;
+net.Receive("wl_live", function(_, ply)
+    done[ply] = true;
+    joined = joined + 1;
+    if began or joined < game.MaxPlayers() then return; end
     began = true;
     -- The runner closes the game then.
     start("Tick", all, function() write("finish", {}); end);
@@ -362,3 +454,5 @@ hook.Add("Think", "wl_live_beat", function()
     nextBeat = SysTime() + 1;
     file.Write("wl_live/beat.txt", "");
 end);
+
+if not game.SinglePlayer() then hook.Add("InitPostEntity", "wl_live", function() live.Box(live.Early - Vector(50, 50, 50), live.Early + Vector(50, 50, 50)); end); end

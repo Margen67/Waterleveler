@@ -4,6 +4,7 @@
 import collections
 import json
 import shutil
+import socket
 import time
 
 from . import crash, install, judge
@@ -16,8 +17,14 @@ CRASHES = 3
 # The weapon in hand would hide a part of the picture.
 SETTINGS = {"sv_cheats": "1", "host_framerate": "67", "mat_vsync": "1", "fps_max": "165",
             "r_drawviewmodel": "0"}
-ARGUMENTS = ("-game garrysmod -multirun -insecure -novid -noworkshop -condebug -windowed -w 1280 -h 720 "
-             "+volume 0 +sv_lan 1 +maxplayers 1 " + " ".join(f"+{k} {v}" for k, v in SETTINGS.items()))
+ARGUMENTS = "-game garrysmod -multirun -insecure -novid -noworkshop -condebug -windowed -w 1280 -h 720 +volume 0 +sv_lan 1"
+# With a second player both games have to go by the clock. They meet at a port that no other game here uses.
+DUO = SETTINGS | {"host_framerate": "0"}
+PORT = 27455
+
+# What is added to a test's name for each, and how the game is started with it.
+DX12 = " (dx12)"
+RENDERERS = {"": "", DX12: "-shaderapi shaderapidx12 -forceallmips -no_texture_stream"}
 
 
 class Results(collections.defaultdict):
@@ -28,7 +35,7 @@ class Results(collections.defaultdict):
         self.starts = []
 
 
-def read_log(results, log, position):
+def read_log(results, log, position, suffix=""):
     """Adds the new whole lines of the log. Returns the position after them, the running test and the last kind."""
     running = kind = None
     if log.exists():
@@ -40,7 +47,8 @@ def read_log(results, log, position):
                 position += len(line)
                 record = json.loads(line)
                 kind = record.pop("kind")
-                key = (record.pop("test", None), record.pop("round", None))
+                name = record.pop("test", None)
+                key = (name and name + suffix, record.pop("round", None))
                 match kind:
                     case "begin":
                         results[key].update(ended=False, checks=[], errors=[])
@@ -57,29 +65,51 @@ def read_log(results, log, position):
     return position, running, kind
 
 
-def play(results, map_name, tests, rounds, seed, out, options):
+def address():
+    """This computer's in its network: the game does not join 127.0.0.1."""
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+        probe.connect(("192.0.2.1", 9))  # sends nothing
+        return probe.getsockname()[0]
+
+
+def start_game(settings, arguments):
+    return Game(install.COPY / "gmod_win64.exe", f"{ARGUMENTS} "
+                + " ".join(f"+{k} {v}" for k, v in settings.items()) + " " + arguments)
+
+
+def play(results, map_name, renderer, players, tests, rounds, seed, out, options):
     """One start of the game. Returns a description of how it went wrong, or None."""
     install.install(**options)
     (install.DATA / "request.json").write_text(json.dumps(
-        {"tests": tests, "rounds": rounds, "seed": seed, "convars": results.convars}), "utf-8")
+        {"tests": [name.removesuffix(renderer) for name in tests], "rounds": rounds, "seed": seed, "convars": results.convars}), "utf-8")
     console = install.MOD / "console.log"
     console.unlink(missing_ok=True)
     began = time.monotonic()
-    game = Game(install.COPY / "gmod_win64.exe", f"{ARGUMENTS} +map {map_name}")
+    settings = DUO if players else SETTINGS
+    game = start_game(settings, f"{RENDERERS[renderer]} +maxplayers {2 if players else 1} "
+                      f"+hostport {PORT} +map {map_name}")
+    guest = None
     log, beat = install.DATA / "log.txt", install.DATA / "beat.txt"
     position, running, kind, since, problem = 0, None, None, began, None
     try:
         while kind != "finish":
             time.sleep(0.1)
             code = game.exited()
-            position, now_running, now_kind = read_log(results, log, position)
+            position, now_running, now_kind = read_log(results, log, position, renderer)
             kind = now_kind or kind
             if now_running:
                 running, since = now_running, time.monotonic()
                 if running[0] == "probe.crash":
                     game.crash()
+            if players and not guest and beat.exists():
+                install.modules(players != "bare" and options.get("module", True))
+                guest = start_game(settings, f"+connect {address()}:{PORT}")
             if code is not None:
                 problem = f"crashed (exit code 0x{code:08x})"
+            elif guest and guest.exited() is not None:
+                problem = f"lost its second player, which crashed (exit code 0x{guest.exited():08x})"
+            elif guest and not running and time.monotonic() - began > 2 * LOADING:
+                problem = "was not joined"
             elif not beat.exists():
                 if time.monotonic() - began > LOADING:
                     problem = "did not load"
@@ -90,20 +120,29 @@ def play(results, map_name, tests, rounds, seed, out, options):
             if problem:
                 break
         else:
-            settings = results.inventory.get("settings")
-            if settings != SETTINGS:
-                raise install.SetupError(f"the game runs with {settings}, not {SETTINGS}")
+            found = [results.inventory.get("settings")]
+            if guest:
+                # Nothing is measured on its screen, and it joins before it may hide the weapon.
+                found.append(results.inventory.get("guest", {}).get("settings", {})
+                             | {"r_drawviewmodel": settings["r_drawviewmodel"]})
+            if (results.inventory.get("dxLevel", 0) >= 120) != bool(renderer):
+                raise install.SetupError(f"the game has the wrong renderer for{renderer or ' the default one'}")
+            if any(s != settings for s in found):
+                raise install.SetupError(f"the game runs with {found}, not {settings}")
             game.command("quit")
             code = game.exited(QUIT)
             if code is None:
                 problem = "did not quit"
             elif code:
                 problem = f"crashed while quitting (exit code 0x{code:08x})"
-        start = {"map": map_name, "tests": len(tests), "problem": problem, "active": game.active,
+        if guest:
+            game.active += guest.active
+            game.samples += guest.samples
+        start = {"map": map_name + renderer + " (two players)" * bool(players), "tests": len(tests), "problem": problem, "active": game.active,
                  "samples": game.samples}
         if problem:
             probe = running and (running[0] or "").startswith("probe.")
-            dump = crash.find(game.pid) if "crashed" in problem else None
+            dump = crash.find(game.pid if code is not None else guest.pid) if "crashed" in problem else None
             if dump:
                 start["crash"] = crash.describe(dump)
                 if probe:
@@ -120,9 +159,11 @@ def play(results, map_name, tests, rounds, seed, out, options):
                 results[running]["errors"].append(f"the game {problem}{where}")
                 results[running]["crash"] = start
     finally:
+        if guest:
+            guest.stop()
         game.stop()
         for picture in install.DATA.glob("*.png"):
-            shutil.copy(picture, out / picture.name)
+            shutil.copy(picture, out / f"{picture.stem}{renderer}.png")
     start["seconds"] = round(time.monotonic() - began, 1)
     results.starts.append(start)
     return problem
@@ -130,12 +171,13 @@ def play(results, map_name, tests, rounds, seed, out, options):
 
 def run(results, tests, out, seed, rounds=1, **options):
     """`tests` is {name: what coverage.py read of it}. A crash costs the test that ran; the rest goes on."""
-    by_map = collections.defaultdict(list)
+    by_start = collections.defaultdict(list)
     for name, test in tests.items():
-        by_map[test["map"]].append(name)
-    for map_name, left in by_map.items():
+        players = "bare" if name.startswith("multi.bare") else "two" if name.startswith("multi.") else ""
+        by_start[test["map"], test.get("renderer", ""), players].append(name)
+    for (map_name, renderer, players), left in by_start.items():
         for _ in range(CRASHES):
-            problem = play(results, map_name, left, rounds, seed, out, options)
+            problem = play(results, map_name, renderer, players, left, rounds, seed, out, options)
             left = [name for name in left if not any(
                 results[name, r]["ended"] or results[name, r]["errors"] for r in range(1, rounds + 1))]
             if not problem or not left:

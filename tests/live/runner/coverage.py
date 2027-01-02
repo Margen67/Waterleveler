@@ -24,7 +24,7 @@ def tests():
     """{name: {"map", "covers"}}, from the lines that register them."""
     found = {}
     for path in sorted(TESTS.glob("*.lua")):
-        for name, map_name, covers in re.findall(r'live\.(?:Server|Client)\("([\w.]+)", "(\w+)", \{([^}]*)\}',
+        for name, map_name, covers in re.findall(r'live\.(?:Server|Client|Duo)\("([\w.]+)", "(\w+)", \{([^}]*)\}',
                                                  path.read_text("utf-8")):
             found[name] = {"map": map_name, "covers": re.findall(r'"([^"]*)"', covers)}
     return found

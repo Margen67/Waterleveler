@@ -93,6 +93,7 @@ live.Client("render.warp", "gm_flatgrass", {"waterleveler_underwater_warp"}, fun
         material = WLWater.DefaultMaterial("water")
     });
 end, function()
+    live.Set("waterleveler_underwater_flecks", "0"); -- they drift before the stripes
     hook.Add("PostDrawOpaqueRenderables", "wl_live", drawBoard);
     hook.Add("HUDPaintBackground", "wl_live", read);
     local function look(name, water, warp)

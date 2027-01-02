@@ -13,7 +13,7 @@ def write(out, mode, seed, results, chosen, failed, unstable, coverage, seconds,
         "seed": seed,
         "seconds": round(seconds),
         "passed": passed,
-        "failed": {n: {"reasons": r, "again": f"python tests/live/run.py --only {n} --seed {seed}"}
+        "failed": {n: {"reasons": r, "again": f"python tests/live/run.py{' ' + mode if mode != 'quick' else ''} --only \"{n}\" --seed {seed}"}
                    for n, r in failed.items()},
         "unstable": unstable,
         "extra": list(extra),
