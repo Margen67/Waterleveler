@@ -161,7 +161,8 @@ def install(faults=(), module=True):
     modules(True)
     if not module:
         modules(False)
-    (MOD / "cfg" / "config.cfg").unlink(missing_ok=True)  # every start has the default settings
+    for name in ("config.cfg", "client.vdf", "server.vdf"):  # every start has the default settings
+        (MOD / "cfg" / name).unlink(missing_ok=True)
     if DATA.exists():
         shutil.rmtree(DATA)
     DATA.mkdir(parents=True)

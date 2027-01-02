@@ -48,6 +48,13 @@ FAULTS = [
         "new": "warped[material]",
         "tests": ["render.warp"],
     },
+    {
+        "name": "the fog goes on outside of the water",
+        "file": VOLUMES.format("client"),
+        "old": "if waterFog:GetInt() < 2 or",
+        "new": "if true or",
+        "tests": ["render.fog"],
+    },
 ]
 # What the runner itself must notice: a part of the reason it has to give.
 PROBES = {

@@ -135,3 +135,69 @@ end, function()
     hook.Remove("PostDrawOpaqueRenderables", "wl_live");
     hook.Remove("HUDPaintBackground", "wl_live");
 end);
+
+-- Red fog, and a white board in the water or behind its side: the less green is left of it, the more fog is before it.
+live.Client("render.fog", "gm_flatgrass", {"waterleveler_water_fog"}, function()
+    live.Box(wet - Vector(200, 200, 200), wet + Vector(200, 200, 200), {
+        material = WLWater.DefaultMaterial("water"),
+        look = {
+            fogColor = Color(255, 0, 0),
+            fogStart = 0,
+            fogEnd = 600
+        }
+    });
+end, function()
+    local board, green;
+    hook.Add("PostDrawOpaqueRenderables", "wl_live", function(depth, skybox)
+        if depth or skybox or not board then return; end
+        render.OverrideDepthEnable(true, true);
+        render.SetColorMaterial();
+        quad(EyePos(), board, -4000, -4000, 4000, 4000, color_white);
+        render.OverrideDepthEnable(false, false);
+    end);
+
+    hook.Add("HUDPaintBackground", "wl_live", function()
+        read();
+        if green ~= false then return; end
+        render.CapturePixels();
+        green = select(2, render.ReadPixel(ScrW() / 2, ScrH() / 2)) / 255;
+    end);
+
+    net.Start("wl_live_move");
+    net.WriteBool(true);
+    net.SendToServer();
+    live.Wait(70);
+    live.Equal("in water", LocalPlayer():WaterLevel(), 3);
+    local seen = {};
+    for i, mode in ipairs({2, 1, 0, 2}) do
+        live.Set("waterleveler_water_fog", tostring(mode));
+        seen[i] = {};
+        for place, away in pairs({
+            inside = 190,
+            outside = 900
+        }) do
+            board = away;
+            live.Wait(10);
+            green = false;
+            while not green do
+                live.Wait();
+            end
+
+            seen[i][place] = green;
+            picture = ("fog-%d-%s"):format(mode, place);
+            live.Wait(2);
+        end
+    end
+
+    hook.Remove("PostDrawOpaqueRenderables", "wl_live");
+    hook.Remove("HUDPaintBackground", "wl_live");
+    local enhanced, enabled, disabled, again = unpack(seen);
+    live.Above("disabled: no fog inside", disabled.inside, 0.9);
+    live.Above("disabled: none outside", disabled.outside, 0.9);
+    live.Above("enabled: fog inside", disabled.inside - enabled.inside, 0.02);
+    live.Below("enabled: outside it is all fog", enabled.outside, 0.1);
+    live.Near("enhanced: as much inside", enhanced.inside, enabled.inside, 0.01);
+    live.Above("enhanced: outside only the fog up to the side", enhanced.outside, 0.5);
+    live.Near("enhanced again", again.outside, enhanced.outside, 0.03);
+    live.Effect("waterleveler_water_fog", enhanced.outside, enabled.outside, 0.3);
+end);

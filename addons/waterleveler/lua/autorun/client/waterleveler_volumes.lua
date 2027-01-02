@@ -876,7 +876,7 @@ forget = function(b)
     table.insert(spare[b.material], entry);
 end;
 
-local waterFog = CreateClientConVar("waterleveler_water_fog", "1", true, false, "Fog in volumes that are drawn as the game's own water", 0, 1);
+local waterFog = CreateClientConVar("waterleveler_water_fog", "2", true, false, "Fog in volumes that are drawn as the game's own water: 0 none, 1 the game's own, 2 only in water (underwater, draws the scene once more)", 0, 2);
 local function applyWaterFog()
     if waterlevelercore and waterlevelercore.SetWaterFog then waterlevelercore.SetWaterFog(waterFog:GetBool()); end
 end
@@ -922,7 +922,6 @@ local apartView = {
 
 -- The fog of the view's water goes by distance only, also outside the water. So from inside, the scene is
 -- first drawn without that water, and the sides are drawn with this: they add the fog up to them.
-local containFog = CreateClientConVar("waterleveler_contain_fog", "1", true, false, "Underwater, no fog on what is outside the water (draws the scene once more)", 0, 1);
 local insideId, insideWater, insideSeen = nil, nil, 0; -- the volume the last view with fog was inside of
 local outsideId, outside, outsideX, outsideY, outsideZ; -- while it is left out, and the picture with the view's origin
 local outsideView = {
@@ -935,7 +934,7 @@ local outsideView = {
 
 local function prepareOutside(origin, angles, fov)
     outside = nil;
-    if not containFog:GetBool() or FrameNumber() - insideSeen > 2 then return; end
+    if waterFog:GetInt() < 2 or FrameNumber() - insideSeen > 2 then return; end
     local w, h = ScrW(), ScrH();
     outsideView.x, outsideView.y, outsideView.w, outsideView.h = 0, 0, w, h;
     outsideView.origin, outsideView.angles, outsideView.fov = origin, angles, fov;

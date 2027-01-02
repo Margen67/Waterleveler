@@ -455,6 +455,24 @@ if CLIENT then
         end, convar .. "_dropdown");
     end
 
+    -- A dropdown for a convar that is a number, with its choices as {text, number}.
+    ---@param text string
+    ---@param convar string
+    ---@param tooltip string
+    ---@param choices table
+    ---@return DPanel
+    local function modeRow(text, convar, tooltip, choices)
+        local row, combo = comboRow(text);
+        combo:SetTooltip(tooltip);
+        local now = GetConVar(convar):GetInt();
+        for _, choice in ipairs(choices) do
+            combo:AddChoice(choice[1], choice[2], choice[2] == now);
+        end
+
+        bindDropdown(combo, convar, function(value) return math.floor(tonumber(value) or 0); end);
+        return row;
+    end
+
     -- The density and the material follow the liquid; nothing else of the fluid does.
     cvars.AddChangeCallback("waterleveler_liquid", function(_, _, value)
         local liquid = WLWater.IsSlime(value) and "slime" or "water";
@@ -616,20 +634,10 @@ if CLIENT then
         ---@diagnostic disable-next-line: inject-field
         browse.DoClick = function() WLWater.OpenMaterialPicker(GetConVar("waterleveler_material"):GetString(), function(name) RunConsoleCommand("waterleveler_material", name); end); end;
         panel:AddItem(materialRow);
-        local fog = panel:CheckBox("Water fog", "waterleveler_water_fog");
-        fog:SetTooltip("Fog in the volume you are in or looking into, like in a map's water");
-        local contain = panel:CheckBox("Keep fog inside the water", "waterleveler_contain_fog");
-        contain:SetTooltip("Underwater, what is outside has no fog of its own. Draws the scene a second time while you are in a volume.");
+        local fogRow = modeRow("Water fog", "waterleveler_water_fog", "Fog in the volume you are in or looking into. Enhanced: none outside the water; draws the scene a second time while you are in a volume.", {{"Enhanced", 2}, {"Enabled", 1}, {"Disabled", 0}});
+        panel:AddItem(fogRow);
         panel:CheckBox("Underwater screen warp", "waterleveler_underwater_warp");
-        local flecksRow, flecks = comboRow("Fleck particles");
-        flecks:SetTooltip("The specks that float around you underwater. Enhanced: none outside the water.");
-        local flecksNow = GetConVar("waterleveler_underwater_flecks"):GetInt();
-        for _, choice in ipairs({{"Enabled", 1}, {"Enhanced", 2}, {"Disabled", 0}}) do
-            flecks:AddChoice(choice[1], choice[2], choice[2] == flecksNow);
-        end
-
-        bindDropdown(flecks, "waterleveler_underwater_flecks", function(value) return math.floor(tonumber(value) or 2); end);
-        panel:AddItem(flecksRow);
+        panel:AddItem(modeRow("Fleck particles", "waterleveler_underwater_flecks", "The specks that float around you underwater. Enhanced: none outside the water.", {{"Enabled", 1}, {"Enhanced", 2}, {"Disabled", 0}}));
         -- While this section is open, its values replace those of the material.
         lookForm:SetLabel("Water customization");
         lookForm:SetExpanded(flag("look"));
@@ -755,7 +763,7 @@ if CLIENT then
                 GetConVar("waterleveler_" .. name):Revert();
             end
 
-            for _, name in ipairs({"water_fog", "contain_fog", "underwater_warp", "underwater_flecks", unpack(debugOptions)}) do
+            for _, name in ipairs({"water_fog", "underwater_warp", "underwater_flecks", unpack(debugOptions)}) do
                 GetConVar("waterleveler_" .. name):Revert();
             end
 
@@ -781,7 +789,7 @@ if CLIENT then
         debugForm:DockPadding(0, 0, 0, 2);
         -- A little more room above the Liquid and Material rows, the water
         -- options, the Debug section and the reset button.
-        for _, ctrl in ipairs({liquidRow, materialRow, fog, lookForm, debugForm, reset}) do
+        for _, ctrl in ipairs({liquidRow, materialRow, fogRow, lookForm, debugForm, reset}) do
             local row = ctrl:GetParent();
             if IsValid(row) then row:DockPadding(10, 8, 10, 0); end
         end
