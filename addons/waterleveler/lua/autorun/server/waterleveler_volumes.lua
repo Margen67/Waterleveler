@@ -27,8 +27,8 @@ do
     fluidEnt.Type = "anim";
     fluidEnt.WLExtras = {}; -- none, unless `finish` gives it a list of its own
     function fluidEnt:Initialize()
-        -- Never drawn, but the Duplicator's icon shows an ERROR model for what has none.
-        self:SetModel("models/hunter/blocks/cube025x025x025.mdl");
+        -- Never drawn: who sees it knows that something went wrong.
+        self:SetModel("models/error.mdl");
         self:SetNoDraw(true);
         -- Without buoyancy this entity is only the volume's handle (undo, cleanup).
         if not self.WLFluidOptions then return; end
@@ -75,7 +75,6 @@ do
 
     -- vphysics leaves a destroyed controller's buoyancy solver on a live object, where its next
     -- step reads freed memory: the object goes in the same tick as the controller.
-    fluidEnt.PhysgunDisabled = true;
     -- The duplicator and saved games keep only what the volume is made again from.
     function fluidEnt:OnEntityCopyTableFinish(data)
         local keep = {
@@ -113,19 +112,6 @@ do
     scripted_ents.Register(fluidEnt, "wl_fluid");
 end
 
--- The fluid entity is part of the water, not a prop: nothing may grab,
--- punt, hit or tool it.
-local function isFluid(ent)
-    return IsValid(ent) and ent:GetClass() == "wl_fluid";
-end
-
-for _, event in ipairs({"PhysgunPickup", "GravGunPunt", "GravGunPickupAllowed"}) do
-    hook.Add(event, "wl_fluid_lock", function(_, ent) if isFluid(ent) then return false; end end);
-end
-
-hook.Add("CanTool", "wl_fluid_lock", function(_, tr) if isFluid(tr.Entity) then return false; end end);
-hook.Add("CanProperty", "wl_fluid_lock", function(_, _, ent) if isFluid(ent) then return false; end end);
-hook.Add("EntityTakeDamage", "wl_fluid_lock", function(ent) if isFluid(ent) then return true; end end);
 local boxes = {}; -- id -> { mins = Vector, maxs = Vector }
 -- The clients get the volumes as a few small messages: a reset, then batches of volumes to add
 -- (a new volume is a batch of one), and the ids of removed volumes. Nothing is resent when one

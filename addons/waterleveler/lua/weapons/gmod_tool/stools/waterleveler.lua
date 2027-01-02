@@ -41,7 +41,6 @@ TOOL.ClientConVar = {
 -- The convars of WLWater.DefaultLook: a number, or one per channel of a color.
 local lookConvars = {
     fogColor = "fog",
-    refractColor = "refract",
     reflectColor = "reflect",
     fogStart = "fog_start",
     fogEnd = "fog_end",
@@ -96,7 +95,7 @@ if CLIENT then
         fog_end = {-WLWater.MaxFog, WLWater.MaxFog},
     };
 
-    for _, color in ipairs({"fog", "refract", "reflect"}) do
+    for _, color in ipairs({"fog", "reflect"}) do
         for _, channel in ipairs(channels) do
             limits[color .. "_" .. channel] = {0, 255};
         end
@@ -708,7 +707,6 @@ if CLIENT then
         local distance = rangeRow("Fog distance", "waterleveler_fog_start", "waterleveler_fog_end", WLWater.MaxFog);
         lookForm:AddItem(distance);
         supported(distance, "fogStart");
-        colorMixer("Refraction", "refractColor");
         lookSlider("Refraction distortion", "refractAmount");
         colorMixer("Reflection", "reflectColor");
         lookSlider("Reflection distortion", "reflectAmount");

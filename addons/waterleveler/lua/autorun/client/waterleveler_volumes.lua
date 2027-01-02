@@ -561,7 +561,6 @@ function WLWater.LookSupport(name)
         fogColor = true,
         fogStart = true,
         fogEnd = true,
-        refractColor = true,
         reflectColor = reflects and true or nil,
         refractAmount = ripples and above.refractAmount or nil,
         reflectAmount = ripples and reflects and above.reflectAmount or nil,
@@ -649,7 +648,6 @@ local kinds = {
 -- Gives `copies` the fog, colors and ripples of `look` (WLWater.CleanLook), and their own of what it lacks.
 local lookColors = {
     ["$fogcolor"] = "fogColor",
-    ["$refracttint"] = "refractColor",
     ["$reflecttint"] = "reflectColor"
 };
 

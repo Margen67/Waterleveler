@@ -89,7 +89,7 @@ function WLWater.CleanFluid(options)
 end
 
 --- The colors a volume can have instead of its material's, and the limit of its fog's distances.
-WLWater.LookColors = {"fogColor", "refractColor", "reflectColor"};
+WLWater.LookColors = {"fogColor", "reflectColor"};
 WLWater.MaxFog = 32768;
 --- The numbers a volume can have instead of its material's, in the order they are sent, and their limits. The
 --- amounts are the shader's ($refractamount, $reflectamount; those of the games' materials are up to 10),
@@ -105,13 +105,12 @@ WLWater.LookLimits = {
 --- What the tool starts with: the fog and colors of gm_construct/water_13.
 WLWater.DefaultLook = {
     fogColor = Color(7, 58, 66),
-    refractColor = Color(255, 255, 255),
     reflectColor = Color(255, 255, 255),
     fogStart = 0,
     fogEnd = 1024
 };
 
---- The fog and colors from a source that may hold anything: `fogColor`, `refractColor` and `reflectColor`
+--- The fog and colors from a source that may hold anything: `fogColor` and `reflectColor`
 --- (Colors), `fogStart` and `fogEnd` (units): what is missing is as in the default material. Those of
 --- `WLWater.LookNumbers` stay missing: the volume's own material decides. Nil for none.
 ---@param look any

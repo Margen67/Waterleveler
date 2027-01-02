@@ -287,7 +287,7 @@ The "Underwater screen warp" option (`waterleveler_underwater_warp`, a client se
 
 Volumes with a material of the `Water` shader (the default, `gm_construct/water_13`, is one) are drawn as the game's own water: the closest one has the reflections, refraction and fog of a map's water (if its surface is not level, a level one's reflection and no fog by depth), and so has the tool's preview. Sides and bottom are drawn too, from outside and from inside, unlike a map's water, which usually has none there. Underwater, the player's `WaterLevel()` decides whether there is fog, not where the camera is: there is none below level 3. Only for the player's own view: other cameras, vehicles, spectators and the dead have it where the camera is. "Water fog" (`waterleveler_water_fog`) is 2, Enhanced (the default: what is outside the volume has no fog, for one more drawing of the scene), 1, Enabled (the game's own, which goes by distance only), or 0, Disabled. The sides do not reflect; they have as much of the fog as the surface has, so the same color. Other materials (`nature/water_movingplane`, slime, pictures) are drawn with their own values on a mesh. [RENDERING.md](RENDERING.md) has how it works and its limits.
 
-Each volume can have its own fog and colors (`look`, the tool's "Water customization" section, `waterleveler_look` while it is open): they are written over `$fogcolor`, `$fogstart`, `$fogend`, `$refracttint`, `$reflecttint`, `$refractamount`, `$reflectamount` and what moves the ripples of the addon's copies of the material, and nothing is laid over the water. The server cleans them (`WLWater.CleanLook`), sends them with the volume and keeps them in copies. Seen from above the game only uses the distance between start and end; the start counts underwater. With a long distance the surface of a shallow volume is hard to see from above, reflections included: the game fades shallow water. The game ignores `$refracttint`, in the map's own water too, so `refractColor` changes nothing (measured with both renderers).
+Each volume can have its own fog and colors (`look`, the tool's "Water customization" section, `waterleveler_look` while it is open): they are written over `$fogcolor`, `$fogstart`, `$fogend`, `$reflecttint`, `$refractamount`, `$reflectamount` and what moves the ripples of the addon's copies of the material, and nothing is laid over the water. The server cleans them (`WLWater.CleanLook`), sends them with the volume and keeps them in copies. Seen from above the game only uses the distance between start and end; the start counts underwater. With a long distance the surface of a shallow volume is hard to see from above, reflections included: the game fades shallow water. The game ignores `$refracttint`, in the map's own water too (measured with both renderers), so a look has no color for it.
 
 The four numbers of a look (`WLWater.LookNumbers`) are optional: one that is missing, or below 0 in the tool, leaves the material's own, which is not the same from above and from below. The distortions are the shader's amounts, 0 to 10 (the most any material of the mounted games has); faces that refract the screen stay at 0.1 at most. Ripple size and speed are multiples:
 
@@ -382,8 +382,7 @@ Verified by the live tests ([tests/live](../tests/live/README.md)) in the Window
 shape at random angles, traces, slime, the player's water levels and a crate's floating depth against the map's own
 water (also with `COLLISION_GROUP_WORLD`), shapes turned by nearly right angles, density, 256 volumes, removal, map cleanup, invalid arguments, every option's limits, the underwater warp, the three kinds of fog, what each fluid setting does to a crate (and ball spin damping to a ball), currents
 for props and swimming players, and what is inside a volume that is being made, and volumes that follow an entity: put elsewhere, turned, thrown, asleep, with a changed mass, removed and copied.
-Also, with the default renderer and with `shaderapidx12`: what each setting of a look does (but `refractColor`, which does
-nothing), the fog by distance and close to a side, the mirror image of what is above, things behind, in and before water,
+Also, with the default renderer and with `shaderapidx12`: what each setting of a look does, the fog by distance and close to a side, the mirror image of what is above, things behind, in and before water,
 the order of several volumes, flecks, the debug views, the preview against the placed volume, and every listed material
 that is installed (80). By the name of the sound: explosions (`env_explosion`, barrel, grenade, RPG, SLAM) are muffled from
 the same depth as in the map's water, 128 units, and never in slime. With two players on a listen server: a player's
@@ -471,7 +470,8 @@ dropdown; choosing one sets the density slider to that liquid's, and nothing els
   (`CCollisionEvent::ShouldSolvePenetration`), which lasts a second: `CBasePlayer::VPhysicsShadowUpdate` let vphysics push
   players out (17 units sideways, when they moved), and crates were thrown 57 units. So the
   entity is `FSOLID_NOT_SOLID` before it has the object, which is all it needs: no collision group. Switching the
-  collisions off once the object was made is too late. In volumes older than that, jumping in never pushed.
+  collisions off once the object was made is too late. It is also why nothing can grab, tool or hit a `wl_fluid`, so it needs no
+  hooks against that (`physics.hands`, `menu.context`). In volumes older than that, jumping in never pushed.
 - Props in `COLLISION_GROUP_WORLD` (No Collide, thrusters, hoverballs) collide with the world only. They float in the map's water because its
   objects are the world's, and sank in volumes, whose objects are a `wl_fluid`'s. `hook_should_collide` asks the game about the world in
   place of a fluid's entity. Really giving the object to the world (`SetGameData`) also floats them, but the game ends with
@@ -541,7 +541,7 @@ The differences for `Think`, `Tick` and the preview are mostly noise: that code 
 
 Left as they were:
 
-- The fluid's locks (`CanTool`, `PhysgunPickup`, `EntityTakeDamage` and so on), `PostCleanupMap`, `PlayerInitialSpawn` and `InitPostEntity`: they run on events, not per frame.
+- `PostCleanupMap`, `PlayerInitialSpawn` and `InitPostEntity`: they run on events, not per frame.
 - Removing the preview's hook while another weapon is held: nothing tells the client of every change of weapon in singleplayer, so it would take a poll. That is the 3 µs.
 - The module's vtable hooks: with no volume they are two uncontended locks a view. `touches` takes none for the map's water.
 

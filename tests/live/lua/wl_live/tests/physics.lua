@@ -525,3 +525,125 @@ live.Server("physics.copies", "gm_flatgrass", {"WLWater.Describe"}, function()
     live.Equal("with its liquid, and it follows", bit.band(util.PointContents(middle), CONTENTS_SLIME) ~= 0, true);
     live.Equal("none above it", bit.band(util.PointContents(middle + Vector(0, 0, half.z + 2)), CONTENTS_SLIME) ~= 0, false);
 end);
+
+-- Nothing a player holds can reach the entity of a volume, and damage, which can, does nothing to it. A crate at the
+-- same place shows that the test would notice.
+live.Server("physics.hands", "gm_flatgrass", {}, function()
+    local ply = live.Player();
+    local at = live.Air;
+    local events = {
+        PhysgunPickup = 2,
+        GravGunPunt = 2,
+        GravGunPickupAllowed = 2,
+        CanTool = 2
+    };
+
+    local target, reached = "", {};
+    for event, argument in pairs(events) do
+        hook.Add(event, "wl_live_hands", function(...)
+            local what = select(argument, ...);
+            if event == "CanTool" then what = what.Entity; end
+            if IsValid(what) and what:GetClass() == target then reached[event] = true; end
+        end);
+    end
+
+    local button = 0;
+    hook.Add("StartCommand", "wl_live_hands", function(_, cmd) cmd:SetButtons(button); end);
+    local function shape(name, ang, opts)
+        local points = {};
+        for i, p in ipairs(WLWater.ShapeHull(name, Vector(80, 80, 80), ang.p, ang.y, ang.r) or {}) do
+            points[i] = p + at;
+        end
+        return live.Made(WLWater.SpawnHull(nil, points, opts));
+    end
+
+    local function box(opts)
+        return live.Box(at - Vector(40, 40, 40), at + Vector(40, 40, 40), opts);
+    end
+
+    local kinds = {
+        crate = function()
+            local crate = live.Prop(at);
+            crate:GetPhysicsObject():EnableGravity(false);
+            return {crate};
+        end,
+        volumes = function()
+            return {
+                box(),
+                box({
+                    fluid = false
+                }),
+                shape("diamond", Angle()),
+                shape("box", Angle(20, 30, 0))
+            };
+        end
+    };
+
+    ply:Give("weapon_physgun");
+    ply:Give("weapon_physcannon");
+    ply:Give("weapon_pistol");
+    ply:Give("gmod_tool");
+    ply:GiveAmmo(50, "Pistol", true);
+    local tries = {{"weapon_physgun", IN_ATTACK}, {"weapon_physcannon", IN_ATTACK2}, {"weapon_physcannon", IN_ATTACK}, {"weapon_pistol", IN_ATTACK}, {"weapon_crowbar", IN_ATTACK}, {"gmod_tool", IN_ATTACK}};
+    local function untouched(name, list)
+        local count = 0;
+        for _, entity in ipairs(list) do
+            if IsValid(entity) and entity:GetPos() == at and entity:GetAngles() == Angle() and not entity:IsOnFire() then count = count + 1; end
+        end
+
+        live.Equal(name .. ": untouched", count, #list);
+        live.Equal(name .. ": volumes", waterleveler.VolumeCount(), #list);
+    end
+
+    for name, make in SortedPairs(kinds) do
+        reached = {};
+        -- From outside, and volumes from inside.
+        for _, far in ipairs(name == "crate" and {75} or {75, 10}) do
+            for _, try in ipairs(tries) do
+                local list = make();
+                target = list[1]:GetClass();
+                ply:SelectWeapon(try[1]);
+                live.Move(ply, at - Vector(far, 0, 0) - ply:GetViewOffset(), Angle());
+                live.Wait(45); -- the weapon is ready
+                button = try[2];
+                live.Wait(10);
+                button = 0;
+                live.Wait(2);
+                if name ~= "crate" then untouched(("%s %d from %d"):format(try[1], try[2], far), list); end
+                for _, entity in ipairs(list) do
+                    if IsValid(entity) then entity:Remove(); end
+                end
+
+                live.Wait(2);
+            end
+        end
+
+        for event in SortedPairs(events) do
+            live.Equal(name .. ": " .. event, reached[event] or false, name == "crate");
+        end
+    end
+
+    live.Move(ply, at - Vector(2000, 0, 0), Angle());
+    local list = kinds.volumes();
+    for _, kind in ipairs({DMG_BLAST, DMG_BURN, DMG_DISSOLVE, DMG_CRUSH, DMG_BULLET}) do
+        local damage = DamageInfo();
+        damage:SetDamage(100000);
+        damage:SetDamageType(kind);
+        damage:SetAttacker(ply);
+        damage:SetInflictor(ply);
+        damage:SetDamageForce(Vector(1e6, 0, 1e6));
+        damage:SetDamagePosition(at);
+        util.BlastDamageInfo(damage, at + Vector(0, 0, 50), 300);
+        for _, entity in ipairs(list) do
+            if IsValid(entity) then entity:TakeDamageInfo(damage); end
+        end
+
+        live.Wait(5);
+        untouched("damage " .. kind, list);
+    end
+
+    hook.Remove("StartCommand", "wl_live_hands");
+    for event in pairs(events) do
+        hook.Remove(event, "wl_live_hands");
+    end
+end);

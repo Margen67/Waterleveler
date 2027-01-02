@@ -59,7 +59,7 @@ FAULTS = [
         "name": "a color of the look goes to the wrong place",
         "file": VOLUMES.format("client"),
         "old": '["$reflecttint"] = "reflectColor"',
-        "new": '["$reflecttint"] = "refractColor"',
+        "new": '["$reflecttint"] = "fogColor"',
         "tests": ["render.look"],
     },
     {
@@ -172,7 +172,7 @@ FAULTS = [
         "file": VOLUMES.format("server"),
         "old": "self:AddSolidFlags(FSOLID_NOT_SOLID);",
         "new": "",
-        "tests": ["physics.made"],
+        "tests": ["physics.hands", "physics.made"],
     },
     {
         "name": "a fluid takes no options",

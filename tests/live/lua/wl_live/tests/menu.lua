@@ -37,3 +37,28 @@ live.Client("menu.material", "gm_flatgrass", {}, function() end, function()
     live.Equal("another one with the same name", options("material", "Copy to clipboard"), "Copy to clipboard|Use in water volume");
     live.Equal("something else", options("wl_live", "Copy to clipboard"), "Copy to clipboard");
 end);
+
+-- The context menu looks for what it is for on the client. A crate shows that it finds something at all.
+live.Client("menu.context", "gm_flatgrass", {}, function()
+    local size = Vector(40, 40, 40);
+    live.Prop(live.Air - Vector(0, 300, 0)):GetPhysicsObject():EnableMotion(false);
+    live.Box(live.Air - size, live.Air + size);
+    local points = {};
+    for i, p in ipairs(WLWater.ShapeHull("diamond", size * 2, 20, 30, 0) or {}) do
+        points[i] = p + live.Air + Vector(0, 300, 0);
+    end
+
+    live.Made(WLWater.SpawnHull(nil, points));
+    live.Wait(20);
+end, function()
+    for name, at in SortedPairs({
+        ["a crate"] = live.Air - Vector(0, 300, 0),
+        ["a box of water"] = live.Air,
+        ["a turned hull"] = live.Air + Vector(0, 300, 0)
+    }) do
+        for _, far in ipairs({100, 5}) do
+            local found = properties.GetHovered(at - Vector(far, 0, 0), Vector(1, 0, 0));
+            if name ~= "a crate" or far == 100 then live.Equal(("%s from %d"):format(name, far), IsValid(found), name == "a crate"); end
+        end
+    end
+end);
