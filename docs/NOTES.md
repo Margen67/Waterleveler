@@ -377,6 +377,10 @@ run the **real `SetWaterLevel` machine code**, and uninstall restores the bytes;
 store and hull maths, including moving; and each engine's own point-contents code finds an
 added box.
 
+Verified by the live tests ([tests/live](../tests/live/README.md)) in the Windows game, dev branch: the contents of every
+shape at random angles, traces, slime, the player's water levels and a crate's floating depth against the map's own
+water, density, 256 volumes, removal, map cleanup, invalid arguments, every option's limits, and the underwater warp.
+
 Verified in a live game (Windows x64 and Linux x64, singleplayer, listen server and dedicated
 server, default, dev and x86-64 branches where each exists, `gm_construct`), with the brush
 volumes: swimming, bullet and shotgun splashes, explosion muffling, several volumes, hulls and

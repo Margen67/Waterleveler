@@ -23,5 +23,6 @@ rustc-ice-*.txt
 #  option (not recommended) you can uncomment the following to ignore the entire idea folder.
 #.idea/
 
-# Built modules
+# Built modules, results of the live tests
 out/
+__pycache__/
