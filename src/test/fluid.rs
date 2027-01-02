@@ -260,6 +260,24 @@ fn a_fluid_collides_as_the_world_does() {
         let answer = unsafe { hook_should_collide(none, object0, object1, entity0, entity1) };
         assert_eq!((answer, *ASKED.lock_unpoisoned()), (7, asked));
     }
+    // What carries the fluid does not touch it, whichever comes first. Everything else does.
+    WORLD.store(9, Ordering::SeqCst);
+    set_carrier(fluid as usize, std::ptr::without_provenance_mut(2));
+    for (object0, object1, entity0, entity1, answer) in [
+        (fluid, prop, 1, 2, 0),
+        (prop, fluid, 2, 1, 0),
+        (fluid, prop, 1, 3, 7),
+        (prop, prop, 1, 2, 7),
+    ] {
+        let [entity0, entity1] = [entity0, entity1].map(std::ptr::without_provenance_mut);
+        let got = unsafe { hook_should_collide(none, object0, object1, entity0, entity1) };
+        assert_eq!(got, answer);
+    }
+    set_carrier(fluid as usize, std::ptr::null_mut());
+    assert_eq!(
+        unsafe { hook_should_collide(none, fluid, prop, none, none) },
+        7
+    );
     WORLD.store(0, Ordering::SeqCst);
 }
 

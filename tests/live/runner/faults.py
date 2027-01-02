@@ -196,11 +196,11 @@ FAULTS = [
         "tests": ["physics.parents"],
     },
     {
-        "name": "an entity floats in its own water once its mass changes",
+        "name": "an entity floats and splashes in its own water",
         "file": VOLUMES.format("server"),
-        "old": "if b.floats and not sunk[parent] then",
-        "new": "if false then",
-        "tests": ["physics.carried"],
+        "old": "IsValid(self.WLParent) and self.WLParent:GetPhysicsObject() or nil",
+        "new": "nil",
+        "tests": ["physics.carried", "physics.rider"],
     },
     {
         "name": "copies leave their volumes behind",

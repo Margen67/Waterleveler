@@ -79,7 +79,7 @@ def main():
         if install.dx12():
             tests |= {n + session.DX12: t | {"renderer": session.DX12} for n, t in tests.items()}
         else:
-            print("NOT TESTED: the DX12 renderer, which the game does not have")
+            print("NOT TESTED: the DX12 renderer, which the game does not have (it is for the dev branch only)")
     elif options.mode == "multi":
         tests = {n: t for n, t in tests.items() if n.startswith("multi.")}
     elif options.mode == "quick":

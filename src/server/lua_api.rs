@@ -130,7 +130,7 @@ pub(crate) unsafe fn l_hook_hits(l: State) -> i32 {
     }
 }
 
-/// waterleveler.AttachFluid(physobj, nx, ny, nz, dist [, damping] [, options]) -> id | nil, err
+/// waterleveler.AttachFluid(physobj, nx, ny, nz, dist [, damping] [, options] [, parent]) -> id | nil, err
 /// Makes `physobj` an engine fluid (buoyancy + drag for props inside it).
 /// The plane is in world space with the normal pointing out of the fluid;
 /// for a water volume that is (0, 0, 1) and the world Z of its top face.
@@ -139,6 +139,7 @@ pub(crate) unsafe fn l_hook_hits(l: State) -> i32 {
 /// ("water"/"slime"), currentx, currenty, currentz.
 /// Without a density it is the liquid's: 1000 for water, 2000 for slime.
 /// Defaults are those of a map's water brush (see `FluidSettings`).
+/// The entity of `parent`, another `PhysObj`, does not touch the fluid.
 #[gmod::lua_function]
 pub(crate) unsafe fn l_attach_fluid(l: State) -> i32 {
     unsafe { or_fail(l, || attach_fluid(l)) }
@@ -264,8 +265,11 @@ unsafe fn attach_fluid(l: State) -> Result<i32, Cow<'static, str>> {
             read_fluid(l, opts, &mut fluid)?;
         }
         fluid.check()?;
+        let parent = (6..=8)
+            .find_map(|idx| physics_object(l, idx))
+            .map_or(std::ptr::null_mut(), |parent| game_data(parent));
         WORLD.store(world_entity(l) as usize, Ordering::Relaxed);
-        let id = hook_state::fluid_attach(obj as usize, v, &fluid)?;
+        let id = hook_state::fluid_attach(obj as usize, v, &fluid, parent)?;
         l.push_number(f64::from(id));
         Ok(1)
     }

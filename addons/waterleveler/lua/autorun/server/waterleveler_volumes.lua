@@ -11,6 +11,7 @@ util.AddNetworkString("wl_status");
 ---@field WLHalf Vector
 ---@field WLHulls Vector[][]? -- the hulls of a shape that is not a box, around its position
 ---@field WLSurface number[]?
+---@field WLParent Entity?
 ---@field WLVolumeId integer
 ---@field WLFluidOptions table
 ---@field WLFluid integer
@@ -27,8 +28,6 @@ do
     fluidEnt.Type = "anim";
     fluidEnt.WLExtras = {}; -- none, unless `finish` gives it a list of its own
     function fluidEnt:Initialize()
-        -- Never drawn: who sees it knows that something went wrong.
-        self:SetModel("models/error.mdl");
         self:SetNoDraw(true);
         -- Without buoyancy this entity is only the volume's handle (undo, cleanup).
         if not self.WLFluidOptions then return; end
@@ -63,8 +62,9 @@ do
         -- Neither an explosion nor what unfreezes it (Advanced Duplicator 2 can) moves it.
         self:MakePhysicsObjectAShadow(false, false);
         phys:EnableMotion(false);
+        -- What carries the volume does not touch its fluid: it would splash in it all the time, and be lifted by it forever.
         local top = surface[4];
-        local id, err = waterleveler.AttachFluid(phys, surface[1], surface[2], surface[3], top, self.WLFluidOptions);
+        local id, err = waterleveler.AttachFluid(phys, surface[1], surface[2], surface[3], top, self.WLFluidOptions, IsValid(self.WLParent) and self.WLParent:GetPhysicsObject() or nil);
         if not id then return tostring(err); end
         self.WLFluid = id;
         if GetConVar("developer"):GetInt() > 0 then
@@ -237,20 +237,6 @@ local function sync(ply)
 end
 
 local parented = {}; -- id -> record, for the volumes that follow an entity
--- An entity is not floated by the water it carries: that would lift it forever.
-local function setBuoyancy(ent, on)
-    for i = 0, ent:GetPhysicsObjectCount() - 1 do
-        local phys = ent:GetPhysicsObjectNum(i);
-        if IsValid(phys) then
-            if on then
-                phys:SetMass(phys:GetMass()); -- works its own ratio out again
-            else
-                phys:SetBuoyancyRatio(0);
-            end
-        end
-    end
-end
-
 -- A copy of fluid options with the current turned by the matrix `m`.
 local function turnCurrent(options, m)
     options = table.Copy(options);
@@ -300,14 +286,11 @@ function WLWater.Describe(id)
 end
 
 -- A copy of an entity takes the volumes that follow it along: they are kept in the entity's own
--- data, relative to it, instead of being copied as entities. Returns whether any of them floats props.
+-- data, relative to it, instead of being copied as entities.
 local function storeOnParent(parent)
-    local volumes, floats = {}, false;
+    local volumes = {};
     for _, b in pairs(parented) do
-        if b.parent == parent then
-            volumes[#volumes + 1] = b.stored;
-            floats = floats or b.floats;
-        end
+        if b.parent == parent then volumes[#volumes + 1] = b.stored; end
     end
 
     -- A copy made earlier has the same table: it keeps what it has.
@@ -318,7 +301,6 @@ local function storeOnParent(parent)
             volumes = volumes
         });
     end
-    return floats;
 end
 
 local function unparent(id, b)
@@ -327,7 +309,7 @@ local function unparent(id, b)
     local parent = b.parent;
     if not IsValid(parent) then return; end
     parent:RemoveCallOnRemove("wl_volume_" .. id);
-    if not storeOnParent(parent) and b.floats then setBuoyancy(parent, true); end
+    storeOnParent(parent);
 end
 
 -- Removals are gathered and done together: each change to the volumes rebuilds the engine's
@@ -433,12 +415,17 @@ local function shapeFluids(id, e, pos, ang, options, shift)
 
         f.WLHulls, f.WLSurface, f.WLFluidOptions = part.hulls, part.surface, options;
         if i > 1 then
-            f.WLHalf, f.DoNotDuplicate = e.WLHalf, true;
+            f.WLHalf, f.WLParent, f.DoNotDuplicate = e.WLHalf, e.WLParent, true;
             f:SetPos(pos);
             f:SetAngles(ang);
             table.insert(e.WLExtras, f);
         end
     end
+end
+
+-- Has the entity `f` of a volume move, which a shadow only does with motion enabled.
+local function carry(f)
+    if f.WLFluid then f:GetPhysicsObject():EnableMotion(true); end
 end
 
 -- vphysics keeps the surface where it is in the object. So once a volume has turned this far (the cosine),
@@ -470,29 +457,21 @@ local function retop(id, b)
     end
 
     for _, f in ipairs({e, unpack(e.WLExtras)}) do
-        if f.WLFluid then f:GetPhysicsObject():EnableMotion(true); end
+        carry(f);
     end
 
     if why then print("[waterleveler] no buoyancy after a turn: " .. why); end
 end
 
 local function followAll()
-    local now, sunk, seen = CurTime(), nil, nil; -- sunk: the parents that were kept from floating, once any moves
+    local now, seen = CurTime(), nil;
     local last, pos, ang; -- volumes of one parent are often together
     for id, b in pairs(parented) do
         local e, parent = b.handle, b.parent;
         if IsValid(e) and IsValid(parent) then
             if parent ~= last then last, pos, ang = parent, WLWater.ParentPose(parent); end
             if WLWater.Follow(b, pos, ang) then
-                sunk = sunk or {};
                 waterleveler.MoveVolume(id, WLWater.Rows(b));
-                -- A change of its mass gives the parent its own buoyancy back, as does picking it up
-                -- on the x86-64 branch. It cannot float without moving.
-                if b.floats and not sunk[parent] then
-                    sunk[parent] = true;
-                    setBuoyancy(parent, false);
-                end
-
                 local to, turned = b.matrix * b.rest + b.shift, b.matrix:GetAngles();
                 moveFluid(e, to, turned);
                 for _, extra in ipairs(e.WLExtras) do
@@ -525,15 +504,10 @@ local function parentVolume(id, b, e, parent)
     WLWater.Attach(b, b.pos0, b.ang0);
     b.rest = (e.InfMap_GetPos or e.GetPos)(e); -- all its entities are there
     b.up = Vector(0, 0, 1); -- of the volume, as its fluids were made
-    -- A shadow only moves with motion enabled.
-    local function rest(f)
-        if f.WLFluid then f:GetPhysicsObject():EnableMotion(true); end
-    end
-
-    rest(e);
+    carry(e);
     e.DoNotDuplicate = true; -- the parent has it
     for _, extra in ipairs(e.WLExtras) do
-        rest(extra);
+        carry(extra);
     end
 
     parented[id], b.stored = b, describe(b, b.inverse);
@@ -541,7 +515,6 @@ local function parentVolume(id, b, e, parent)
     storeOnParent(parent);
     parent:CallOnRemove("wl_volume_" .. id, function() if IsValid(e) then e:Remove(); end end);
     b.floats = e.WLFluidOptions ~= nil;
-    if b.floats then setBuoyancy(parent, false); end
 end
 
 -- Underwater bullet bubbles, which the game lacks in multiplayer.
@@ -607,7 +580,7 @@ local function finish(ply, id, box, opts)
 
     local centre = (mins + maxs) / 2;
     e.WLHalf = (maxs - mins) / 2;
-    e.WLVolumeId = id;
+    e.WLVolumeId, e.WLParent = id, opts.parent;
     -- The entity is put where the volume is in the world; with the Infinite Map addon SetPos
     -- takes global positions (and puts the entity in that chunk).
     local at = centre + box.shift;

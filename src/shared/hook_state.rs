@@ -157,6 +157,7 @@ pub(crate) unsafe fn fluid_attach(
     object: usize,
     plane: [f32; 4],
     fluid: &FluidSettings,
+    carrier: *mut u8,
 ) -> Result<u32, &'static str> {
     unsafe {
         if object == 0 {
@@ -176,6 +177,8 @@ pub(crate) unsafe fn fluid_attach(
             use_aerodynamics: u8::from(fluid.aerodynamics),
             contents: fluid.contents.bits(),
         };
+        // First: vphysics looks at once what is in the fluid.
+        set_carrier(object, carrier);
         add_fluid_callback_flag(object as *mut _);
         let controller = create_fluid(env, object as *mut _, &params);
         if controller.is_null() {
@@ -241,5 +244,6 @@ pub(crate) fn uninstall_extras() {
     drop(FLUID_START_TOUCH.lock_unpoisoned().take());
     drop(FLUID_END_TOUCH.lock_unpoisoned().take());
     forget_dead_fluids();
+    CARRIERS.lock_unpoisoned().clear();
     drop(BUBBLE.lock_unpoisoned().take());
 }

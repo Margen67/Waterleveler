@@ -20,7 +20,8 @@ Needed: Windows, Python 3.12 or later, PowerShell 7, Rust as for the build, and 
 
 ## What it does to your computer
 
-- The game runs from a copy in `~/.cache/waterleveler-live` (`WL_LIVE_DIR`), about 1.4 GB. What it only reads is linked
+- The game runs from a copy in `~/.cache/waterleveler-live` (`WL_LIVE_DIR`), about 1.4 GB for each branch: the one that is installed, dev or x86-64, is
+  tested. What it only reads is linked
   to the real game (`GMOD_DIR`, as for `build.ps1`) during a run. Your settings, saves and addons are not used or changed,
   and the video settings in the registry are put back.
 - It is muted, in a window, with vsync and at most 165 frames a second. It cannot take the focus or the mouse until you
@@ -37,7 +38,7 @@ halfway, or measures nothing, fails.
   (1/66 s) per frame, and a test takes as long as its frames do. The runner checks that these settings are in effect.
 - **Pictures:** a test puts up its own boards and cubes (`live.Look`, `live.Draw`, `live.Colors`) and measures a property:
   how far a line is bent, how much fog is before a white board, which color wins. Nothing is compared with an older
-  picture. `shaderapidx12` is tested if the game has it.
+  picture. `shaderapidx12` is tested if the game has it, on the dev branch: it does not support x86-64.
 - **Two players:** the second is the same program once more, which joins by this computer's network address. Both go by
   the clock then, without `host_framerate`. What the guest measures goes to the server. Tests named `multi.bare` have a
   guest without the client module: the control for the others.

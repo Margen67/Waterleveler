@@ -638,7 +638,7 @@ if CLIENT then
         panel:CheckBox("Underwater screen warp", "waterleveler_underwater_warp");
         panel:AddItem(modeRow("Fleck particles", "waterleveler_underwater_flecks", "The specks that float around you underwater. Enhanced: none outside the water.", {{"Enabled", 1}, {"Enhanced", 2}, {"Disabled", 0}}));
         -- While this section is open, its values replace those of the material.
-        lookForm:SetLabel("Water customization");
+        lookForm:SetLabel("Liquid customization");
         lookForm:SetExpanded(flag("look"));
         local toggleLook = lookForm.Toggle;
         ---@diagnostic disable-next-line: inject-field

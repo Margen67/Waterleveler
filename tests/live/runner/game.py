@@ -131,12 +131,12 @@ def job():
 
 
 class Game:
-    def __init__(self, exe, arguments):
+    def __init__(self, exe, folder, arguments):
         info, process = StartupInfo(flags=1, show=4), ProcessInfo()  # STARTF_USESHOWWINDOW, SW_SHOWNOACTIVATE
         info.cb = ctypes.sizeof(info)
         self.job = job()
         line = ctypes.create_unicode_buffer(f'"{exe}" {arguments}')
-        check(create(str(exe), line, None, None, False, 4, None, str(exe.parent), ctypes.byref(info),
+        check(create(str(exe), line, None, None, False, 4, None, str(folder), ctypes.byref(info),
                      ctypes.byref(process)))  # CREATE_SUSPENDED
         self.process, self.pid = process.process, process.pid
         self.samples = self.active = 0

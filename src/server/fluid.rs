@@ -280,6 +280,27 @@ pub(crate) fn forget_dead_fluids() {
     DEAD_FLUIDS.lock_unpoisoned().clear();
 }
 
+/// The entities that carry a fluid, by the address of its object. One of a fluid that is gone does no harm: what is
+/// no fluid is not looked for, and a new fluid at the address sets its own.
+pub(crate) static CARRIERS: Mutex<BTreeMap<usize, usize>> = Mutex::new(BTreeMap::new());
+
+/// Has the fluid of `object` not touch `entity`, if there is one.
+pub(crate) fn set_carrier(object: usize, entity: *mut u8) {
+    let mut carriers = CARRIERS.lock_unpoisoned();
+    if entity.is_null() {
+        carriers.remove(&object);
+    } else {
+        carriers.insert(object, entity as usize);
+    }
+}
+
+fn is_carried_by(object: *mut c_void, entity: *mut c_void) -> bool {
+    // Never block inside an engine callback (see `dead_fluid`).
+    CARRIERS
+        .try_lock()
+        .is_ok_and(|all| all.get(&(object as usize)) == Some(&(entity as usize)))
+}
+
 /// Whether `object` is the ground or another thing that never moves. The engine's own fluids stand
 /// still and never touch those, but a parented volume's moves into them. The splash the engine
 /// makes then asks for the object's surface, which displacement ground does not have: it crashes.
@@ -303,6 +324,8 @@ unsafe fn is_fluid(object: *mut c_void) -> bool {
 }
 
 engine_abi_item! {
+/// What carries a volume does not touch its fluid: it would splash in it all the time, and be lifted by it forever.
+///
 /// What goes through other entities but not through the world has to float all the same, as in the
 /// map's water, which is the world's: `COLLISION_GROUP_WORLD`, what the No Collide tool gives. So
 /// the game is asked about the world instead of the fluid's entity.
@@ -315,7 +338,15 @@ pub(crate) unsafe fn hook_should_collide(
 ) -> c_int {
     unsafe {
         let world = WORLD.load(Ordering::Relaxed) as *mut c_void;
-        let (entity0, entity1) = match (is_fluid(object0), is_fluid(object1)) {
+        let fluids = (is_fluid(object0), is_fluid(object1));
+        if match fluids {
+            (true, false) => is_carried_by(object0, entity1),
+            (false, true) => is_carried_by(object1, entity0),
+            _ => false,
+        } {
+            return 0;
+        }
+        let (entity0, entity1) = match fluids {
             _ if world.is_null() => (entity0, entity1),
             (true, false) => (world, entity1),
             (false, true) => (entity0, world),

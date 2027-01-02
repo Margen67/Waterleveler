@@ -20,7 +20,10 @@ REPO = pathlib.Path(__file__).resolve().parents[3]
 GAME = pathlib.Path(os.environ.get("GMOD_DIR") or r"C:\Program Files (x86)\Steam\steamapps\common\GarrysMod\garrysmod").parent
 # Not in the repository: a `git clean` must never meet the links.
 HOME = pathlib.Path(os.environ.get("WL_LIVE_DIR") or pathlib.Path.home() / ".cache" / "waterleveler-live")
-COPY = HOME / "game"
+# The dev branch, else x86-64: each has a copy of its own.
+DEV = (GAME / "gmod_win64.exe").exists()
+EXE = "gmod_win64.exe" if DEV else "bin/win64/gmod.exe"
+COPY = HOME / ("game" if DEV else "game-x86-64")
 MOD = COPY / "garrysmod"
 DATA = MOD / "data" / "wl_live"
 REGISTRY = r"Software\Valve\Source\garrysmod"
@@ -38,8 +41,8 @@ class SetupError(Exception):
 
 
 def dx12():
-    """Whether shaderapidx12 is installed."""
-    return (GAME / "bin" / "win64" / "shaderapidx12.dll").exists()
+    """Whether shaderapidx12 is installed. It does not support the x86-64 branch, where its files can be left over."""
+    return DEV and (GAME / "bin" / "win64" / "shaderapidx12.dll").exists()
 
 
 def dupe2():
@@ -163,10 +166,10 @@ def close():
 
 def prepare(build=True):
     close()  # what a run that died has left
-    if not (GAME / "gmod_win64.exe").exists():
+    if not (GAME / EXE).exists():
         raise SetupError(f"no 64-bit Garry's Mod in {GAME} (set GMOD_DIR to its garrysmod folder)")
     SAVED.write_text(json.dumps(read_registry()), "utf-8")
-    for name in ("gmod_win64.exe", "steam_appid.txt"):
+    for name in (EXE, "steam_appid.txt"):
         copy(GAME / name, COPY / name)
     copy_tree(GAME / "bin", COPY / "bin")
     source = GAME / "garrysmod"

@@ -73,7 +73,7 @@ def address():
 
 
 def start_game(settings, arguments):
-    return Game(install.COPY / "gmod_win64.exe", f"{ARGUMENTS} "
+    return Game(install.COPY / install.EXE, install.COPY, f"{ARGUMENTS} "
                 + " ".join(f"+{k} {v}" for k, v in settings.items()) + " " + arguments)
 
 

@@ -463,8 +463,7 @@ live.Server("physics.carried", "gm_flatgrass", {}, function()
     local fallen = live.Air.z - free:GetPos().z;
     live.Above("the free one fell", fallen, 50);
     live.Near("its own water does not lift it", live.Air.z - parent:GetPos().z, fallen, 2);
-    -- But for the one tick until the change is noticed.
-    live.Near("nor after a change of its mass", live.Air.z - heavier:GetPos().z, fallen, 25);
+    live.Near("nor after a change of its mass", live.Air.z - heavier:GetPos().z, fallen, 2);
     -- Without its water it floats again.
     local pos = place(4);
     local prop, entity = around(pos);
@@ -836,11 +835,57 @@ live.Server("physics.dupe2", "gm_flatgrass", {}, function()
         live.Equal(name .. "its density", WLWater.Describe(copy.WLVolumeId).fluidOptions.density, 1500);
         live.Equal(name .. "its color", WLWater.Describe(copy.WLVolumeId).look.fogColor.g, 120);
         live.Equal(name .. "the other follows its parent", isWater(prop:LocalToWorld(offset)), true);
+        prop:Remove(); -- it floats too, with its water
+        live.Wait(5);
         local crate = live.Prop(to + Vector(0, 0, 90));
         live.Wait(200);
         live.Near(name .. "a crate floats in it", crate:WorldSpaceCenter().z - to.z, size.z, 35);
         crate:Remove();
-        prop:Remove();
         live.Keep(copy);
     end
+end);
+
+-- What carries water is not in it: it makes no splash there however it moves, in a volume of any shape and also when it
+-- is turned, and others still do.
+live.Server("physics.rider", "gm_flatgrass", {}, function()
+    live.Move(live.Player(), place(2) + Vector(0, -600, 300), Angle(20, 90, 0));
+    live.Wait(20);
+    local parents = {};
+    for i, size in ipairs({Vector(100, 100, 100), Vector(30, 30, 20), Vector(300, 300, 20)}) do
+        local parent = live.Prop(place(i) + Vector(0, 0, 300), nil, "models/props_c17/oildrum001.mdl");
+        live.Box(parent:GetPos() - size, parent:GetPos() + size, {
+            parent = parent
+        });
+
+        parents[i] = parent;
+    end
+
+    live.Wait(2);
+    splashes = {};
+    for _, parent in ipairs(parents) do
+        local phys = parent:GetPhysicsObject();
+        phys:SetMass(5000); -- it falls: one that its water lifts stays in it, without a splash
+        phys:Wake();
+        phys:SetVelocity(Vector(50, 0, 300));
+        phys:SetAngleVelocity(Vector(200, 300, 100));
+    end
+
+    live.Wait(200);
+    for _, parent in ipairs(parents) do
+        parent:GetPhysicsObject():SetMass(40);
+        parent:GetPhysicsObject():SetVelocity(Vector(-100, 0, 400));
+    end
+
+    live.Wait(200);
+    live.Equal("splashes of what carries the water", #splashes, 0);
+    local parent = parents[1];
+    parent:GetPhysicsObject():EnableMotion(false);
+    parent:SetPos(place(1));
+    parent:SetAngles(Angle());
+    live.Wait(40);
+    splashes = {};
+    local crate = live.Prop(place(1) + Vector(60, 0, 250));
+    live.Wait(300);
+    live.Above("splashes of a crate that falls in", #splashes, 0);
+    live.Above("which floats", crate:GetPos().z - place(1).z, 50);
 end);

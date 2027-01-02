@@ -52,6 +52,13 @@ WLWater.MaterialGames = {
         icon = "games/16/portal2.png",
         slime = {"nature/water_bottomless_pit_01", "nature/water_glados_01"},
     },
+    {
+        key = "thestanleyparable",
+        title = "The Stanley Parable",
+        folders = {"thestanleyparable"},
+        icon = "games/16/thestanleyparable.png",
+        water = {"mc/water"},
+    },
 };
 
 --- Games that are never listed.

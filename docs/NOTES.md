@@ -64,7 +64,7 @@ waterleveler.BeginBatch()             -- hold back the brush rebuild ...
 waterleveler.EndBatch()               -- ... and do it once
 waterleveler.SetVolumeCurrent(id, x, y, z)  -- the current (units/s) that players in it drift with
 waterleveler.BubbleClips()            -- server: bullet bubble trails clipped to a volume
-waterleveler.AttachFluid(physobj, nx, ny, nz, dist [, damping] [, options])  -- experimental buoyancy; options.contents = "water"|"slime"
+waterleveler.AttachFluid(physobj, nx, ny, nz, dist [, damping] [, options] [, parent])  -- the entity of `parent` (a PhysObj) does not touch it; experimental buoyancy; options.contents = "water"|"slime"
 waterleveler.CheckFluid(options)      -- true, or nil and why AttachFluid would refuse them
 waterleveler.DetachFluid(id)
 waterleveler.FluidCount()
@@ -263,12 +263,11 @@ and `UpdateShadow` glides it there with its one controller, whose surface plane 
 relative to the object. The entities of a volume are all in one place, so that is worked out once. A turn counts
 as a move when it takes the volume's farthest corner 0.05 units, not at a fixed angle. Never destroy a controller and keep its object: `DestroyFluidController`
 frees the surface descriptor but leaves the buoyancy solver on the object, which then reads freed
-memory in the next step (the crash this used to cause). The parent's buoyancy
-ratio is set to 0 meanwhile, so its own water does not lift it (other props constrained to it
-are still floated). vphysics works the ratio out again whenever the mass is set, which picking a prop
-up does; dev puts the old ratio back when it is let go, x86-64 does not (there `GetBuoyancyRatio` also
-always answers 0). So it is set again whenever the parent moves. `SetMass(GetMass())` gives the parent its
-own ratio back afterwards: `SetMaterial` does not touch it.
+memory in the next step (the crash this used to cause). The parent does not
+touch its own water: the hook of `ShouldCollide`, which vphysics also asks for fluids, says no for the two
+(the last argument of `AttachFluid`: set later it is too late, as vphysics looks at once what is in a fluid). So that water does not lift or slow it and it makes no splash in it, which it did whenever it moved
+or the fluid was made again (`physics.rider`). Props constrained to it still float, and so does the parent in other water.
+Before, its buoyancy ratio was set to 0 again and again, as every change of its mass undid that.
 
 **The surface is the face on top now.** The module works it out on every move. vphysics keeps its plane where it was in the
 object, so props splashed at a wall of a volume that had tipped over, and floated to it: `retop` makes the fluids again
@@ -300,7 +299,7 @@ The "Underwater screen warp" option (`waterleveler_underwater_warp`, a client se
 
 Volumes with a material of the `Water` shader (the default, `gm_construct/water_13`, is one) are drawn as the game's own water: the closest one has the reflections, refraction and fog of a map's water (if its surface is not level, a level one's reflection and no fog by depth), and so has the tool's preview. Sides and bottom are drawn too, from outside and from inside, unlike a map's water, which usually has none there. Underwater, the player's `WaterLevel()` decides whether there is fog, not where the camera is: there is none below level 3. Only for the player's own view: other cameras, vehicles, spectators and the dead have it where the camera is. "Water fog" (`waterleveler_water_fog`) is 2, Enhanced (the default: what is outside the volume has no fog, for one more drawing of the scene), 1, Enabled (the game's own, which goes by distance only), or 0, Disabled. The sides do not reflect; they have as much of the fog as the surface has, so the same color. Other materials (`nature/water_movingplane`, slime, pictures) are drawn with their own values on a mesh. [RENDERING.md](RENDERING.md) has how it works and its limits.
 
-Each volume can have its own fog and colors (`look`, the tool's "Water customization" section, `waterleveler_look` while it is open): they are written over `$fogcolor`, `$fogstart`, `$fogend`, `$reflecttint`, `$refractamount`, `$reflectamount` and what moves the ripples of the addon's copies of the material, and nothing is laid over the water. The server cleans them (`WLWater.CleanLook`), sends them with the volume and keeps them in copies. Seen from above the game only uses the distance between start and end; the start counts underwater. With a long distance the surface of a shallow volume is hard to see from above, reflections included: the game fades shallow water. The game ignores `$refracttint`, in the map's own water too (measured with both renderers), so a look has no color for it.
+Each volume can have its own fog and colors (`look`, the tool's "Liquid customization" section, `waterleveler_look` while it is open): they are written over `$fogcolor`, `$fogstart`, `$fogend`, `$reflecttint`, `$refractamount`, `$reflectamount` and what moves the ripples of the addon's copies of the material, and nothing is laid over the water. The server cleans them (`WLWater.CleanLook`), sends them with the volume and keeps them in copies. Seen from above the game only uses the distance between start and end; the start counts underwater. With a long distance the surface of a shallow volume is hard to see from above, reflections included: the game fades shallow water. The game ignores `$refracttint`, in the map's own water too (measured with both renderers), so a look has no color for it.
 
 The four numbers of a look (`WLWater.LookNumbers`) are optional: one that is missing, or below 0 in the tool, leaves the material's own, which is not the same from above and from below. The distortions are the shader's amounts, 0 to 10 (the most any material of the mounted games has); faces that refract the screen stay at 0.1 at most. Ripple size and speed are multiples:
 
@@ -391,7 +390,7 @@ run the **real `SetWaterLevel` machine code**, and uninstall restores the bytes;
 store and hull maths, including moving; and each engine's own point-contents code finds an
 added box.
 
-Verified by the live tests ([tests/live](../tests/live/README.md)) in the Windows game, dev branch: the contents of every
+Verified by the live tests ([tests/live](../tests/live/README.md)) in the Windows game, dev and x86-64 branches (`shaderapidx12` only supports dev): the contents of every
 shape at random angles, traces, slime, the player's water levels and a crate's floating depth against the map's own
 water (also with `COLLISION_GROUP_WORLD`), shapes turned by nearly right angles, density, 256 volumes, removal, map cleanup, invalid arguments, every option's limits, the underwater warp, the three kinds of fog, what each fluid setting does to a crate (and ball spin damping to a ball), currents
 for props and swimming players, and what is inside a volume that is being made, and volumes that follow an entity: put elsewhere, turned, thrown, asleep, with a changed mass, removed and copied.
@@ -434,8 +433,7 @@ Not verified:
 - A dedicated server with several clients at once.
 - Parented volumes, and more than 27-35 volumes at once (the fix for that limit).
 - The new controls of the tool.
-- The x86-64 branch in multiplayer and on Linux: it works in singleplayer on Windows, the rest is checked only
-  against its files.
+- The x86-64 branch on Linux and its dedicated servers: checked only against their files.
 - Linux: the x86-64 branch's game client loads `client_client.so`, `server_client.so` and `lua_shared_client.so`.
 - Game updates: everything is found by signature, so an update that changes a function
   disables only what needs it (`HookStatus()` says which).
@@ -513,7 +511,7 @@ underwater fleck patch (`waterleveler_underwater_flecks`) stays.
 
 - **Multiplayer effects**: see Multiplayer effects. The live tests have fast entry, crowbar and pistol with two
   players; stunstick, slow entry and exit were not tried. The signatures match on every build tested (dev and x86-64 branches on Windows and
-  Linux), but the x86-64 branch was only run in singleplayer, on Windows.
+  Linux), but the x86-64 branch was only run on Windows (singleplayer and a listen host with a second client).
 - **FluidEndTouch patch**: probably unneeded if the object is destroyed before `DetachFluid`
   (the controller is then still alive in the callback), in the same tick. Untested.
 - **Infinite Map support** (gmod-infinite-map by meetric1). Volumes should draw only in their
@@ -727,7 +725,7 @@ Measured and left alone:
 The largest cost left is a turning complex hull (0.08 ms for 64 points, a third of it in `brush_sides`), then the
 physics shadows of its pieces. Once, it is making the convex objects of overlapping hulls in vphysics.
 
-### Water customization and materials
+### Liquid customization and materials
 
 `f8f3be8` against the version after the customization controls. The Rust rows are both versions in one program, by turns (Linux,
 portable build, medians of 60); the others are live (`gm_flatgrass`, Windows dev branch, singleplayer).
