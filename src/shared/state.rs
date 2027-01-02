@@ -216,11 +216,9 @@ impl VolumeList {
             .unwrap_or_default()
     }
 
-    /// True if `p` is inside any volume, or inside the one with the id `only`.
-    pub(crate) fn contains(&self, p: [f32; 3], only: Option<u32>) -> bool {
-        self.list
-            .iter()
-            .any(|v| only.is_none_or(|id| v.id == id) && v.contains_point(p))
+    /// True if `p` is inside any volume.
+    pub(crate) fn contains(&self, p: [f32; 3]) -> bool {
+        self.list.iter().any(|v| v.contains_point(p))
     }
 }
 

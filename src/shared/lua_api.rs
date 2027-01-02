@@ -514,13 +514,11 @@ pub(crate) unsafe fn l_volume_count(l: State) -> i32 {
     }
 }
 
-/// waterleveler.PointInVolume(x, y, z [, id]) -> bool (pure lookup, no engine needed): in any
-/// volume, or in that one
+/// waterleveler.PointInVolume(x, y, z) -> bool (pure lookup, no engine needed)
 #[gmod::lua_function]
 pub(crate) unsafe fn l_point_in_volume(l: State) -> i32 {
     unsafe {
-        let only = (l.lua_type(4) == LUA_TNUMBER).then(|| l.to_number(4) as u32);
-        let inside = volumes().contains([1, 2, 3].map(|i| l.to_number(i) as f32), only);
+        let inside = volumes().contains([1, 2, 3].map(|i| l.to_number(i) as f32));
         l.push_boolean(inside);
         1
     }

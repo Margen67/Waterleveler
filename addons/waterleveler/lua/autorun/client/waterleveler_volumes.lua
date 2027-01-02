@@ -606,8 +606,6 @@ cvars.AddChangeCallback("waterleveler_underwater_warp", function()
     for material in pairs(warped) do
         applyWarp(material);
     end
-
-    updateHooks();
 end, "wl_volumes_warp");
 
 -- Every material here has the same `strength` of fog at any distance.
@@ -1157,8 +1155,14 @@ local function hullFaces(bx)
         -- Any face that faces the way the surface does: a group's faces are at several heights.
         local isSurface = n:Dot(sn) > 0.99999;
         local list = isSurface and surface or sides;
+        local top = -math.huge;
+        for _, corner in ipairs(corners) do
+            top = math.max(top, math.Round(corner:Dot(sn), 1));
+        end
+
         list[#list + 1] = {
             corners = corners,
+            top = top,
             outward = n,
             surface = isSurface
         };
@@ -1171,6 +1175,7 @@ local function hullFaces(bx)
         for _, f in ipairs(faces) do
             both[#both + 1] = {
                 corners = f.corners,
+                top = f.top,
                 outward = -f.outward,
                 surface = f.surface,
                 back = true
@@ -1461,11 +1466,13 @@ local waterEntry = {
     vcol = false
 };
 
-local function drawPart(built, part, material)
-    local m = built.meshes[part];
+local function drawPart(built, part, material, level)
+    -- All of a part, or what of it belongs to one of the surface's heights.
+    local key = part + (#built.levels > 1 and level or 0) * 4;
+    local m = built.meshes[key];
     if m == nil then
-        m = built.build(part);
-        built.meshes[part] = m;
+        m = built.build(part, key > 4 and level);
+        built.meshes[key] = m;
     end
 
     if not m then return; end
@@ -1503,13 +1510,18 @@ local function drawSides(built, water, isView, isApart)
         -- What faces away is not drawn, and the near faces cover the far ones.
         drawPart(built, inSides, water.innerClear);
         drawPart(built, inSurface, water.innerClear);
-        local surface = viewWater and not viewInside and water.other or water.side;
-        setStrength(surface, strength);
-        drawPart(built, outSurface, surface);
     end
 
     setStrength(water.side, strength);
-    drawPart(built, outSides, water.side);
+    if isView or isApart then return drawPart(built, outSides, water.side); end
+    local surface = viewWater and not viewInside and water.other or water.side;
+    setStrength(surface, strength);
+    -- These may not write depth (see drawAfter), so they go from the lowest surface up: the far side of a hole
+    -- is before the surface around it, and the side of a step is after the lower surface behind it.
+    for level = 1, math.max(#built.levels, 1) do
+        drawPart(built, outSides, water.side, level);
+        drawPart(built, outSurface, surface, level);
+    end
 end
 
 local drawFill;
@@ -1657,11 +1669,23 @@ drawFill = function(bx, top, late)
         };
 
         if water then
-            built.build = function(part)
+            -- The heights of the surface, from the lowest up.
+            local levels, known = {}, {};
+            for _, f in ipairs(faces) do
+                if f.surface and not known[f.top or 0] then
+                    known[f.top or 0] = true;
+                    levels[#levels + 1] = f.top or 0;
+                end
+            end
+
+            table.sort(levels);
+            built.levels = levels;
+            built.build = function(part, level)
+                local low, high = level and levels[level - 1] or -math.huge, level and levels[level + 1] and levels[level] or math.huge;
                 local surface, inward = part == outSurface or part == inSurface, part >= inSides;
                 local list = {};
                 for _, f in ipairs(faces) do
-                    if f.surface == surface and (not grouped or (f.back or false) == inward) then list[#list + 1] = f; end
+                    if f.surface == surface and (not grouped or (f.back or false) == inward) and (not level or f.top > low and f.top <= high) then list[#list + 1] = f; end
                 end
 
                 -- A group's faces are already there each way.
@@ -1844,17 +1868,21 @@ local function drawBefore(depth, skybox)
     drawAll(false);
 end
 
+-- shaderapidx12 leaves out entities that are behind what wrote depth, also behind water one can see through.
+local hidesByDepth = render.GetDXLevel() >= 120;
 local function drawAfter(depth, skybox)
-    if not (depth or skybox) then drawAll(true); end
+    if depth or skybox then return; end
+    if hidesByDepth then render.OverrideDepthEnable(true, false); end
+    drawAll(true);
+    if hidesByDepth then render.OverrideDepthEnable(false, false); end
 end
 
--- The first volume whose box is around the point, and how deep the point is below the top of it. With
--- `exact` the point has to be in the volume itself, if the module can tell.
-local function volumeAt(p, exact)
+-- The first volume whose box is around the point, and how deep the point is below the top of it.
+local function volumeAt(p)
     for i, b in ipairs(boxes) do
         -- A parented volume's box is in the shape's own space.
         local q = b.matrix and b.matrix:GetInverseTR() * p or p;
-        if q.x >= b.mins.x and q.x <= b.maxs.x and q.y >= b.mins.y and q.y <= b.maxs.y and q.z >= b.mins.z and q.z <= b.maxs.z and not (exact and b.hull and b.moduleId and not waterlevelercore.PointInVolume(p.x, p.y, p.z, b.moduleId)) then return i, b.maxs.z - q.z; end
+        if q.x >= b.mins.x and q.x <= b.maxs.x and q.y >= b.mins.y and q.y <= b.maxs.y and q.z >= b.mins.z and q.z <= b.maxs.z then return i, b.maxs.z - q.z; end
     end
 end
 
@@ -1894,33 +1922,6 @@ end
 
 cvars.AddChangeCallback("waterleveler_underwater_flecks", applyFlecks, "wl_volumes_flecks");
 applyFlecks();
--- The overlay for a volume that is not the water of the view (then the game draws it): the one its
--- material names, if any.
-local warps = {};
-local function warpFor(name)
-    local warp = warps[name];
-    if warp ~= nil then return warp; end
-    local own = load(name);
-    local below = Material(own:GetString("$bottommaterial") or "");
-    local overlay = below:GetString("$underwateroverlay") or own:GetString("$underwateroverlay");
-    warp = overlay and overlay ~= "" and Material(overlay) or false;
-    warps[name] = warp;
-    return warp;
-end
-
-local function drawOverlay()
-    local ply = LocalPlayer();
-    if ply:WaterLevel() < 3 or not ply:Alive() then return; end
-    if canBeWater and select(2, waterlevelercore.ViewWater()) then return; end
-    local i = volumeAt(ply:EyePos(), true);
-    if not i then return; end
-    local warp = warpFor(boxes[i].material or "");
-    if not warp then return; end
-    render.UpdateScreenEffectTexture();
-    render.SetMaterial(warp);
-    render.DrawScreenQuad(true);
-end
-
 local function toggle(event, name, func)
     if func then
         hook.Add(event, name, func);
@@ -1937,7 +1938,6 @@ updateHooks = function()
     toggle("RenderScene", "wl_volumes_scene", any and canBeWater and prepareScene);
     toggle("PreDrawTranslucentRenderables", "wl_volumes_draw", any and drawBefore);
     toggle("PostDrawTranslucentRenderables", "wl_volumes_draw", any and drawAfter);
-    toggle("RenderScreenspaceEffects", "wl_volumes_overlay", boxes[1] and warpCvar:GetBool() and drawOverlay);
 end;
 
 updateHooks();

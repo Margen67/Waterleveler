@@ -104,7 +104,7 @@ The engine side only (no entity, no drawing, clients are not told):
 local id = waterleveler.AddVolume(x1, y1, z1, x2, y2, z2 [, liquid])   -- "water" (default) or "slime"
 waterleveler.RemoveVolume(id)
 waterleveler.ClearVolumes()
-waterleveler.PointInVolume(x, y, z [, id])   -- in any volume, or in that one
+waterleveler.PointInVolume(x, y, z)
 local id, nx, ny, nz, dist = waterleveler.AddHull({x1, y1, z1, x2, y2, z2, ...} [, liquid])  -- convex shape
 ```
 

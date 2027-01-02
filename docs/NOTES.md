@@ -55,7 +55,7 @@ waterleveler.HullPieces(id) -- server (a group: the pieces of every hull): the h
 waterleveler.RemoveVolume(id)
 waterleveler.ClearVolumes()
 waterleveler.VolumeCount()
-waterleveler.PointInVolume(x, y, z [, id])  -- pure lookup, in any volume or in that one
+waterleveler.PointInVolume(x, y, z)   -- pure lookup
 waterleveler.HasBrushes()             -- the engine's collision data was found
 waterleveler.BrushCount()             -- volume brushes in it now
 waterleveler.MoveVolume(id, rows)     -- the volume's first shape through a matrix: the top three rows (12 numbers) of a VMatrix
@@ -278,7 +278,7 @@ biggest size, buoyancy, density and material; the volume is previewed where you
 are looking).
 A volume whose material is empty is not drawn at all (no mesh); it still works for the engine. The tool's collapsed Debug section (client-only) draws every volume as a solid color and/or outlined (`waterleveler_debug_fill`; `waterleveler_debug_outline`: 0 disabled, 1 always visible, 2 fades behind geometry, 3 hidden when blocked), in fixed colors (blue water, green slime). Volumes are drawn with the material on both sides.
 
-The "Underwater screen warp" option (`waterleveler_underwater_warp`, a client setting) is about the screen overlay underwater. In the water of the view the game draws it: the `$underwateroverlay` of the material from below (the `$bottommaterial`), with its own strength. About half of the game's water materials name none (`nature/water_canals03`, `dev/dev_water2`), so there is none in them, as on a map. In any other volume the script draws the same one, and none for a material that names none. Volumes are depth-tested underwater too, like a map's water. World-water style materials reflect `engine/defaultcubemap`, as a mesh has no cubemap of its own.
+The "Underwater screen warp" option (`waterleveler_underwater_warp`, a client setting) is about the screen overlay underwater. In the water of the view the game draws it: the `$underwateroverlay` of the material from below (the `$bottommaterial`), with its own strength. About half of the game's water materials name none (`nature/water_canals03`, `dev/dev_water2`), so there is none in them, as on a map. Only the engine draws it, never a script: a volume that is not the view's water has none. Volumes are depth-tested underwater too, like a map's water. World-water style materials reflect `engine/defaultcubemap`, as a mesh has no cubemap of its own.
 
 Volumes with a material of the `Water` shader (the default, `gm_construct/water_13`, is one) are drawn as the game's own water: the closest one with a level surface has the reflections, refraction and fog of a map's water, and so has the tool's preview. Sides and bottom are drawn too, from outside and from inside, unlike a map's water, which usually has none there. Underwater, the player's `WaterLevel()` decides whether there is fog, not where the camera is: there is none below level 3. Only for the player's own view: other cameras, vehicles, spectators and the dead have it where the camera is. "Water fog" (`waterleveler_water_fog`) turns it off. The sides do not reflect; they have as much of the fog as the surface has, so the same color. Other materials (`nature/water_movingplane`, slime, pictures) are drawn with their own values on a mesh. [RENDERING.md](RENDERING.md) has how it works and its limits.
 
@@ -499,7 +499,6 @@ Each Lua hook is only there while it has something to do. `updateHooks` in the c
 |---|---|
 | `Think` (client), `Tick` (server) | a volume has a parent |
 | `RenderScene`, `PreDrawTranslucentRenderables`, `PostDrawTranslucentRenderables` | there is a volume or a preview |
-| `RenderScreenspaceEffects` | there is a volume and the warp is on |
 | `PreRender` (preview) | the tool gun is set to this tool (`gmod_toolmode`) |
 | `SetupMove`, `FinishMove` | `waterleveler_mp_effects` is on, never in singleplayer |
 

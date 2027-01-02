@@ -365,7 +365,7 @@ pub(crate) fn a_view_gets_the_right_water() {
     let count = volumes.len();
     volumes.preview = vec![pool(6, 0.0, 50.0, true)];
     assert_eq!(seen_in(&volumes, [50.0, 50.0, 20.0]), Some((6, 50.0, true)));
-    assert!(!volumes.contains([50.0, 50.0, 20.0], None) && volumes.len() == count);
+    assert!(!volumes.contains([50.0, 50.0, 20.0]) && volumes.len() == count);
     assert_eq!(volumes.remove(6), Some(false));
     assert_eq!(volumes.preview.len(), 0);
 }
