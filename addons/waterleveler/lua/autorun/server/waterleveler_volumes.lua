@@ -50,7 +50,7 @@ do
             -- The physics object has the shape of the hulls, so props float where they
             -- would in a brush of that shape. Points are relative to the entity's position.
             -- The solid and move type come first (the convex functions leave them alone, and a
-            -- fluid object without them does not float props); the mass is a box's: volume / 100.
+            -- fluid object without them does not float props).
             self:SetSolid(SOLID_VPHYSICS);
             self:SetMoveType(MOVETYPE_VPHYSICS);
             if not self:PhysicsInitMultiConvex(self.WLHulls) then return "the hull is not a valid physics shape"; end
@@ -60,11 +60,7 @@ do
 
         local phys = self:GetPhysicsObject();
         if not IsValid(phys) then return "no physics object"; end
-        -- A box's mass is its volume / 100 (what PhysicsInitBox gives it); a convex starts at 1.
-        if self.WLHulls then phys:SetMass(math.Clamp(phys:GetVolume() / 100, 1, 50000)); end
-        phys:EnableMotion(false);
-        phys:SetPos(self:GetPos());
-        phys:SetAngles(self:GetAngles());
+        phys:EnableMotion(false); -- or an explosion moves it
         local top = surface[4];
         local id, err = waterleveler.AttachFluid(phys, surface[1], surface[2], surface[3], top, self.WLFluidOptions);
         if not id then return tostring(err); end

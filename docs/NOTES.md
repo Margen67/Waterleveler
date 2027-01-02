@@ -497,6 +497,8 @@ underwater fleck patch (`waterleveler_underwater_flecks`) stays.
   stunstick, slow and fast water entry and exit, and underwater shots on a server with two
   clients. The signatures match on every build tested (dev and x86-64 branches on Windows and
   Linux), but the x86-64 branch was only run in singleplayer, on Windows.
+- **Seam between the pieces of a shape**: where two pieces of a turned ring meet, a layer thinner than 0.2 units is not water
+  (`water.shapes` with seed 61: ring turned by 105.889 -89.841 0.280). The cause is not known.
 - **FluidEndTouch patch**: probably unneeded if the object is destroyed before `DetachFluid`
   (the controller is then still alive in the callback), in the same tick. Untested.
 - **Infinite Map support** (gmod-infinite-map by meetric1). Volumes should draw only in their
