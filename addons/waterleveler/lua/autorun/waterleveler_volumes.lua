@@ -6,14 +6,8 @@
 -- (drawing) autorun/client/waterleveler_volumes.lua.
 --
 -- Volumes are created with the Water Volume tool (Tools > Construction) or
--- the waterleveler library. Debugging commands:
---   waterleveler_status         (server) hook status, counters, your water level
---   waterleveler_probe          (server) where your feet, waist and eyes are against the nearest
---                               volume (its box, its surface) and your water level
---   waterleveler_explode        (server) explode where you look, through the normal
---                               explosion path
---   waterleveler_client_status  (client) client status, where your eyes are
---   waterleveler_material_info [material]  (client) how a material is wrapped for drawing
+-- the waterleveler library. Debugging:
+--   waterleveler_status         the server's and your client's status
 --   waterleveler_water_fog      (client convar) fog in the water
 --
 -- The volume is REAL to the engine's water logic (swimming, WaterLevel(),
@@ -441,4 +435,4 @@ end
 -- splashes (predicted: autorun/client/waterleveler_splashes.lua) in multiplayer.
 local mpFlags = FCVAR_REPLICATED;
 if SERVER then mpFlags = bit.bor(mpFlags, FCVAR_ARCHIVE); end
-WLWater.MPEffects = CreateConVar("waterleveler_mp_effects", "0", mpFlags, "Show underwater bullet bubbles and your own melee, water entry and exit splashes in multiplayer", 0, 1);
+WLWater.MPEffects = CreateConVar("waterleveler_mp_effects", "1", mpFlags, "Show underwater bullet bubbles and your own melee, water entry and exit splashes in multiplayer", 0, 1);

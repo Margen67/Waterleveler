@@ -151,7 +151,7 @@ Overrides are dropped when the entity is removed and when the module unloads.
 | `waterleveler.IsHooked()`      | Whether water level overrides are hooked (from the first one set) |
 | `waterleveler.HookStatus()`    | Which hooks are active and where                |
 
-Console commands: `waterleveler_status` (server) and `waterleveler_client_status` (client). More are in [NOTES.md](../docs/NOTES.md).
+Console command: `waterleveler_status` prints the server's and your client's status.
 
 ## Original game bugs
 
@@ -161,7 +161,7 @@ These happen without this module too:
 2. Bullet bubble trails are missing in multiplayer.
 3. You don't see your own splash or ripple when entering or leaving water in multiplayer.
 
-`waterleveler_mp_effects 1` (server convar, off by default) fixes all three.
+`waterleveler_mp_effects` (server convar, on by default) fixes all three.
 
 ## Build
 

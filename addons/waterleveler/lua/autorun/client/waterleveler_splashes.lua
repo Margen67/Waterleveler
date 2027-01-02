@@ -76,7 +76,9 @@ local function meleeSplash(ply, mv)
         mask = MASK_WATER
     });
 
-    if surface.Fraction < 1 then effect("watersplash", surface.HitPos, surface.HitNormal, 8, bit.band(surface.Contents, CONTENTS_SLIME) ~= 0); end
+    -- A volume only splashes at its surface.
+    local isSide = waterlevelercore and waterlevelercore.IsSide;
+    if surface.Fraction < 1 and not (isSide and isSide(surface.HitPos:Unpack())) then effect("watersplash", surface.HitPos, surface.HitNormal, 8, bit.band(surface.Contents, CONTENTS_SLIME) ~= 0); end
 end
 
 local function before(ply)

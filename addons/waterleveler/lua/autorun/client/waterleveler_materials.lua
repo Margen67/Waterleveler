@@ -360,13 +360,19 @@ function WLWater.OpenMaterialPicker(current, onPick)
             };
         end
 
-        -- Not while searching: "Nothing" and the usual materials.
-        local pinned = {};
+        -- Not while searching: "Nothing" and the usual materials that the game has.
+        local pinned, listed = {}, {};
+        for _, name in ipairs(defaultNames(game.games, kind)) do
+            listed[name] = true;
+        end
+
         if text == "" then
             add("", "Nothing", "none");
             for _, name in ipairs(WLWater.PinnedMaterials(kind)) do
-                pinned[name:lower()] = true;
-                add(name, name, "material");
+                if listed[name] then
+                    pinned[name:lower()] = true;
+                    add(name, name, "material");
+                end
             end
         end
 

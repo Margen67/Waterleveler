@@ -40,9 +40,9 @@ GOT, their bubble check is a function of its own instead of two copies, the flec
 the other way round, and the fields of `CBaseEntity` are in other places (all offsets are read from
 the code).
 
-What is changed in the game: detours on `UTIL_BubbleTrail`, `FluidStartTouch` and `FluidEndTouch`, on `SetWaterLevel`
+What is changed in the game: detours on `UTIL_BubbleTrail`, `FluidStartTouch`, `FluidEndTouch` and `DispatchEffect`, on `SetWaterLevel`
 with the first override and on `FireBullets` with `SetMPEffects(true)`; the vtable entry of
-`WaterMove` (server and client); and, in the client, one jump (flecks off) or one call (enhanced).
+`WaterMove` (server and client); and, in the client, one jump (flecks off) or one call (enhanced), and the call that sends the splash of a bullet.
 
 ## Water volumes
 
@@ -91,7 +91,11 @@ Limits (read these):
   translucent mesh instead.
 - **Player prediction.** The client predicts with its own collision data. Without the client
   module a player on a dedicated server sees prediction corrections (stutter).
-- **Sides.** Bullets splash on the surface only, as with real water.
+- **Sides.** Only the surface splashes: the face that points up the most, also when it is turned. The game does
+  not look, as a map's water has no sides: a crowbar splashed on every face, and a bullet on every one less than
+  about 72 degrees from level (measured from 0 to 135). Every splash of a hit goes through `DispatchEffect(name,
+  data)`, found by the call in `HandleShotImpactingWater`. What starts just outside another face is dropped
+  (`VolumeList::is_side`); a player's own splash starts at the feet, inside, and is kept.
 - **Buoyancy.** Props float only if a vphysics fluid controller exists; contents alone do
   nothing. A map's water brush is a static physics object with the `water` material plus
   `physenv->CreateFluidController(obj, &fluidparams_t)` (vtable slot 11; read from
@@ -276,11 +280,11 @@ Scripts (all loaded automatically as part of the addon), one file per realm so e
 Tool: **Water Volume** under Tools > Construction (size per axis, vertical offset up to the
 biggest size, buoyancy, density and material; the volume is previewed where you
 are looking).
-A volume whose material is empty is not drawn at all (no mesh); it still works for the engine. The tool's collapsed Debug section (client-only) draws every volume as a solid color and/or outlined (`waterleveler_debug_fill`; `waterleveler_debug_outline`: 0 disabled, 1 always visible, 2 fades behind geometry, 3 hidden when blocked), in fixed colors (blue water, green slime). Volumes are drawn with the material on both sides.
+A volume whose material is empty is not drawn at all (no mesh); it still works for the engine. The tool's collapsed Debug section (client-only) draws every volume as a solid color and/or outlined (`waterleveler_debug_fill`; `waterleveler_debug_outline`: 0 disabled, 1 always visible, 2 fades behind geometry, 3 hidden when blocked), in fixed colors (blue water, green slime). It also has the switch for the workaround for `shaderapidx12` (`waterleveler_debug_dx12_props`, see [RENDERING.md](RENDERING.md)). Volumes are drawn with the material on both sides.
 
 The "Underwater screen warp" option (`waterleveler_underwater_warp`, a client setting) is about the screen overlay underwater. In the water of the view the game draws it: the `$underwateroverlay` of the material from below (the `$bottommaterial`), with its own strength. About half of the game's water materials name none (`nature/water_canals03`, `dev/dev_water2`), so there is none in them, as on a map. Only the engine draws it, never a script: a volume that is not the view's water has none. Volumes are depth-tested underwater too, like a map's water. World-water style materials reflect `engine/defaultcubemap`, as a mesh has no cubemap of its own.
 
-Volumes with a material of the `Water` shader (the default, `gm_construct/water_13`, is one) are drawn as the game's own water: the closest one with a level surface has the reflections, refraction and fog of a map's water, and so has the tool's preview. Sides and bottom are drawn too, from outside and from inside, unlike a map's water, which usually has none there. Underwater, the player's `WaterLevel()` decides whether there is fog, not where the camera is: there is none below level 3. Only for the player's own view: other cameras, vehicles, spectators and the dead have it where the camera is. "Water fog" (`waterleveler_water_fog`) turns it off. The sides do not reflect; they have as much of the fog as the surface has, so the same color. Other materials (`nature/water_movingplane`, slime, pictures) are drawn with their own values on a mesh. [RENDERING.md](RENDERING.md) has how it works and its limits.
+Volumes with a material of the `Water` shader (the default, `gm_construct/water_13`, is one) are drawn as the game's own water: the closest one has the reflections, refraction and fog of a map's water (if its surface is not level, a level one's reflection and no fog by depth), and so has the tool's preview. Sides and bottom are drawn too, from outside and from inside, unlike a map's water, which usually has none there. Underwater, the player's `WaterLevel()` decides whether there is fog, not where the camera is: there is none below level 3. Only for the player's own view: other cameras, vehicles, spectators and the dead have it where the camera is. "Water fog" (`waterleveler_water_fog`) turns it off. "Keep fog inside the water" (`waterleveler_contain_fog`, on) leaves what is outside the volume without fog, for one more drawing of the scene. The sides do not reflect; they have as much of the fog as the surface has, so the same color. Other materials (`nature/water_movingplane`, slime, pictures) are drawn with their own values on a mesh. [RENDERING.md](RENDERING.md) has how it works and its limits.
 
 Each volume can have its own fog and colors (`look`, the tool's "Water customization" section, `waterleveler_look` while it is open): they are written over `$fogcolor`, `$fogstart`, `$fogend`, `$refracttint`, `$reflecttint`, `$refractamount`, `$reflectamount` and what moves the ripples of the addon's copies of the material, and nothing is laid over the water. The server cleans them (`WLWater.CleanLook`), sends them with the volume and keeps them in copies. Seen from above the game only uses the distance between start and end; the start counts underwater. With a long distance the surface of a shallow volume is hard to see from above, reflections included: the game fades shallow water.
 
@@ -312,12 +316,9 @@ Material icons in the spawnmenu (the stock one and Extended Spawnmenu's) have a 
 
 Every numeric `waterleveler_*` convar has limits (sizes 1-32768, offset +-32768, fluid settings as under Fluid settings), and the server clamps what it receives. The muffled underwater explosion sound needs the blast to be more than 128 units below the surface (the client looks up to 512).
 
-Debugging commands (the volumes themselves come from the Water Volume tool):
-`waterleveler_status` (server: hook status, counters, your water level),
-`waterleveler_probe` (server: your feet, waist and eyes against the nearest volume, and your water level),
-`waterleveler_explode` (server, superadmin: explode where you look, through the normal explosion path),
-`waterleveler_client_status` (client: module status, counters, your eyes against the volumes) and
-`waterleveler_material_info [material]` (client: how a material is wrapped, its parameters and animation frames, and whether the wrapper's frame counters advance).
+Debugging: `waterleveler_status` prints the server's status (hooks, counters, your water level) and then your
+client's (module, counters, your eyes against the volumes). In the server's console it prints the server's only,
+with every player.
 
 ### Controllers of a shape
 
@@ -402,7 +403,6 @@ missing in multiplayer (see Multiplayer effects).
 Not verified:
 - The Enhanced specks (now the default) against a side wall, and box traces at a slightly turned volume as a
   real client predicts them: the client module has the same code, but only servers and the tests ran it.
-- The latest changes on the x86-64 branch in a running game; the tests pass with its files.
 - Moving a parented fluid as a physics shadow, and destroying the object of a removed one. (The earlier crash fix, which rebuilt the fluid, was confirmed.)
 - A dedicated server with several clients at once.
 - Since the explosion, trace and contents hooks were removed: the water explosion from
@@ -411,7 +411,8 @@ Not verified:
 - In a game client: that prediction matches the server for a player in a current (offline, the hook
   was run against stand-ins for the game's function), the new controls of the tool, and the enhanced
   flecks since they need only one patched call.
-- The x86-64 branches in a running game: they are checked only against their files.
+- The x86-64 branch in multiplayer and on Linux: it works in singleplayer on Windows, the rest is checked only
+  against its files.
 - Linux: the x86-64 branch's game client loads `client_client.so`, `server_client.so` and `lua_shared_client.so`.
 - Game updates: everything is found by signature, so an update that changes a function
   disables only what needs it (`HookStatus()` says which).
@@ -426,11 +427,11 @@ The module remembers every controller it destroyed until the address is used aga
 
 ## Multiplayer effects
 
-`waterleveler_mp_effects 1` (a replicated server convar, off by default) restores three things
+`waterleveler_mp_effects 1` (a replicated server convar, on by default) restores three things
 the game only shows in singleplayer, or never shows to the player who caused them:
 
 - **Underwater bubbles** (`server/effects.rs`, `waterlevelercore.SetMPEffects`; nothing is
-  touched until it is first turned on). The game makes them only when `maxClients == 1` and
+  touched while it is off from the start). The game makes them only when `maxClients == 1` and
   player 1 is at water level 3. The check is inlined twice (`FireBullets`,
   `HandleShotImpactingWater`), except on the Linux x86-64 branch, where both call
   `ShouldDrawUnderwaterBulletBubbles`; each copy is patched to test the shooter, which a detour
@@ -466,7 +467,7 @@ dropdown; choosing one sets the density slider to that liquid's, and nothing els
 - Shapes are what Hammer's Vertex tool makes: convex, at most 128 faces. A concave shape is a group of hulls under one id.
 - A volume's outer visual layer equals its collision box exactly. Only the inner `_beneath` layer is inset. Placement never offsets the position: the volume is made shorter on the contact face instead.
 - `WLWater.Spawn` parameters are optional with real defaults. No material means no mesh.
-- The goal is to replicate Source water as closely as possible. The one intended difference is that bullets splash from a box's sides.
+- The goal is to replicate Source water as closely as possible. Sides, which a map's water does not have, do not splash.
 
 ## Status
 
@@ -478,7 +479,7 @@ underwater fleck patch (`waterleveler_underwater_flecks`) stays.
 - **Multiplayer effects** (not tried with players): see Multiplayer effects. Try crowbar,
   stunstick, slow and fast water entry and exit, and underwater shots on a server with two
   clients. The signatures match on every build tested (dev and x86-64 branches on Windows and
-  Linux), but the x86-64 branches were only checked by the tests, not in a running game.
+  Linux), but the x86-64 branch was only run in singleplayer, on Windows.
 - **FluidEndTouch patch**: probably unneeded if the object is destroyed before `DetachFluid`
   (the controller is then still alive in the callback), in the same tick. Untested.
 - **Infinite Map support** (gmod-infinite-map by meetric1). Volumes should draw only in their

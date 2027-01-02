@@ -87,6 +87,7 @@ struct Lists {
 struct Shown {
     id: u32,
     inside: bool,
+    level: bool,
     fog: bool,
 }
 
@@ -217,21 +218,36 @@ pub(crate) unsafe fn world_pointer_of(set_fog: *const u8) -> Option<usize> {
     }
 }
 
+/// The water of a view.
+pub(crate) struct ViewWater<'a> {
+    pub(crate) volume: &'a Volume,
+    /// The one height the game's water has. A surface that is not level is as high as its middle, or
+    /// from inside as the top of the volume: the whole volume is below it.
+    pub(crate) height: f32,
+    /// The point of the volume closest to the eye.
+    point: [f32; 3],
+    pub(crate) inside: bool,
+    /// Whether the surface is at that height everywhere.
+    pub(crate) level: bool,
+}
+
 /// The water of a view from `eye`: the volume the eye is in, else the closest one (from above,
-/// the closest surface). Only flat surfaces: the game's water has one height. The tool's preview counts.
-/// Gives the volume, its height, and the point of it closest to the eye.
-pub(crate) fn water_for(
-    volumes: &VolumeList,
-    eye: [f32; 3],
-) -> Option<(&Volume, f32, [f32; 3], bool)> {
+/// the closest surface), which has to be level unless `any`. The tool's preview counts.
+pub(crate) fn water_for(volumes: &VolumeList, eye: [f32; 3], any: bool) -> Option<ViewWater<'_>> {
     let lists = || [&volumes.list, &volumes.preview].into_iter();
     let height = |v: &Volume| {
-        v.hull
-            .as_ref()
-            .map_or(Some(v.max[2]), |hull| hull.flat_height())
+        v.hull.as_ref().map_or((v.max[2], true), |hull| {
+            let [x, y, z, dist] = hull.surface;
+            let middle = [0, 1].map(|i| f32::midpoint(v.min[i], v.max[i]));
+            let at = y.mul_add(-middle[1], x.mul_add(-middle[0], dist)) / z;
+            (at.clamp(v.min[2], v.max[2]), z > 0.99999)
+        })
     };
     // All the pieces of a volume have to be equally high.
-    let level = |o: &Volume, h: f32| height(o).is_some_and(|o| (o - h).abs() < 0.1);
+    let is_level = |o: &Volume, h: f32| {
+        let (at, level) = height(o);
+        level && (at - h).abs() < 0.1
+    };
     let closest = |v: &Volume, h: f32| {
         [
             eye[0].clamp(v.min[0], v.max[0]),
@@ -239,28 +255,56 @@ pub(crate) fn water_for(
             eye[2].clamp(v.min[2].min(h), h),
         ]
     };
-    if let Some(v) = lists().flatten().find(|v| v.contains_point(eye)) {
-        let h = v.materials.and_then(|_| height(v))?;
-        let is_level = volumes.with_id(v.id).all(|o| level(o, h));
-        return is_level.then(|| (v, h, closest(v, h), true));
+    if let Some(volume) = lists().flatten().find(|v| v.contains_point(eye)) {
+        volume.materials?;
+        let pieces = || volumes.with_id(volume.id).chain([volume]);
+        let (mut height, _) = height(volume);
+        let level = pieces().all(|o| is_level(o, height));
+        if !level {
+            height = pieces().fold(height, |top, o| top.max(o.max[2]));
+        }
+        return Some(ViewWater {
+            volume,
+            height,
+            point: closest(volume, height),
+            inside: true,
+            level,
+        });
     }
     let mut best = None;
     let mut least = f32::INFINITY;
-    for (i, v, list) in
+    for (i, volume, list) in
         lists().flat_map(|list| list.iter().enumerate().map(move |(i, v)| (i, v, list)))
     {
-        let Some(h) = v.materials.and_then(|_| height(v)) else {
+        if volume.materials.is_none() {
             continue;
-        };
-        let point = closest(v, h);
+        }
+        let (height, _) = height(volume);
+        let point = closest(volume, height);
         let away = distance(eye, point);
+        if away >= least {
+            continue;
+        }
         // The pieces of a volume are side by side in the list.
-        let same = |o: &&Volume| o.id == v.id;
-        if away < least
-            && list[i + 1..].iter().take_while(same).all(|o| level(o, h))
-            && list[..i].iter().rev().take_while(same).all(|o| level(o, h))
-        {
-            (best, least) = (Some((v, h, point, false)), away);
+        let same = |o: &&Volume| o.id == volume.id;
+        let level = list[i..]
+            .iter()
+            .take_while(same)
+            .all(|o| is_level(o, height))
+            && list[..i]
+                .iter()
+                .rev()
+                .take_while(same)
+                .all(|o| is_level(o, height));
+        if level || any {
+            least = away;
+            best = Some(ViewWater {
+                volume,
+                height,
+                point,
+                inside: false,
+                level,
+            });
         }
     }
     best
@@ -324,11 +368,18 @@ impl View {
     unsafe fn answer(&mut self, eye: [f32; 3], found: &mut FogVolume) -> Option<Shown> {
         unsafe {
             let volumes = VOLUMES.try_lock().ok()?;
-            let (v, height, closest, inside) = water_for(&volumes, eye)?;
+            let apart = APART.load(Ordering::Relaxed);
+            let ViewWater {
+                volume: v,
+                height,
+                point: closest,
+                inside,
+                level,
+            } = water_for(&volumes, eye, apart)?;
             let away = distance(eye, closest);
             // The map's own water wins where it can be seen: its surface is drawn with what the
             // view has for the one height.
-            if !inside && found.index >= 0 && !APART.load(Ordering::Relaxed) {
+            if !inside && found.index >= 0 && !apart {
                 return None;
             }
             let world = self.world.read();
@@ -368,6 +419,7 @@ impl View {
             Some(Shown {
                 id: v.id,
                 inside,
+                level,
                 fog: !(dry || NO_FOG.load(Ordering::Relaxed)),
             })
         }
@@ -644,9 +696,9 @@ pub(crate) unsafe fn l_set_water_fog(l: State) -> i32 {
     }
 }
 
-/// `waterlevelercore.SetMainView(x, y, z, dry)` -> id: where the player's own view is from, and
-/// whether the player is not submerged: then it has no fog from inside a volume. Gives the volume that
-/// is its closest water where the view's water will be the map's own.
+/// `waterlevelercore.SetMainView(x, y, z, dry)` -> id, level: where the player's own view is from, and
+/// whether the player is not submerged: then it has no fog from inside a volume. Gives the closest volume
+/// if it will not be the view's water: where that will be the map's own, or if its surface is not level.
 #[gmod::lua_function]
 pub(crate) unsafe fn l_set_main_view(l: State) -> i32 {
     unsafe {
@@ -655,8 +707,8 @@ pub(crate) unsafe fn l_set_main_view(l: State) -> i32 {
         let Some(view) = VIEW.lock_unpoisoned().as_ref().map(|v| v.interface) else {
             return 0;
         };
-        let Some(id) = water_for(&VOLUMES.lock_unpoisoned(), eye)
-            .and_then(|(v, .., inside)| (!inside).then_some(v.id))
+        let Some((id, level)) = water_for(&VOLUMES.lock_unpoisoned(), eye, true)
+            .and_then(|w| (!w.inside).then_some((w.volume.id, w.level)))
         else {
             return 0;
         };
@@ -664,11 +716,12 @@ pub(crate) unsafe fn l_set_main_view(l: State) -> i32 {
             original(GET_FOG_VOLUME);
         let mut found = std::mem::zeroed::<FogVolume>();
         original(view, eye.as_ptr(), &raw mut found);
-        if found.index < 0 {
+        if level && found.index < 0 {
             return 0;
         }
         l.push_number(f64::from(id));
-        1
+        l.push_boolean(level);
+        2
     }
 }
 
@@ -682,9 +735,9 @@ pub(crate) unsafe fn l_set_apart(l: State) -> i32 {
     }
 }
 
-/// `waterlevelercore.ViewWater()` -> id, inside, through, fog: the volume that is the water of the
+/// `waterlevelercore.ViewWater()` -> id, inside, through, fog, level: the volume that is the water of the
 /// view that is being drawn, whether the view is from inside, whether it is what shows through the
-/// surface from there, and whether it has fog. Nothing if there is none.
+/// surface from there, whether it has fog, and whether its surface is level. Nothing if there is none.
 #[gmod::lua_function]
 pub(crate) unsafe fn l_view_water(l: State) -> i32 {
     unsafe {
@@ -694,7 +747,8 @@ pub(crate) unsafe fn l_view_water(l: State) -> i32 {
             l.push_boolean(shown.inside);
             l.push_boolean(shown.inside && ABOVE_ONLY.load(Ordering::Relaxed));
             l.push_boolean(shown.fog);
-            4
+            l.push_boolean(shown.level);
+            5
         })
     }
 }

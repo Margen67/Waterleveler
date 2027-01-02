@@ -21,6 +21,12 @@ pub(crate) mod linux_sigs {
         45 89 F7 41 83 E7 30 41 83 FF 30 0F 84 \
         | 55 48 89 E5 41 56 41 55 49 89 FD 41 54 53 44 8B B7 E8 00 00 00 \
         45 89 F4 41 83 E4 30 41 83 FC 30 0F 84";
+    /// `CBaseEntity::HandleShotImpactingWater` in both modules, up to its call for the splash: the dev
+    /// branch, then the client and the server of the x86-64 one.
+    pub(crate) const SPLASH_SIG: &str =
+        "F3 0F 11 85 ?? ?? ?? ?? 0F 85 ?? ?? 00 00 48 8D 3D ?? ?? ?? ?? 4C 89 F6 E8 \
+        | 83 8D ?? ?? ?? ?? 01 4C 89 F6 48 8D 3D ?? ?? ?? ?? E8 \
+        | 83 8D ?? ?? ?? ?? 01 48 89 DE 48 8D 3D ?? ?? ?? ?? E8";
     /// `UTIL_BubbleTrail`. The four wildcards in a row are two instructions in either order.
     pub(crate) const BUBBLE_TRAIL_SIG: &str =
         "55 48 89 E5 41 57 41 56 41 ?? ?? ?? ?? 41 54 49 89 F4 53 48 89 FB 48 83 EC 68 \

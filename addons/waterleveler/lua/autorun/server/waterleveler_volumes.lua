@@ -5,6 +5,7 @@
 require("waterleveler");
 util.AddNetworkString("wl_volumes");
 util.AddNetworkString("wl_effects");
+util.AddNetworkString("wl_status");
 -- What the volume's handle entity carries (set in WLWater.Spawn).
 ---@class Entity
 ---@field WLHalf Vector
@@ -812,92 +813,19 @@ function WLWater.Allowed(ply)
     return not IsValid(ply) or ply:IsSuperAdmin() or game.SinglePlayer() or ply:IsListenServerHost();
 end
 
-local function resolve(ply)
-    if not IsValid(ply) then ply = player.GetAll()[1]; end
-    return ply;
-end
-
-local allowed = WLWater.Allowed;
---- Prints the server's status, and asks the caller's client to print its own.
-local function printStatus(caller)
-    print("[waterleveler] " .. waterleveler.HookStatus());
-    print(("[waterleveler] volumes: %d | engine brushes: %d | bubble trails clipped: %d | fluid controllers: %d"):format(waterleveler.VolumeCount(), waterleveler.BrushCount(), waterleveler.BubbleClips(), waterleveler.FluidCount()));
-    local ply = resolve(caller);
-    if IsValid(ply) then
+--- The server's status, then the client's: to the player who asks, or to the server's console.
+concommand.Add("waterleveler_status", function(caller)
+    local lines = {"server: " .. waterleveler.HookStatus(), ("volumes: %d | engine brushes: %d | bubble trails clipped: %d | fluid controllers: %d"):format(waterleveler.VolumeCount(), waterleveler.BrushCount(), waterleveler.BubbleClips(), waterleveler.FluidCount())};
+    for _, ply in ipairs(IsValid(caller) and {caller} or player.GetAll()) do
         local p = ply:GetPos();
-        print(("[waterleveler] %s: WaterLevel() = %d, feet inside a volume: %s"):format(ply:Nick(), ply:WaterLevel(), waterleveler.PointInVolume(p.x, p.y, p.z)));
-    end
-end
-
-concommand.Add("waterleveler_status", printStatus);
-concommand.Add("waterleveler_probe", function(caller)
-    local ply = resolve(caller);
-    if not IsValid(ply) then return; end
-    local mins, maxs = ply:GetHull();
-    local origin = ply:GetPos();
-    local points = {{"feet", origin + Vector(0, 0, mins.z + 1)}, {"waist", origin + (mins + maxs) * 0.5}, {"eyes", ply:EyePos()}};
-    -- The volume the player is in, else the one whose box is nearest to the eyes.
-    local best, bestDistance;
-    for _, b in pairs(boxes) do
-        local eyes = points[3][2];
-        local lo, hi = WLWater.Bounds(b);
-        local dx = math.max(lo.x - eyes.x, 0, eyes.x - hi.x);
-        local dy = math.max(lo.y - eyes.y, 0, eyes.y - hi.y);
-        local dz = math.max(lo.z - eyes.z, 0, eyes.z - hi.z);
-        local distance = dx * dx + dy * dy + dz * dz;
-        if not bestDistance or distance < bestDistance then best, bestDistance = b, distance; end
+        lines[#lines + 1] = ("%s: WaterLevel() = %d, feet inside a volume: %s"):format(ply:Nick(), ply:WaterLevel(), waterleveler.PointInVolume(p.x, p.y, p.z));
     end
 
-    print(("[waterleveler] %s: WaterLevel() = %d, hull %s to %s, ducking: %s"):format(ply:Nick(), ply:WaterLevel(), mins, maxs, ply:Crouching()));
-    if not best then
-        print("[waterleveler] no volumes");
-        return;
-    end
-
-    local lo, hi = WLWater.Bounds(best);
-    print(("[waterleveler] nearest volume: mins %s, maxs %s (surface z = %.2f)"):format(lo, hi, hi.z));
-    for _, point in ipairs(points) do
-        local p = point[2];
-        print(("[waterleveler]   %-5s z = %.2f, %.2f below the surface, inside a volume (module): %s, inside this box (script): %s"):format(point[1], p.z, hi.z - p.z, waterleveler.PointInVolume(p.x, p.y, p.z), p:WithinAABox(lo, hi)));
-    end
-end);
-
--- One of the tool's shapes at the aim point, as another addon would make it.
-concommand.Add("waterleveler_testhull", function(caller, _, args)
-    if not allowed(caller) then return; end
-    local ply = resolve(caller);
-    if not IsValid(ply) then return; end
-    local points, _, mins, _, _, hulls = WLWater.ShapeHull(args[1] or "triangle", Vector(128, 128, 128), 0, 0, 0);
-    if not points or not mins then return print("[waterleveler] shapes: " .. table.concat(WLWater.Shapes, ", ")); end
-    local m = Matrix();
-    m:SetTranslation(ply:GetEyeTrace().HitPos - Vector(0, 0, mins.z));
-    local id, err = WLWater.SpawnHullGroup(ply, moveHulls(hulls or {points}, m), {
-        material = WLWater.DefaultMaterial("water")
-    });
-
-    print(id and "[waterleveler] hull volume #" .. id or "[waterleveler] hull failed: " .. tostring(err));
-end);
-
-concommand.Add("waterleveler_explode", function(caller)
-    if not allowed(caller) then return; end
-    local ply = resolve(caller);
-    if not IsValid(ply) then return; end
-    local tr = util.TraceLine({
-        start = ply:EyePos(),
-        endpos = ply:EyePos() + ply:GetAimVector() * 32768,
-        filter = ply
-    });
-
-    local pos = tr.HitPos + tr.HitNormal * 8;
-    local e = ents.Create("env_explosion");
-    if not IsValid(e) then return; end
-    e:SetPos(pos);
-    e:SetKeyValue("iMagnitude", "100");
-    e:SetOwner(ply);
-    e:Spawn();
-    e:Fire("Explode", "");
-    e:Fire("Kill", "", 1);
-    print(("[waterleveler] env_explosion at %s, inside a volume: %s"):format(pos, waterleveler.PointInVolume(pos.x, pos.y, pos.z)));
+    local text = "[waterleveler] " .. table.concat(lines, "\n[waterleveler] ");
+    if not IsValid(caller) then return print(text); end
+    net.Start("wl_status");
+    net.WriteString(text);
+    net.Send(caller);
 end);
 
 -- "Clean up everything" (game.CleanUpMap) removes the fluid entities; the volumes

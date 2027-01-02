@@ -38,3 +38,4 @@ License: AGPL-3.0-or-later, (C) 2026 Margen67.
 
 - The branch is `master`; push directly.
 - After a change, push and watch CI.
+- Screenshots: WebP preferred, PNG fallback; max lossless compression.

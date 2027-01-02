@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Margen67
 
 use super::bubble::fake_engine_trace;
+use super::hull::hull_volume;
 use super::*;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -317,6 +318,53 @@ pub(crate) fn prune_calls_are_found_in_client_dll() {
     unsafe { prune_calls_are_found(map_image_exec(&d, &parse_pe(&d)), PRUNE_SIG) };
 }
 
+/// A bullet's splash is found in both modules, with the same function that sends a crowbar's.
+pub(crate) unsafe fn splash_is_found(base: *const u8, sig: &str) {
+    unsafe {
+        let (call, function) = find_splash(base, sig).expect("the splash");
+        assert_eq!(*call, 0xE8);
+        assert!([0x48, 0x55].contains(&*function), "{:x}", *function);
+    }
+}
+
+#[test]
+pub(crate) fn splashes_are_found_in_the_dlls() {
+    for d in [client_dll(), server_dll()].into_iter().flatten() {
+        unsafe { splash_is_found(map_image_exec(&d, &parse_pe(&d)), SPLASH_SIG) };
+    }
+}
+
+/// Only the face that points up the most splashes.
+#[test]
+pub(crate) fn sides_do_not_splash() {
+    let mut volumes = VolumeList::new();
+    volumes.extend([water(1, [0.0; 3], [100.0; 3])]);
+    assert!(!volumes.is_side([50.0, 50.0, 100.03]));
+    assert!(volumes.is_side([50.0, 100.03, 50.0]));
+    assert!(volumes.is_side([-0.03, 50.0, 50.0]));
+    assert!(volumes.is_side([50.0, 50.0, -0.03]));
+    // Inside, and not at a volume at all.
+    assert!(!volumes.is_side([50.0, 50.0, 0.03]));
+    assert!(!volumes.is_side([50.0, 50.0, 101.0]));
+    // Turned by 30 degrees.
+    let (sin, cos) = 30f32.to_radians().sin_cos();
+    let turn = |[x, y, z]: [f32; 3]| [cos.mul_add(x, -sin * z), y, sin.mul_add(x, cos * z)];
+    let corners = (0..8)
+        .map(|i| turn([0, 1, 2].map(|axis| if i >> axis & 1 == 0 { -50.0 } else { 50.0 })))
+        .collect::<Vec<_>>();
+    let mut volumes = VolumeList::new();
+    volumes.extend([hull_volume(1, &corners)]);
+    assert!(!volumes.is_side(turn([0.0, 0.0, 50.03])));
+    for p in [
+        [50.03, 0.0, 0.0],
+        [-50.03, 0.0, 0.0],
+        [0.0, 50.03, 0.0],
+        [0.0, 0.0, -50.03],
+    ] {
+        assert!(volumes.is_side(turn(p)), "{p:?}");
+    }
+}
+
 /// A view's water is the volume the eye is in, else the closest one with a level surface, and only
 /// volumes with materials count.
 #[test]
@@ -336,7 +384,7 @@ pub(crate) fn a_view_gets_the_right_water() {
         pool(4, 700.0, 60.0, true),
     ]);
     let seen_in = |volumes: &VolumeList, eye| {
-        water_for(volumes, eye).map(|(v, height, _, inside)| (v.id, height, inside))
+        water_for(volumes, eye, false).map(|w| (w.volume.id, w.height, w.inside))
     };
     let seen = |eye| seen_in(&volumes, eye);
     assert_eq!(seen([50.0, 50.0, 20.0]), Some((1, 50.0, true)));
@@ -346,7 +394,11 @@ pub(crate) fn a_view_gets_the_right_water() {
     assert_eq!(seen([190.0, 50.0, 70.0]), Some((2, 80.0, false)));
     assert_eq!(seen([110.0, 50.0, 10.0]), Some((1, 50.0, false)));
     assert_eq!(seen([450.0, 50.0, 20.0]), None);
-    assert_eq!(seen([650.0, 50.0, 20.0]), None);
+    // From inside, the higher of two pieces.
+    assert_eq!(seen([650.0, 50.0, 20.0]), Some((4, 60.0, true)));
+    assert_ne!(seen([650.0, 50.0, 90.0]).map(|v| v.0), Some(4));
+    let any = water_for(&volumes, [650.0, 50.0, 90.0], true).expect("a volume");
+    assert_eq!((any.volume.id, any.height, any.level), (4, 50.0, false));
     // Pieces are compared with the one that is closest, on both sides of it in the list.
     volumes.extend(
         [50.08f32, 50.0, 49.92].map(|top| pool(5, (top - 50.0).mul_add(1300.0, 2500.0), top, true)),

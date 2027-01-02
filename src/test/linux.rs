@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 Margen67
 
-use super::signatures::{fleck_patches_round_trip, prune_calls_are_found};
+use super::signatures::{fleck_patches_round_trip, prune_calls_are_found, splash_is_found};
 use super::*;
 
 /// A real 64-bit Linux build the tests can run against. The files come from the environment (a
@@ -188,5 +188,14 @@ pub(crate) fn linux_prune_calls_are_found() {
             continue;
         };
         unsafe { prune_calls_are_found(map_elf(&d), linux_sigs::PRUNE_SIG) };
+    }
+}
+
+#[test]
+pub(crate) fn linux_splashes_are_found() {
+    for build in &BUILDS {
+        for d in [build.client(), build.server()].into_iter().flatten() {
+            unsafe { splash_is_found(map_elf(&d), linux_sigs::SPLASH_SIG) };
+        }
     }
 }

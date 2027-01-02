@@ -73,7 +73,7 @@ end
 
 table.Merge(TOOL.ClientConVar, lookDefaults);
 local defaults = TOOL.ClientConVar; -- the menu's reset button needs them after TOOL is gone
-local debugOptions = {"debug_fill", "debug_outline"};
+local debugOptions = {"debug_fill", "debug_outline", "debug_dx12_props"};
 local minSize, maxSize = 1, 32768;
 local fluidLimits = WLWater.FluidLimits;
 -- The convar of a fluid option (`currentx` is fluid_current_x), without the tool's prefix.
@@ -618,6 +618,8 @@ if CLIENT then
         panel:AddItem(materialRow);
         local fog = panel:CheckBox("Water fog", "waterleveler_water_fog");
         fog:SetTooltip("Fog in the volume you are in or looking into, like in a map's water");
+        local contain = panel:CheckBox("Keep fog inside the water", "waterleveler_contain_fog");
+        contain:SetTooltip("Underwater, what is outside has no fog of its own. Draws the scene a second time while you are in a volume.");
         panel:CheckBox("Underwater screen warp", "waterleveler_underwater_warp");
         local flecksRow, flecks = comboRow("Fleck particles");
         flecks:SetTooltip("The specks that float around you underwater. Enhanced: none outside the water.");
@@ -711,12 +713,13 @@ if CLIENT then
         debugForm:SetLabel("Debug");
         local function debugActive()
             for _, name in ipairs(debugOptions) do
-                if GetConVar("waterleveler_" .. name):GetBool() then return true; end
+                local var = GetConVar("waterleveler_" .. name);
+                if var:GetString() ~= var:GetDefault() then return true; end
             end
             return false;
         end
 
-        -- The section stays open while any of its options is on, so none is forgotten.
+        -- The section stays open while any of its options is changed, so none is forgotten.
         debugForm:SetExpanded(debugActive());
         local baseToggle = debugForm.Toggle;
         ---@diagnostic disable-next-line: inject-field
@@ -730,6 +733,8 @@ if CLIENT then
         end
 
         debugForm:CheckBox("Draw every volume as a solid color", "waterleveler_debug_fill");
+        local props = debugForm:CheckBox("DX12: keep props behind water visible", "waterleveler_debug_dx12_props");
+        props:SetTooltip("shaderapidx12 hides props behind what writes depth, so the water does not. Only matters with that renderer.");
         local outlineRow, debugOutline = comboRow("Outline");
         local outlineNow = GetConVar("waterleveler_debug_outline"):GetInt();
         for mode, name in ipairs({"Disabled", "Always visible", "Fade behind geometry", "Hide when blocked"}) do
@@ -750,7 +755,7 @@ if CLIENT then
                 GetConVar("waterleveler_" .. name):Revert();
             end
 
-            for _, name in ipairs({"water_fog", "underwater_warp", "underwater_flecks", unpack(debugOptions)}) do
+            for _, name in ipairs({"water_fog", "contain_fog", "underwater_warp", "underwater_flecks", unpack(debugOptions)}) do
                 GetConVar("waterleveler_" .. name):Revert();
             end
 

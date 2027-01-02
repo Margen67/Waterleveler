@@ -26,15 +26,17 @@ How each statement is known: **[binary]** was read in the dev branch's Windows `
 - **Crossing the surface.** The client asks `DoesBoxIntersectWaterVolume` (slot 34) whether the view's near plane touches the water, and then draws both sides of it. For a volume the answer comes from its box.
 - **On a map with water.** The map's water is drawn with the one reflection, refraction and height of the view: with a volume's, a lake beside it had its reflections in the wrong place. So it always wins, and the closest volume gets a view of its own before the main one (`prepareScene`): the scene once more, one pixel large, with the volume as its water. The two textures the game draws for that are in full size; they are copied, and the volume's surface uses the copies. It looks the same as when the volume is the view's water **[game]**, and costs about 1 ms of processor time, only while the volume is in the view cone (not when it is behind a wall).
 - **Order.** The surface of the view's water is drawn before the map's translucent entities, like a map's. Whatever refracts the screen is drawn after them: before, the sides hid everything translucent in the water (glass, sprites, particles). What is translucent in front of a side is refracted a little too. A volume with another, translucent material is drawn late as well if one of those is farther away, or its sides would cover it.
-- **Depth and `shaderapidx12`.** That renderer does not draw entities that are behind what wrote depth, also if it is see-through: with the eye close to a side, a prop behind it was gone (seen by its draw calls stopping; the default renderer draws it). So with it (`GetDXLevel` 120) what is drawn late writes no depth, and the faces of a volume go from its lowest surface up instead. Volumes that reach into each other then cover each other by distance only. The view's surface still writes depth, like a map's: what is under it is drawn in the refraction view.
+- **Depth and `shaderapidx12`.** That renderer does not draw entities that are behind what wrote depth, also if it is see-through: with the eye close to a side, a prop behind it was gone (seen by its draw calls stopping; the default renderer draws it). So with it (`GetDXLevel` 120, unless `waterleveler_debug_dx12_props` is 0) what is drawn late writes no depth, and the faces of a volume go from its lowest surface up instead. Volumes that reach into each other then cover each other by distance only. The view's surface still writes depth, like a map's: what is under it is drawn in the refraction view.
 - **Sides and bottom.** They have copies of the same material without reflection. They, and every face of a volume that is not the view's water, refract the screen (`_rt_PowerOfTwoFB`), at most a tenth of the usual amount: with more, what is far away was scattered beyond recognition. The surfaces of such volumes reflect what the view's surface reflects, as a map's second pool does. What the game refracts for the surface ends at its height: with that, sides seen from below it were one flat color at the top, and changed as the eye passed the surface. Their fog is as much as the surface has over a slanted way down through a volume of that size.
 - **The shader's fog.** With `$abovewater 1` the alpha of the refracted texture is how deep the water is, and the shader scales everything by it. Only the view's water with fog has that. With `$abovewater 0` the face is fogged by its distance from the eye, so copies for other uses have their fog out of reach, or the same little of it everywhere.
 - **Cubemaps.** A material with `$envmap` and no reflection texture gets the cheap look of far water, which is black on a mesh. Those copies lose `$envmap`.
 - **The preview.** A volume of its own list (`AddVolume` with `preview`) that follows the aim point: `water_for` counts it, no other query does, and it is not one of the 256.
 - **When there is fog.** From inside, when the player is submerged (`SetMainView` names the view that is not: the game itself goes by the camera). While a view from outside touches the surface, the game draws the world below it once more, without the surface in front: on a map that is all in the water, here it is also the ground beside the volume, so that pass has no fog.
+- **Fog ends at the sides.** The game fogs by distance only. So while the player is submerged in a volume, the scene is first drawn without that volume (and so without fog) into a texture, and the sides, seen from inside, refract that texture instead of the screen: they add the fog up to themselves. `waterleveler_contain_fog 0` turns it off. It costs one more drawing of the scene, at 1920x1080: 0.49 to 0.64 ms per frame on `gm_flatgrass`, 0.82 to 1.51 ms on `gm_construct` with `shaderapidx12`.
+- **Surfaces that are not level.** The surface of a volume is the face that points up the most. If that is not level, the scene is drawn apart for it as for a volume beside the map's water, with a level surface through its middle, and the face gets that reflection. It refracts the screen like the sides, as what the game refracts ends at one height. From inside, such a volume counts as water up to its top. The reflection fits less the more the surface is turned.
 - **No fog.** `SetFogVolumeState` with the index -1 turns it off. The surface then has the `$abovewater 0` copies: without the depth it came out as if the water were bottomless.
 
-**[game]** Compared with the lake of `gm_construct`, with the same material: the same from above, from below and while crossing the surface, where both show a strip without fog below the waterline. On `gm_flatgrass`, which has no water: two and eight volumes, a tilted one, previews (box, ring, turned, and from inside), removing a volume while inside it, and a change of map. About 1 ms per frame at 1280x720 on both maps, with and without volumes. Not run: the x86-64 branch and Linux. The signature matches there, and slot 34 is the same function on Windows x86-64 and Linux dev, but on Linux x86-64 the vtable entries were not checked; what is not found is reported, and every volume is then drawn like the ones that are not the view's water.
+**[game]** Compared with the lake of `gm_construct`, with the same material: the same from above, from below and while crossing the surface, where both show a strip without fog below the waterline. On `gm_flatgrass`, which has no water: two and eight volumes, a tilted one, previews (box, ring, turned, and from inside), removing a volume while inside it, and a change of map. About 1 ms per frame at 1280x720 on both maps, with and without volumes. It works on the x86-64 branch on Windows, in singleplayer. Not run: Linux. The signature matches there, and slot 34 is the same function on Windows x86-64 and Linux dev, but on Linux x86-64 the vtable entries were not checked; what is not found is reported, and every volume is then drawn like the ones that are not the view's water.
 
 ## What was known to be needed
 
@@ -51,14 +53,14 @@ Cannot, or not in a sensible way:
 
 Hard limits of the native path:
 - **One water per view.** There is one reflection, one refraction and one height. Of two pools at different heights only one can be right; the other has to use the cheap look (a cubemap).
-- **Horizontal only.** The surface is a height. The sides of a box, a slope and a volume turned with its parent have no native reflection or refraction. Those faces need a cubemap or refraction only.
-- **Fog is not contained.** Under water, the whole view is fogged by distance, also what is seen through a side in the air. From above, fog starts at the height, not at the volume's sides.
+- **Horizontal only.** The surface is a height. The sides of a box, a slope and a volume turned with its parent have no native reflection or refraction. Sides have refraction only, a slope borrows a level surface's reflection.
+- **Fog is not contained.** Under water, the whole view is fogged by distance, also what is seen through a side in the air; the second drawing above replaces that. From above, fog starts at the height, not at the volume's sides.
 
 | Case | With the native path |
 |---|---|
 | Box or hull with a flat top, one in view | Reflection, refraction, fog by depth, native warp inside |
-| Looking out through a side | Too much fog, and the outside is drawn as if it were under water |
-| Sloped or turned surface | Refraction only, and no fog by depth |
+| Looking out through a side | Fog up to the side, from a second drawing of the scene |
+| Sloped or turned surface | Refraction, the reflection of a level surface, and no fog by depth |
 | Groups, hollow shapes | The mesh already leaves out faces between hulls. Being inside is the exact union, so a hollow is dry |
 | Overlapping volumes | The one the eye is in wins; else the nearest surface. Changing over is visible as a jump |
 | Moving volumes | Only the height changes, each frame. The entry must be written before the view is drawn |
@@ -78,7 +80,7 @@ Its way of measuring the water along each pixel is worth keeping in mind for con
 
 | | Native look | Containment | Needs | Main risk |
 |---|---|---|---|---|
-| 1. Native view (implemented) | Yes, one flat surface at a time | No | 6 vtable entries, 2 redirected calls, 2 lists, client only | The lists are used in more places than were read |
+| 1. Native view (implemented) | Yes, one flat surface at a time | From inside | 6 vtable entries, 2 redirected calls, 2 lists, client only | The lists are used in more places than were read |
 | 2. As 1, with per-pixel fog on top | Yes | Yes | 1, plus a shader that runs on every renderer | Two fogs have to agree |
 | 3. Own shaders only (the experiment) | No | Yes | DX12 and shader files | Few players can use it |
 | 4. World surfaces at run time | Yes | No | Vertex buffers, sort groups, lightmaps, leaves | Crashes, and breaks with updates |
@@ -89,4 +91,4 @@ Risks of 1:
 - Other users of the table (the fog state of each view, visibility, shadows) must accept an entry that no leaf refers to.
 - On a listen server, or with several addons drawing extra views (mirrors, cameras), the question is asked for each view, so the answer must depend only on the eye.
 
-Next would be 2, for the sides: from inside a pool in the open, the ground outside is in the fog too.
+What 2 would add: fog that ends at the sides without the second drawing, and from above too.

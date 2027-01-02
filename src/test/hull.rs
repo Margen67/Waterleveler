@@ -40,7 +40,7 @@ fn corners(lo: [f32; 3], hi: [f32; 3]) -> Vec<[f32; 3]> {
         .collect()
 }
 
-fn hull_volume(id: u32, points: &[[f32; 3]]) -> Volume {
+pub(super) fn hull_volume(id: u32, points: &[[f32; 3]]) -> Volume {
     let (hull, min, max) = Hull::from_points(points).unwrap();
     Volume {
         hull: Some(Arc::new(hull)),
