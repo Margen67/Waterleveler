@@ -318,33 +318,36 @@ pub(crate) fn prune_calls_are_found_in_client_dll() {
     unsafe { prune_calls_are_found(map_image_exec(&d, &parse_pe(&d)), PRUNE_SIG) };
 }
 
-/// A bullet's splash is found in both modules, with the same function that sends a crowbar's.
-pub(crate) unsafe fn splash_is_found(base: *const u8, sig: &str) {
+/// The call for the ring of a splash goes to the start of a function.
+pub(crate) unsafe fn ripple_is_found(client: *const u8, sig: &str) {
     unsafe {
-        let (call, function) = find_splash(base, sig).expect("the splash");
+        let (call, function) = find_ripple(client, sig).expect("the ring");
         assert_eq!(*call, 0xE8);
-        assert!([0x48, 0x55].contains(&*function), "{:x}", *function);
+        assert_eq!(function_start(client, function), Ok(function.cast_mut()));
     }
 }
 
 #[test]
-pub(crate) fn splashes_are_found_in_the_dlls() {
-    for d in [client_dll(), server_dll()].into_iter().flatten() {
-        unsafe { splash_is_found(map_image_exec(&d, &parse_pe(&d)), SPLASH_SIG) };
-    }
+pub(crate) fn the_ring_of_a_splash_is_found_in_client_dll() {
+    let Some(d) = client_dll() else {
+        eprintln!("CLIENT_DLL_X64 not set; skipping");
+        return;
+    };
+    unsafe { ripple_is_found(map_image_exec(&d, &parse_pe(&d)), RIPPLE_SIG) };
 }
 
-/// Only the face that points up the most splashes.
+/// Only the face that points up the most has the ring.
 #[test]
-pub(crate) fn sides_do_not_splash() {
+pub(crate) fn sides_are_told_from_the_surface() {
     let mut volumes = VolumeList::new();
     volumes.extend([water(1, [0.0; 3], [100.0; 3])]);
     assert!(!volumes.is_side([50.0, 50.0, 100.03]));
     assert!(volumes.is_side([50.0, 100.03, 50.0]));
     assert!(volumes.is_side([-0.03, 50.0, 50.0]));
     assert!(volumes.is_side([50.0, 50.0, -0.03]));
-    // Inside, and not at a volume at all.
-    assert!(!volumes.is_side([50.0, 50.0, 0.03]));
+    // Rounded to the inside, well inside, and not at a volume at all.
+    assert!(volumes.is_side([0.03, 50.0, 50.0]));
+    assert!(!volumes.is_side([50.0, 50.0, 0.2]));
     assert!(!volumes.is_side([50.0, 50.0, 101.0]));
     // Turned by 30 degrees.
     let (sin, cos) = 30f32.to_radians().sin_cos();

@@ -98,24 +98,13 @@ pub(crate) unsafe fn install_extras() -> Result<Report, &'static str> {
             "FluidStartTouch",
             "moving a parented volume into the ground may crash",
         );
-        let splash = find_splash(base, SPLASH_SIG).and_then(|(_, function)| {
-            install_detour(function, dispatch_effect as *const (), &DISPATCH_EFFECT)
-        });
-        let splash = keep(
-            &SPLASH,
-            splash,
-            "DispatchEffect",
-            "sides of volumes splash like their surface",
-        );
-        Ok(bubble.join(&end_touch).join(&start_touch).join(&splash))
+        Ok(bubble.join(&end_touch).join(&start_touch))
     }
 }
 
 pub(crate) static BUBBLE: Mutex<Option<detour::RawDetour>> = Mutex::new(None);
 pub(crate) static FLUID_START_TOUCH: Mutex<Option<detour::RawDetour>> = Mutex::new(None);
 pub(crate) static FLUID_END_TOUCH: Mutex<Option<detour::RawDetour>> = Mutex::new(None);
-
-pub(crate) static SPLASH: Mutex<Option<detour::RawDetour>> = Mutex::new(None);
 
 static NEGATIVE_DENSITY: Mutex<Option<CodePatch>> = Mutex::new(None);
 
@@ -236,5 +225,4 @@ pub(crate) fn uninstall_extras() {
     drop(FLUID_END_TOUCH.lock_unpoisoned().take());
     forget_dead_fluids();
     drop(BUBBLE.lock_unpoisoned().take());
-    drop(SPLASH.lock_unpoisoned().take());
 }

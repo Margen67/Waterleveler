@@ -1503,6 +1503,50 @@ local function drawSurface(built, water, isView)
     drawPart(built, outSurface, surface);
 end
 
+-- With the eye close to a side, a part of the view starts beyond it: the side is before what the view can
+-- show, so nothing would take the fog away there. Along a pixel that starts inside there is one more face to
+-- leave by than to enter by, so where there are as many of both goes the picture of what is outside.
+local counter = CreateMaterial("wl_counter", "UnlitGeneric", {
+    ["$basetexture"] = "color/white"
+});
+
+local beyond = CreateMaterial("wl_beyond", "UnlitGeneric", {
+    ["$basetexture"] = "color/white",
+    ["$ignorez"] = 1,
+    ["$nofog"] = 1
+});
+
+local function drawBeyondSides(built)
+    -- The game clips at the height of the surface, screen quads too.
+    local clipping = render.EnableClipping(false);
+    render.SetStencilWriteMask(255);
+    render.SetStencilTestMask(255);
+    render.SetStencilReferenceValue(0);
+    render.SetStencilCompareFunction(STENCIL_ALWAYS);
+    render.SetStencilFailOperation(STENCIL_KEEP);
+    render.ClearStencil();
+    render.SetStencilEnable(true);
+    render.OverrideColorWriteEnable(true, false);
+    render.OverrideDepthEnable(true, false);
+    for part = outSides, inSurface do
+        local operation = part < inSides and STENCIL_DECR or STENCIL_INCR;
+        render.SetStencilPassOperation(operation);
+        render.SetStencilZFailOperation(operation);
+        drawPart(built, part, counter);
+    end
+
+    render.OverrideDepthEnable(false, false);
+    render.OverrideColorWriteEnable(false, false);
+    render.SetStencilPassOperation(STENCIL_KEEP);
+    render.SetStencilZFailOperation(STENCIL_KEEP);
+    render.SetStencilCompareFunction(STENCIL_EQUAL);
+    beyond:SetTexture("$basetexture", outside);
+    render.SetMaterial(beyond);
+    render.DrawScreenQuad();
+    render.SetStencilEnable(false);
+    render.EnableClipping(clipping);
+end
+
 -- The faces that refract the screen: drawn after what is translucent, which they would hide.
 local function drawSides(built, water, isView, isApart, isTilted)
     render.UpdateRefractTexture();
@@ -1518,7 +1562,9 @@ local function drawSides(built, water, isView, isApart, isTilted)
         end
 
         if viewLevel == false then drawPart(built, inSurface, material); end
-        return drawPart(built, inSides, material);
+        drawPart(built, inSides, material);
+        if material == water.outside then drawBeyondSides(built); end
+        return;
     end
 
     -- The fog gives the surface its color: as much as over a slanted way down through the volume. As from

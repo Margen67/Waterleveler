@@ -26,7 +26,6 @@ mod movement;
 #[cfg(all(feature = "server", feature = "client"))]
 mod realm;
 mod scan;
-mod splash;
 mod state;
 mod water;
 #[cfg(windows)]
@@ -48,7 +47,6 @@ pub(crate) use movement::*;
 #[cfg(all(feature = "server", feature = "client"))]
 pub(crate) use realm::*;
 pub(crate) use scan::*;
-pub(crate) use splash::*;
 pub(crate) use state::*;
 pub(crate) use water::*;
 #[cfg(windows)]

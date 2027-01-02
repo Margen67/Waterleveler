@@ -40,9 +40,9 @@ GOT, their bubble check is a function of its own instead of two copies, the flec
 the other way round, and the fields of `CBaseEntity` are in other places (all offsets are read from
 the code).
 
-What is changed in the game: detours on `UTIL_BubbleTrail`, `FluidStartTouch`, `FluidEndTouch` and `DispatchEffect`, on `SetWaterLevel`
+What is changed in the game: detours on `UTIL_BubbleTrail`, `FluidStartTouch` and `FluidEndTouch`, on `SetWaterLevel`
 with the first override and on `FireBullets` with `SetMPEffects(true)`; the vtable entry of
-`WaterMove` (server and client); and, in the client, one jump (flecks off) or one call (enhanced), and the call that sends the splash of a bullet.
+`WaterMove` (server and client); and, in the client, one jump (flecks off) or one call (enhanced), and the call that draws the ring of a splash.
 
 ## Water volumes
 
@@ -91,11 +91,11 @@ Limits (read these):
   translucent mesh instead.
 - **Player prediction.** The client predicts with its own collision data. Without the client
   module a player on a dedicated server sees prediction corrections (stutter).
-- **Sides.** Only the surface splashes: the face that points up the most, also when it is turned. The game does
-  not look, as a map's water has no sides: a crowbar splashed on every face, and a bullet on every one less than
-  about 72 degrees from level (measured from 0 to 135). Every splash of a hit goes through `DispatchEffect(name,
-  data)`, found by the call in `HandleShotImpactingWater`. What starts just outside another face is dropped
-  (`VolumeList::is_side`); a player's own splash starts at the feet, inside, and is kept.
+- **Sides.** A hit splashes on any side, but without the flat ring on the water, which stuck out of it: only the
+  surface has that, the face that points up the most, also when it is turned. The game does not look, as a map's
+  water has no sides: a crowbar splashes on every face, and a bullet on every one less than about 72 degrees from
+  level (measured from 0 to 135). The ring is `FX_WaterRipple`, which `FX_GunshotSplash` calls for both; that one
+  call is redirected in the client (`client/splash.rs`).
 - **Buoyancy.** Props float only if a vphysics fluid controller exists; contents alone do
   nothing. A map's water brush is a static physics object with the `water` material plus
   `physenv->CreateFluidController(obj, &fluidparams_t)` (vtable slot 11; read from
@@ -467,7 +467,7 @@ dropdown; choosing one sets the density slider to that liquid's, and nothing els
 - Shapes are what Hammer's Vertex tool makes: convex, at most 128 faces. A concave shape is a group of hulls under one id.
 - A volume's outer visual layer equals its collision box exactly. Only the inner `_beneath` layer is inset. Placement never offsets the position: the volume is made shorter on the contact face instead.
 - `WLWater.Spawn` parameters are optional with real defaults. No material means no mesh.
-- The goal is to replicate Source water as closely as possible. Sides, which a map's water does not have, do not splash.
+- The goal is to replicate Source water as closely as possible. Sides, which a map's water does not have, splash without the ring.
 
 ## Status
 

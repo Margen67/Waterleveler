@@ -4,6 +4,7 @@
 mod fleck;
 #[cfg(not(any(windows, test)))]
 mod linux;
+mod splash;
 mod view;
 #[cfg(any(windows, test))]
 mod windows;
@@ -11,6 +12,7 @@ mod windows;
 pub(crate) use fleck::*;
 #[cfg(not(any(windows, test)))]
 pub(crate) use linux::*;
+pub(crate) use splash::*;
 pub(crate) use view::*;
 #[cfg(any(windows, test))]
 pub(crate) use windows::*;
@@ -18,7 +20,6 @@ pub(crate) use windows::*;
 use crate::shared::engine_brushes;
 use crate::*;
 use gmod::lua::State;
-use std::sync::atomic::Ordering;
 
 /// `waterlevelercore.SetBrushes(bool)`: whether this client's volumes are added to the
 /// engine. Not for a listen server's host, whose collision data the server's module fills.
@@ -28,40 +29,6 @@ unsafe fn l_set_brushes(l: State) -> i32 {
     unsafe {
         engine_brushes::enable(l.get_boolean(1));
         0
-    }
-}
-
-/// The client's call for the splash of a bullet, which it predicts, and the code that takes it to
-/// `dispatch_effect`.
-static SPLASH: Mutex<Option<(CodePatch, NearCode)>> = Mutex::new(None);
-
-unsafe fn install_splash(client: *const u8) -> Result<(), &'static str> {
-    unsafe {
-        let (call, function) = find_splash(client, SPLASH_SIG)?;
-        DISPATCH_EFFECT.store(function as usize, Ordering::Relaxed);
-        let jump = near_jump(call, dispatch_effect as *const ())?;
-        let patch = jump.redirect(call)?;
-        patch.write(true)?;
-        *SPLASH.lock_unpoisoned() = Some((patch, jump));
-        Ok(())
-    }
-}
-
-/// `waterlevelercore.IsSide(x, y, z)`: whether something that hit a volume there hit a side, which has no
-/// splashes.
-#[gmod::lua_function]
-unsafe fn l_is_side(l: State) -> i32 {
-    unsafe {
-        let p = [1, 2, 3].map(|i| l.to_number(i) as f32);
-        l.push_boolean(VOLUMES.lock_unpoisoned().is_side(p));
-        1
-    }
-}
-
-unsafe fn remove_splash() {
-    let splash = SPLASH.lock_unpoisoned().take();
-    if let Some((patch, _)) = splash {
-        let _ = unsafe { patch.write(false) };
     }
 }
 
@@ -115,7 +82,7 @@ pub(crate) unsafe fn open_client(l: State) -> i32 {
                 warn("volumes cannot be drawn as the game's own water", why);
             }
             if let Err(why) = install_splash(os::module_base(os::CLIENT)) {
-                warn("sides of volumes splash like their surface", why);
+                warn("splashes on the sides of volumes have a ring", why);
             }
             set_library(
                 l,
@@ -127,7 +94,6 @@ pub(crate) unsafe fn open_client(l: State) -> i32 {
                     (c"SetMainView", l_set_main_view),
                     (c"SetApart", l_set_apart),
                     (c"ViewWater", l_view_water),
-                    (c"IsSide", l_is_side),
                 ],
             );
             l.set_top(base);
