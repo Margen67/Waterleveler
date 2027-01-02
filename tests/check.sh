@@ -137,16 +137,20 @@ if [ "${#}" -eq 0 ]; then
 fi
 failed=0
 for part in "${@}"; do
-    case "${part}" in
-        rust | game | lua) ;;
-        *)
-            echo "unknown: ${part} (rust, game or lua)" >&2
-            exit 2
-            ;;
-    esac
     echo "== ${part}"
     # In a process of its own: after `||` a function would go on after an error.
-    (set -e; "${part}") &
+    (
+        set -e
+        case "${part}" in
+            rust) rust ;;
+            game) game ;;
+            lua) lua ;;
+            *)
+                echo "there are rust, game and lua" >&2
+                exit 2
+                ;;
+        esac
+    ) &
     if wait "${!}"; then
         echo "${part}: passed"
     else
