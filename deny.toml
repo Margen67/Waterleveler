@@ -24,9 +24,9 @@ allow = [
 ]
 
 [bans]
-# Duplicates only warn: `gmod`'s macro crate (syn 1) and `zerocopy`'s derive (syn 2) cannot be
-# unified yet (build-time only). Keep this warning so it shows when that can change.
-multiple-versions = "warn"
+# An update that would bring a second version of a crate waits. `cargo update` alone adds windows-sys 0.101 for
+# `region`: `detour` needs 0.61.
+multiple-versions = "deny"
 wildcards = "deny"
 [sources]
 unknown-registry = "deny"

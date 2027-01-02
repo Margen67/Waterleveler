@@ -87,11 +87,7 @@ jobs:
           tool: cargo-deny
 
       - name: Check advisories, licenses, bans and sources
-        run: cargo deny check --deny warnings --allow duplicate
-
-      # Duplicate crates only warn (they are printed here, and do not fail the build).
-      - name: List duplicate crates
-        run: cargo deny check bans
+        run: cargo deny check --deny warnings
 
   outdated:
     name: cargo-outdated
@@ -113,7 +109,7 @@ jobs:
         run: cargo install --locked cargo-outdated
 
       - name: Check for outdated crates
-        # windows-sys stays on 0.61 until detour and region move to 0.101 (a newer one would duplicate it).
+        # windows-sys stays on 0.61 until detour moves to 0.101 (a newer one would duplicate it).
         run: cargo outdated --root-deps-only --exit-code 1 --ignore windows-sys
 
   machete:
