@@ -98,13 +98,28 @@ pub(crate) unsafe fn install_extras() -> Result<Report, &'static str> {
             "FluidStartTouch",
             "moving a parented volume into the ground may crash",
         );
-        Ok(bubble.join(&end_touch).join(&start_touch))
+        // Props that collide with nothing but the world must float.
+        let collide = find_should_collide(base).and_then(|t| {
+            install_detour(
+                t,
+                hook_should_collide as *const (),
+                &SHOULD_COLLIDE_TRAMPOLINE,
+            )
+        });
+        let collide = keep(
+            &SHOULD_COLLIDE,
+            collide,
+            "ShouldCollide",
+            "props with no collisions sink",
+        );
+        Ok(bubble.join(&end_touch).join(&start_touch).join(&collide))
     }
 }
 
 pub(crate) static BUBBLE: Mutex<Option<detour::RawDetour>> = Mutex::new(None);
 pub(crate) static FLUID_START_TOUCH: Mutex<Option<detour::RawDetour>> = Mutex::new(None);
 pub(crate) static FLUID_END_TOUCH: Mutex<Option<detour::RawDetour>> = Mutex::new(None);
+pub(crate) static SHOULD_COLLIDE: Mutex<Option<detour::RawDetour>> = Mutex::new(None);
 
 static NEGATIVE_DENSITY: Mutex<Option<CodePatch>> = Mutex::new(None);
 
@@ -221,6 +236,8 @@ pub(crate) fn uninstall_extras() {
     if let Some(patch) = patch {
         let _ = unsafe { patch.write(false) };
     }
+    drop(SHOULD_COLLIDE.lock_unpoisoned().take());
+    WORLD.store(0, Ordering::Relaxed);
     drop(FLUID_START_TOUCH.lock_unpoisoned().take());
     drop(FLUID_END_TOUCH.lock_unpoisoned().take());
     forget_dead_fluids();

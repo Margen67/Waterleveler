@@ -42,24 +42,28 @@ local depths = {
     ring = boxes({{-1, -1, -1, 1, -third, 1}, {-1, third, -1, 1, 1, 1}, {-1, -1, -1, -third, 1, 1}, {third, -1, -1, 1, 1, 1}})
 };
 
+local size = Vector(200, 160, 120);
+-- A volume of this shape. Returns what WLWater's functions do.
+local function turned(shape, ang)
+    local points, _, _, _, _, hulls = WLWater.ShapeHull(shape, size, ang.p, ang.y, ang.r);
+    local placed = {};
+    for h, hull in ipairs(hulls or {points or {}}) do
+        placed[h] = {};
+        for i, p in ipairs(hull) do
+            placed[h][i] = p + live.Air;
+        end
+    end
+    return WLWater.SpawnHullGroup(nil, placed);
+end
+
 live.Server("water.shapes", "gm_flatgrass", {"WLWater.Shapes", "WLWater.ShapeHull", "WLWater.SpawnHull", "WLWater.SpawnHullGroup", "waterleveler.CreateHull", "waterleveler.CreateHullGroup"}, function()
-    local size = Vector(200, 160, 120);
     for _, shape in ipairs(WLWater.Shapes) do
         local depth = depths[shape];
         live.Equal(shape .. " is known to this test", depth ~= nil, true);
         for turn = 1, depth and 3 or 0 do
             local ang = turn == 1 and Angle() or Angle(live.Random(-180, 180), live.Random(-180, 180), live.Random(-180, 180));
-            local points, _, _, _, _, hulls = WLWater.ShapeHull(shape, size, ang.p, ang.y, ang.r);
-            local placed = {};
-            for h, hull in ipairs(hulls or {points or {}}) do
-                placed[h] = {};
-                for i, p in ipairs(hull) do
-                    placed[h][i] = p + live.Air;
-                end
-            end
-
             local name = ("%s turned by %.3f %.3f %.3f"):format(shape, ang.p, ang.y, ang.r);
-            local _, err, entity = WLWater.SpawnHullGroup(nil, placed);
+            local _, err, entity = turned(shape, ang);
             live.Equal(name .. ": made", err, nil);
             local inside, outside, wrong = 0, 0, 0;
             for _ = 1, 500 do
@@ -85,6 +89,24 @@ live.Server("water.shapes", "gm_flatgrass", {"WLWater.Shapes", "WLWater.ShapeHul
             live.Equal(name .. ": wrong points", wrong, 0);
             if entity then entity:Remove(); end
             live.Wait(2);
+        end
+    end
+end);
+
+-- Turned by nearly right angles, a side of a shape faces up a little: water over it is too thin for a physics object.
+live.Server("water.slivers", "gm_flatgrass", {"waterleveler.HullPieces"}, function()
+    local function nearlyRight()
+        return math.floor(live.Random(-2, 2.99)) * 90 + live.Random(-1, 1) * live.Random(0, 1);
+    end
+
+    for _, shape in ipairs(WLWater.Shapes) do
+        for turn = 1, 16 do
+            -- The first is one that was refused.
+            local ang = turn == 1 and Angle(-156.216, 174.439, 179.774) or Angle(nearlyRight(), nearlyRight(), nearlyRight());
+            local _, err, entity = turned(shape, ang);
+            live.Equal(("%s turned by %.3f %.3f %.3f: made"):format(shape, ang.p, ang.y, ang.r), err, nil);
+            if entity then entity:Remove(); end
+            live.Wait();
         end
     end
 end);
@@ -165,11 +187,12 @@ end);
 
 -- How deep the middle of a crate floats below the surface: the median of several that were dropped differently,
 -- since where one comes to rest depends on how it fell. They are made together, and go through each other.
-local function floatDepth(surface, drops)
+local function floatDepth(surface, drops, group)
     local props, sums = {}, {};
     for i = 1, drops do
         local offset = Vector(live.Random(-10, 10), live.Random(-10, 10), live.Random(10, 30));
         props[i] = live.Prop(surface + offset, Angle(live.Random(-30, 30), live.Random(-180, 180), live.Random(-30, 30)));
+        props[i]:SetCollisionGroup(group or COLLISION_GROUP_NONE);
         sums[i] = 0;
     end
 
@@ -199,6 +222,36 @@ live.Server("water.buoyancy", "gm_construct", {"waterleveler.AttachFluid"}, func
     });
 
     live.Above("without buoyancy it sinks", floatDepth(surface, 3), native + 100);
+end);
+
+-- Props that collide with nothing but the world, as the No Collide tool makes them.
+live.Server("water.nocollide", "gm_construct", {}, function()
+    local pool, surface, entity = beside();
+    local group = COLLISION_GROUP_WORLD;
+    local native = floatDepth(pool, 9, group);
+    live.Below("the crate floats in the map's water", native, 20);
+    live.Near("as deep as in the map's water", floatDepth(surface, 9, group), native, 1.5);
+    entity:Remove();
+    live.Wait(2);
+    -- One that is held there before the volume is made, and then let go.
+    local prop = live.Prop(surface - Vector(0, 0, 50), Angle(20, 30, 10));
+    prop:SetCollisionGroup(group);
+    prop:GetPhysicsObject():EnableMotion(false);
+    live.Wait(5);
+    _, _, entity = beside();
+    live.Wait(5);
+    prop:GetPhysicsObject():EnableMotion(true);
+    prop:GetPhysicsObject():Wake();
+    live.Wait(800);
+    -- How deep a single one comes to rest depends on how it lies.
+    live.Below("one that was there before the volume floats", surface.z - prop:WorldSpaceCenter().z, 30);
+    entity:Remove();
+    live.Wait(2);
+    beside({
+        fluid = false
+    });
+
+    live.Above("without buoyancy it sinks", floatDepth(surface, 3, group), native + 100);
 end);
 
 live.Server("water.density", "gm_flatgrass", {"option density of a volume's fluid"}, function()

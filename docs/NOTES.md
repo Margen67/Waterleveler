@@ -27,6 +27,7 @@ back. Anything missing or found twice turns off only what needs it, and `HookSta
 | What | How |
 |---|---|
 | `SetWaterLevel`, `FluidStartTouch`, `FluidEndTouch`, bubble checks | One signature each for every build, then decoded |
+| `ShouldCollide` | One on Windows, one per branch on Linux: both entities' collision group compared with `COLLISION_GROUP_WORLD` |
 | `UTIL_BubbleTrail`, `FireBullets` | One per system |
 | Underwater flecks | One on Windows, two on Linux: the check is compiled differently per branch |
 | Collision data | `IEngineTrace::GetPointContents`, followed to `CM_PointContents` and its global |
@@ -40,7 +41,7 @@ GOT, their bubble check is a function of its own instead of two copies, the flec
 the other way round, and the fields of `CBaseEntity` are in other places (all offsets are read from
 the code).
 
-What is changed in the game: detours on `UTIL_BubbleTrail`, `FluidStartTouch` and `FluidEndTouch`, on `SetWaterLevel`
+What is changed in the game: detours on `UTIL_BubbleTrail`, `FluidStartTouch`, `FluidEndTouch` and `CCollisionEvent::ShouldCollide`, on `SetWaterLevel`
 with the first override and on `FireBullets` with `SetMPEffects(true)`; the vtable entry of
 `WaterMove` (server and client); and, in the client, one jump (flecks off) or one call (enhanced), and the call that draws the ring of a splash.
 
@@ -379,7 +380,7 @@ added box.
 
 Verified by the live tests ([tests/live](../tests/live/README.md)) in the Windows game, dev branch: the contents of every
 shape at random angles, traces, slime, the player's water levels and a crate's floating depth against the map's own
-water, density, 256 volumes, removal, map cleanup, invalid arguments, every option's limits, and the underwater warp.
+water (also with `COLLISION_GROUP_WORLD`), shapes turned by nearly right angles, density, 256 volumes, removal, map cleanup, invalid arguments, every option's limits, and the underwater warp.
 
 Verified in a live game (Windows x64 and Linux x64, singleplayer, listen server and dedicated
 server, default, dev and x86-64 branches where each exists, `gm_construct`), with the brush
@@ -460,6 +461,12 @@ ripples and a different swim sound value, players can wade in them, only more sl
 use the water explosion effect (the engine only does that for water). The Water Volume tool has a Liquid
 dropdown; choosing one sets the density slider to that liquid's, and nothing else.
 
+- Props in `COLLISION_GROUP_WORLD` (No Collide, thrusters, hoverballs) collide with the world only. They float in the map's water because its
+  objects are the world's, and sank in volumes, whose objects are a `wl_fluid`'s. `hook_should_collide` asks the game about the world in
+  place of a fluid's entity. Really giving the object to the world (`SetGameData`) also floats them, but the game ends with
+  "VPhysicsDestroyObject tried to destroy a physics object that does not belong to this entity" when the volume is removed.
+- `Hull::pieces` leaves out pieces that are thinner than about a unit and than a tenth of the widest (`SLIVER`): a side that faces up a
+  little, as after a turn by nearly 180 degrees, has one, and vphysics refuses some of them, which refused the whole volume.
 - Groups: `Hull::group_faces` removes the parts of a face that lie inside another hull of the group (sequential cut by that hull's planes, 0.01 slack); flush faces that overlap keep the earlier hull's. The debug outline skips edges between coplanar faces (the pieces' seams). The client treats every face with the surface's normal as a water surface. Unverified in-game.
 - The drawn bottom of a hull starts `WLWater.BottomGap` above its lowest point (`ContactDepth`, and up to 1 unit more so that it does not flicker against the floor), like a box's: `HullFaces(id, cutZ)` / `GroupFaces(hulls, cutZ)` cut each hull there first (`Hull::trimmed`: the points above plus where the edges cross the cut, so the hull gets a real bottom face). Faces of a group are cut by the other hulls' planes exactly (no slack gap between pieces); only faces lying on a plane (within 0.01) count as inside it.
 

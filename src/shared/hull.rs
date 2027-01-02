@@ -22,6 +22,11 @@ const UP_MIN: f32 = 1e-3;
 /// Corners of a piece of a hull this close (in units) are one.
 const PIECE_SLACK: f64 = 0.05;
 
+#[cfg(any(feature = "server", test))]
+/// A piece thinner than about twice this (in units), and than a tenth of the widest one, is left
+/// out: props do not miss the strip of water, and vphysics cannot make a body of some of them.
+const SLIVER: f64 = 0.5;
+
 /// A convex volume as the planes of its faces. Planes face outward: `p` is inside when
 /// `normal . p <= dist` for every plane.
 #[derive(Clone, Debug, PartialEq)]
@@ -521,20 +526,26 @@ impl Hull {
         let corner = |&i: &u8| self.corners[usize::from(i)].map(f64::from);
         let faces = self.shape.faces.iter();
         let faces: Vec<Vec<_>> = faces.map(|f| f.iter().map(corner).collect()).collect();
-        let mut pieces = Vec::new();
-        for i in up {
-            // The column over the face has a vertical wall along each edge, as seen from above.
-            let top = &faces[i];
-            let flat: Vec<_> = top.iter().map(|c| [c[0], c[1], 0.0]).collect();
+        // Half as wide as the face is, seen from above, if it is long.
+        let width = |i: usize| {
+            let flat: Vec<_> = faces[i].iter().map(|c| [c[0], c[1], 0.0]).collect();
             let around: f64 = flat
                 .iter()
                 .zip(flat.iter().cycle().skip(1))
                 .map(|(a, b)| dot(sub(*b, *a), sub(*b, *a)).sqrt())
                 .sum();
+            area(&flat) / around
+        };
+        let widest = up.iter().map(|&i| width(i)).fold(0.0, f64::max);
+        let least = (widest * 0.1).clamp(PIECE_SLACK, SLIVER);
+        let mut pieces = Vec::new();
+        for i in up {
             // A sliver (a nearly vertical face) is not a body: it is skipped.
-            if area(&flat) < PIECE_SLACK * around {
+            if width(i) < least {
                 continue;
             }
+            // The column over the face has a vertical wall along each edge, as seen from above.
+            let top = &faces[i];
             let walls: Vec<([f64; 3], f64)> = top
                 .iter()
                 .zip(top.iter().cycle().skip(1))

@@ -29,6 +29,12 @@ const DENSITY_CHECK_LEN: usize = 128;
 /// `or dword ptr [entity+x], EFL_TOUCHING_FLUID`, without its prefix.
 const SET_TOUCHING_FLUID_SIG: &str = "81 ?? ?? ?? 00 00 00 00 08 00";
 
+/// In `CCollisionEvent::ShouldCollide` on every build: whether either of the two entities is in
+/// `COLLISION_GROUP_WORLD`, which collides with nothing but the world.
+const SHOULD_COLLIDE_SIG: &str = "83 ?? ?? ?? 00 00 14 74 ?? 41 83 ?? ?? ?? 00 00 14 75 \
+    | 83 ?? ?? ?? 00 00 14 0F 84 ?? ?? 00 00 41 83 ?? ?? ?? 00 00 14 0F 84 \
+    | 83 ?? ?? ?? 00 00 14 0F 84 ?? ?? 00 00 48 8B 45 ?? 83 ?? ?? ?? 00 00 14 0F 84";
+
 /// How far `fluid_layout` reads.
 const END_TOUCH_TAIL: usize = 64;
 
@@ -96,6 +102,11 @@ pub(crate) unsafe fn find_fluid_start_touch(
         )?;
         function_start(base, at)
     }
+}
+
+/// `CCollisionEvent::ShouldCollide` in the server module at `base`.
+pub(crate) unsafe fn find_should_collide(base: *const u8) -> Result<*mut u8, &'static str> {
+    unsafe { function_start(base, scan_sig(base, SHOULD_COLLIDE_SIG)?) }
 }
 
 /// Lets a fluid have a negative density. vphysics' solver returns at once `if (density <= 0)`; with

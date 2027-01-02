@@ -405,8 +405,17 @@ fn a_piece_is_the_hull_below_its_face() {
                 }
             }
         }
-        // Only slivers have no piece.
-        let up = hull.planes.iter().filter(|p| p[2] > 0.05).count();
+        // Only slivers have no piece: seen from above, no more than 4 units wide across some edge.
+        let wide = |face: &Vec<[f32; 3]>| {
+            face.iter().zip(face.iter().cycle().skip(1)).all(|(a, b)| {
+                let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+                let across = |c: &[f32; 3]| dx * (c[1] - a[1]) - dy * (c[0] - a[0]);
+                face.iter().map(across).fold(0.0, f32::max) > 4.0 * dx.hypot(dy)
+            })
+        };
+        let faces = hull.faces();
+        let up = hull.planes.iter().zip(&faces);
+        let up = up.filter(|(p, face)| p[2] > 0.05 && wide(face)).count();
         assert!(pieces.len() >= up, "case {case}: {} of {up}", pieces.len());
     }
     assert!(sampled > 5_000, "{sampled}");
@@ -445,6 +454,23 @@ fn a_box_is_the_hull_of_its_corners() {
 
 fn dot3(pl: &[f32; 4], p: [f32; 3]) -> f32 {
     pl[0] * p[0] + pl[1] * p[1] + pl[2] * p[2]
+}
+
+/// A box turned so little that a side faces up a bit: the strip of water over that side is too thin
+/// for a body. A box that is as thin itself keeps its pieces.
+#[test]
+fn a_nearly_vertical_side_is_no_piece() {
+    let tilted = |size: [f32; 3], degrees: f32| {
+        let (sin, cos) = degrees.to_radians().sin_cos();
+        let points: Vec<_> = corners([0.0; 3], size)
+            .iter()
+            .map(|p| [p[0] * cos + p[2] * sin, p[1], p[2] * cos - p[0] * sin])
+            .collect();
+        Hull::from_points(&points).unwrap().0.pieces().len()
+    };
+    assert_eq!(tilted([100.0, 80.0, 120.0], 0.3), 1);
+    assert_eq!(tilted([100.0, 80.0, 120.0], 5.0), 2);
+    assert_eq!(tilted([1.0, 1.0, 1.0], 45.0), 2);
 }
 
 #[test]

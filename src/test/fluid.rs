@@ -219,6 +219,51 @@ pub(crate) fn fluid_object_gets_callback_flag_via_slots_0xb0_0xb8() {
 }
 
 #[test]
+fn a_fluid_collides_as_the_world_does() {
+    static ASKED: Mutex<(usize, usize)> = Mutex::new((0, 0));
+    unsafe extern "win64" fn fake_should_collide(
+        _: *mut c_void,
+        _: *mut c_void,
+        _: *mut c_void,
+        entity0: *mut c_void,
+        entity1: *mut c_void,
+    ) -> c_int {
+        *ASKED.lock_unpoisoned() = (entity0 as usize, entity1 as usize);
+        7
+    }
+    unsafe extern "win64" fn flags_of(object: *mut c_void) -> u16 {
+        unsafe { *object.cast::<usize>().add(1) as u16 }
+    }
+    let _g = TEST_LOCK.lock_unpoisoned();
+    SHOULD_COLLIDE_TRAMPOLINE.store(fake_should_collide as *const () as usize, Ordering::SeqCst);
+    let mut vtable = [0usize; OBJ_GET_CALLBACK_FLAGS_SLOT + 1];
+    vtable[OBJ_GET_CALLBACK_FLAGS_SLOT] = flags_of as *const () as usize;
+    let mut fluid = [
+        vtable.as_ptr() as usize,
+        usize::from(FLUID_OBJECT_CALLBACK_FLAG) | 1,
+    ];
+    let mut prop = [vtable.as_ptr() as usize, 1];
+    let (fluid, prop) = (fluid.as_mut_ptr().cast(), prop.as_mut_ptr().cast());
+    let none = std::ptr::null_mut();
+    for (world, object0, object1, asked) in [
+        (9, fluid, prop, (9, 2)),
+        (9, prop, fluid, (1, 9)),
+        // Two fluids, or a fluid and the ground, go through each other as before.
+        (9, fluid, fluid, (1, 2)),
+        (9, prop, prop, (1, 2)),
+        (9, none, prop, (1, 2)),
+        // The world is not known.
+        (0, fluid, prop, (1, 2)),
+    ] {
+        WORLD.store(world, Ordering::SeqCst);
+        let [entity0, entity1] = [1, 2].map(std::ptr::without_provenance_mut);
+        let answer = unsafe { hook_should_collide(none, object0, object1, entity0, entity1) };
+        assert_eq!((answer, *ASKED.lock_unpoisoned()), (7, asked));
+    }
+    WORLD.store(0, Ordering::SeqCst);
+}
+
+#[test]
 pub(crate) fn fluid_calls_use_vtable_slots_11_and_12() {
     let _g = TEST_LOCK.lock_unpoisoned();
     unsafe {

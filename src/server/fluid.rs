@@ -122,6 +122,14 @@ pub(crate) unsafe fn add_fluid_callback_flag(object: *mut c_void) -> u16 {
     }
 }
 
+/// The entity an `IPhysicsObject` belongs to.
+pub(crate) unsafe fn game_data(object: *mut c_void) -> *mut u8 {
+    unsafe {
+        let get: engine_fn!((*mut c_void) -> *mut u8) = vfn(object, OBJ_GET_GAME_DATA_SLOT);
+        get(object)
+    }
+}
+
 /// What vphysics really works with: `IVP_Template_Buoyancy`, but for its last 40 bytes, the
 /// settings of an interpolation that no code uses (docs/NOTES.md has all of it).
 /// `CreateFluidController` ignores `fluidparams_t`'s torque, viscosity and aerodynamics and fills
@@ -231,6 +239,11 @@ pub(crate) static FLUID_END_TOUCH_TRAMPOLINE: AtomicUsize = AtomicUsize::new(0);
 
 pub(crate) static FLUID_START_TOUCH_TRAMPOLINE: AtomicUsize = AtomicUsize::new(0);
 
+pub(crate) static SHOULD_COLLIDE_TRAMPOLINE: AtomicUsize = AtomicUsize::new(0);
+
+/// The entity of the world, known once there is a fluid.
+pub(crate) static WORLD: AtomicUsize = AtomicUsize::new(0);
+
 bitflags::bitflags! {
     /// `CBaseEntity::m_iEFlags` bits this module touches; the rest are kept as they are.
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -279,6 +292,43 @@ unsafe fn is_static(object: *mut c_void) -> bool {
     }
 }
 
+/// Whether `object` is a fluid, this module's or the map's (or the ground, which has the flag too).
+unsafe fn is_fluid(object: *mut c_void) -> bool {
+    unsafe {
+        !object.is_null() && {
+            let get: GetFlagsFn = vfn(object, OBJ_GET_CALLBACK_FLAGS_SLOT);
+            get(object) & FLUID_OBJECT_CALLBACK_FLAG != 0
+        }
+    }
+}
+
+engine_abi_item! {
+/// What goes through other entities but not through the world has to float all the same, as in the
+/// map's water, which is the world's: `COLLISION_GROUP_WORLD`, what the No Collide tool gives. So
+/// the game is asked about the world instead of the fluid's entity.
+pub(crate) unsafe fn hook_should_collide(
+    this: *mut c_void,
+    object0: *mut c_void,
+    object1: *mut c_void,
+    entity0: *mut c_void,
+    entity1: *mut c_void,
+) -> c_int {
+    unsafe {
+        let world = WORLD.load(Ordering::Relaxed) as *mut c_void;
+        let (entity0, entity1) = match (is_fluid(object0), is_fluid(object1)) {
+            _ if world.is_null() => (entity0, entity1),
+            (true, false) => (world, entity1),
+            (false, true) => (entity0, world),
+            _ => (entity0, entity1),
+        };
+        let original: engine_fn!(
+            (*mut c_void, *mut c_void, *mut c_void, *mut c_void, *mut c_void) -> c_int
+        ) = std::mem::transmute(SHOULD_COLLIDE_TRAMPOLINE.load(Ordering::Relaxed));
+        original(this, object0, object1, entity0, entity1)
+    }
+}
+}
+
 engine_abi_item! {
 pub(crate) unsafe fn hook_fluid_start_touch(
     this: *mut c_void,
@@ -315,9 +365,7 @@ pub(crate) unsafe fn hook_fluid_end_touch(
         if object.is_null() {
             return;
         }
-        let get_game_data: engine_fn!((*mut c_void) -> *mut u8) =
-            vfn(object, OBJ_GET_GAME_DATA_SLOT);
-        let entity = get_game_data(object);
+        let entity = game_data(object);
         if entity.is_null() {
             return;
         }

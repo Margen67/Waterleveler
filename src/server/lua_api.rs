@@ -201,21 +201,42 @@ pub(crate) unsafe fn l_check_fluid(l: State) -> i32 {
     }
 }
 
+/// The `IPhysicsObject` of the `PhysObj` at `idx`, if it is a valid one.
+unsafe fn physics_object(l: State, idx: i32) -> Option<*mut c_void> {
+    unsafe {
+        if l.lua_type(idx) != LUA_TUSERDATA {
+            return None;
+        }
+        // GMod userdata block: { void *data; u8 type }, PhysObj is type 12.
+        let ud = l.to_userdata(idx) as *const *mut c_void;
+        let found = !ud.is_null() && *ud.add(1).cast::<u8>() == 12;
+        found.then(|| ud.read()).filter(|o| !o.is_null())
+    }
+}
+
+/// The entity that `game.GetWorld():GetPhysicsObject()` belongs to, or null.
+unsafe fn world_entity(l: State) -> *mut u8 {
+    unsafe {
+        let base = l.get_top();
+        let mut object = None;
+        l.get_global(c"game".as_ptr());
+        l.get_field(-1, c"GetWorld".as_ptr());
+        if l.pcall(0, 1, 0) == 0 && l.lua_type(-1) == LUA_TUSERDATA {
+            l.get_field(-1, c"GetPhysicsObject".as_ptr());
+            l.push_value(-2);
+            if l.pcall(1, 1, 0) == 0 {
+                object = physics_object(l, -1);
+            }
+        }
+        l.set_top(base);
+        object.map_or(std::ptr::null_mut(), |o| game_data(o))
+    }
+}
+
 // The body is a separate function: the `lua_function` macro cannot parse the `c"..."` literals.
 unsafe fn attach_fluid(l: State) -> Result<i32, Cow<'static, str>> {
     unsafe {
-        if l.lua_type(1) != LUA_TUSERDATA {
-            return Err("AttachFluid needs a PhysObj as its first argument".into());
-        }
-        // GMod userdata block: { void *data; u8 type }, PhysObj is type 12.
-        let ud = l.to_userdata(1) as *const *mut c_void;
-        if ud.is_null() || *ud.add(1).cast::<u8>() != 12 {
-            return Err("first argument is not a PhysObj".into());
-        }
-        let obj = ud.read();
-        if obj.is_null() {
-            return Err("PhysObj is invalid".into());
-        }
+        let obj = physics_object(l, 1).ok_or("AttachFluid needs a valid PhysObj first")?;
         let mut v = [0f32; 4];
         for (idx, slot) in (2..).zip(&mut v) {
             if l.lua_type(idx) != LUA_TNUMBER {
@@ -243,6 +264,7 @@ unsafe fn attach_fluid(l: State) -> Result<i32, Cow<'static, str>> {
             read_fluid(l, opts, &mut fluid)?;
         }
         fluid.check()?;
+        WORLD.store(world_entity(l) as usize, Ordering::Relaxed);
         let id = hook_state::fluid_attach(obj as usize, v, &fluid)?;
         l.push_number(f64::from(id));
         Ok(1)
