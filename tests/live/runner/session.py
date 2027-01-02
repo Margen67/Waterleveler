@@ -13,7 +13,9 @@ LOADING, SILENCE, TEST, QUIT = 90, 20, 60, 20  # seconds
 CRASHES = 3
 # One tick is 0.015 s, so at 67 frames a second of game time every frame is at most one tick: the game never has to
 # catch up. Needs sv_cheats. Vsync stays on and fps_max is limited, whatever is tested.
-SETTINGS = {"sv_cheats": "1", "host_framerate": "67", "mat_vsync": "1", "fps_max": "165"}
+# The weapon in hand would hide a part of the picture.
+SETTINGS = {"sv_cheats": "1", "host_framerate": "67", "mat_vsync": "1", "fps_max": "165",
+            "r_drawviewmodel": "0"}
 ARGUMENTS = ("-game garrysmod -multirun -insecure -novid -noworkshop -condebug -windowed -w 1280 -h 720 "
              "+volume 0 +sv_lan 1 +maxplayers 1 " + " ".join(f"+{k} {v}" for k, v in SETTINGS.items()))
 

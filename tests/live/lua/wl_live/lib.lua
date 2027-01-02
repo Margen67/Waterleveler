@@ -166,7 +166,7 @@ if CLIENT then
 
         live.convars = convars;
         local settings = {};
-        for _, name in ipairs({"sv_cheats", "host_framerate", "mat_vsync", "fps_max"}) do
+        for _, name in ipairs({"sv_cheats", "host_framerate", "mat_vsync", "fps_max", "r_drawviewmodel"}) do
             local convar = GetConVar(name);
             settings[name] = convar and convar:GetString() or "unknown";
         end
@@ -218,11 +218,11 @@ function live.Box(mins, maxs, opts)
     return live.Made(WLWater.Spawn(nil, mins, maxs, opts));
 end
 
---- The player, without weapons and not falling.
+--- The player, unhurt and not falling.
 function live.Player()
     local ply = player.GetAll()[1];
     ply:GodEnable();
-    ply:StripWeapons();
+    ply:SelectWeapon("weapon_crowbar"); -- the physics gun glows, also with r_drawviewmodel 0
     ply:SetMoveType(MOVETYPE_NOCLIP);
     return ply;
 end
